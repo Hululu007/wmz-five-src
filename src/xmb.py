@@ -33330,10 +33330,10 @@ class Spider(XMFCore):
                     # 头 3 集里有一集能出流就上线；全都不行也照样挂，
                     # 让面板显示「·失效」而不是整条线消失（影探4K 版的做法）
                     _ok = any(_bl_play(pg) for _lab, pg in _e[:3])
-                    _box['bl'] = [('哔哩哔哩官方·1080P'
-                                   if _ok else '哔哩哔哩官方·1080P·待观察',
+                    _box['bl'] = [('哔哩哔哩·官方MP4'
+                                   if _ok else '哔哩哔哩·官方MP4·待观察',
                                    '#'.join('%s$blweb:%s' % (lab, page) for lab, page in _e))]
-                    _box['bl'] = [('哔哩哔哩官方·1080P',
+                    _box['bl'] = [('哔哩哔哩·官方MP4',
                                    '#'.join('%s$blweb:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['bl'] = []
@@ -33517,9 +33517,17 @@ class Spider(XMFCore):
                                 'youku.com/v_show/', 'bilibili.com/video/')):
             return False, 0.0    # 还是网页地址，等于没出流
         import requests as _rq
+        ph = {'User-Agent': 'Mozilla/5.0'}
+        try:
+            _hh = r.get('header') or {}
+            for _k, _v in _hh.items():
+                if _k and _v and not str(_k).startswith(':'):
+                    ph[str(_k)] = str(_v)
+        except Exception:
+            pass
         try:
             if '.mpd' in u:
-                m = _rq.get(u, headers={'User-Agent': 'okhttp/4.12.0'}, timeout=4.0)
+                m = _rq.get(u, headers=ph, timeout=4.0)
                 body = m.text or ''
                 if m.status_code != 200 or '<MPD' not in body[:400]:
                     return False, 0.0
@@ -33529,7 +33537,7 @@ class Spider(XMFCore):
                 u = mm.group(1).replace('&amp;', '&')
             if '.m3u8' in u:
                 # 有些源的 m3u8 是几百 KB 的超长清单（1 秒一段），1.5 秒拉不完会误判失效
-                m = _rq.get(u, headers={'User-Agent': 'Mozilla/5.0'}, timeout=4.0)
+                m = _rq.get(u, headers=ph, timeout=4.0)
                 body = m.text or ''
                 ctype = (m.headers.get('Content-Type') or '').lower()
                 # 失效链常是 200 + HTML「地址已失效」，旧逻辑会当活链
@@ -33544,7 +33552,7 @@ class Spider(XMFCore):
                 u = urllib.parse.urljoin(u, seg)
             t0 = time.time()
             got = 0
-            resp = _rq.get(u, headers={'User-Agent': 'Mozilla/5.0'}, stream=True, timeout=2.0)
+            resp = _rq.get(u, headers=ph, stream=True, timeout=2.0)
             if resp.status_code not in (200, 206):
                 try:
                     resp.close()
