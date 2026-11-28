@@ -11,18 +11,417 @@
 
 线路说明（先看清楚再判断「失效」）：
   · 磁力线 —— 点开是把 magnet 交给播放器/下载器，能不能播取决于壳是否支持磁力。
-  · 网盘线 —— 给的是网盘分享页（百度/夸克/UC/阿里/迅雷），能不能播取决于壳有没有
-              对应的网盘转存/解析。本文件不做转存，只把真实分享地址取出来。
+  · 百度线 —— 真播：拿到分享地址后走「转存到临时目录 → 取 dlink 直链」，
+              直链 8 分钟内复用，转存文件留 15 分钟；同目录放 baidu_cookie.txt
+              （BDUSS=...）可换成自己的账号，没有就用内置账号。
+  · 其它网盘（UC/阿里/迅雷）—— 只给分享页，能不能播取决于壳是否支持该网盘。
 """
 
 import base64
 import html as _html
+import json
 import os
 import re
 import threading
 import time
 
 import requests
+from urllib.parse import unquote
+
+
+# ---------------------------------------------------------------- 百度网盘
+BD_COOKIE = 'BDUSS=hTd0sxblBmY3hZZjd1MTVtN0dVenJVb1llZ2N6NEhzUlpSOURtdG5uQnhoeUpwSVFBQUFBJCQAAAAAAAAAAAEAAAAcq2wzZ2FvMjMzNDUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHH6-mhx-vpoTm;STOKEN=f39e38007dc616d08439a9700fa4bb1e165d7e1eba9bee5f6cc759874e3453e3'
+BD_TRANSFER_FID = {}
+BD_TRANSFER_CACHE = {}
+_BD_BDS_TOKEN = {'v': ''}
+
+
+def _bd_cookie():
+    """同目录 / 手机常见目录放 baidu_cookie.txt（BDUSS=...）可覆盖内置账号"""
+    paths = ['/sdcard/py/baidu_cookie.txt', '/storage/emulated/0/py/baidu_cookie.txt',
+             '/sdcard/Download/baidu_cookie.txt']
+    try:
+        paths.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                     'baidu_cookie.txt'))
+    except Exception:
+        pass
+    for q in paths:
+        try:
+            if os.path.exists(q):
+                t = open(q, encoding='utf-8', errors='ignore').read().strip()
+                if t and 'BDUSS' in t:
+                    return re.sub(r'\s+', ' ', t)
+        except Exception:
+            continue
+    return BD_COOKIE
+
+
+def _dump(v):
+    return "" if v is None else str(v)
+
+
+class BaiduDrive:
+    BASE = "https://pan.baidu.com"
+    VIDEO_EXT = (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".ts", ".m2ts",
+                 ".rmvb", ".webm", ".m4v", ".iso")
+
+    def __init__(self, cookie=""):
+        # 分享页/目录用匿名会话：带失效 Cookie 反而会“提取码验证失败”
+        self.pub = requests.Session()
+        self.pub.headers.update({
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                          "(KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+            "Referer": "https://pan.baidu.com/",
+        })
+        # 直链接口才用登录 Cookie
+        self.s = requests.Session()
+        self.s.headers.update(dict(self.pub.headers))
+        if cookie:
+            self.s.headers["Cookie"] = cookie
+
+    def parse_share(self, share_url):
+        """返回 (uk, shareid, surl, pwd)；匿名也能读目录，直链才要 Cookie。"""
+        m = re.search(r"/s/([^?]+)", share_url or "")
+        if not m:
+            return "", "", "", ""
+        surl = m.group(1)
+        pwd = ""
+        pm = re.search(r"[?&]pwd=([\w]+)", share_url or "")
+        if pm:
+            pwd = pm.group(1)
+        try:
+            r = self.pub.get(share_url, timeout=15, allow_redirects=True)
+        except Exception:
+            return "", "", surl, pwd
+        html = r.text or ""
+        uk = ""
+        sid = ""
+        mu = re.search(r'"share_uk"\s*:\s*"?([0-9]+)', html) or re.search(r"share_uk\s*:\s*['\"]?([0-9]+)", html)
+        ms = re.search(r'"shareid"\s*:\s*"?([0-9]+)', html) or re.search(r"shareid\s*:\s*['\"]?([0-9]+)", html)
+        if mu:
+            uk = mu.group(1)
+        if ms:
+            sid = ms.group(1)
+        mm = re.search(r"sur[" + "l]=(.+?)(?:&|$)", r.url or "")
+        if mm:
+            surl = mm.group(1)
+        if pwd and surl:
+            try:
+                self.pub.post(self.BASE + "/share/verify",
+                            params={"surl": surl, "t": str(int(time.time() * 1000)),
+                                    "channel": "chunlei", "web": "1",
+                                    "app_id": "250528", "clienttype": "0"},
+                            data={"pwd": pwd, "vcode": "", "vcode_str": ""}, timeout=15)
+            except Exception:
+                pass
+        return uk, sid, surl, pwd
+
+    def _list(self, uk, sid, path="/", root=False):
+        params = {"uk": uk, "shareid": sid, "order": "other", "desc": "1",
+                  "showempty": "0", "web": "1", "page": "1", "num": "200",
+                  "dir": path}
+        params["root"] = "1" if root else "0"
+        try:
+            r = self.pub.get(self.BASE + "/share/list", params=params, timeout=15)
+            return r.json() or {}
+        except Exception:
+            return {}
+
+    def walk(self, share_url, limit=500):
+        """递归列出分享里的视频文件，返回 [{file_name,path,size}]。"""
+        uk, sid, surl, pwd = self.parse_share(share_url)
+        if not uk or not sid:
+            return []
+        out = []
+
+        def rec(path, depth, root=False):
+            if len(out) >= limit or depth > 5:
+                return
+            data = self._list(uk, sid, path, root=root)
+            for it in (data.get("list") or []):
+                if len(out) >= limit:
+                    break
+                name = _dump(it.get("server_filename"))
+                p = _dump(it.get("path"))
+                isdir = str(it.get("isdir") or "0") in ("1", "true", "True")
+                if isdir:
+                    if p and p != path:
+                        rec(p, depth + 1)
+                elif name.lower().endswith(self.VIDEO_EXT):
+                    out.append({"file_name": name or "未命名",
+                                "path": p,
+                                "fs_id": str(it.get("fs_id") or ""),
+                                "size": it.get("size", 0)})
+
+        # 根目录必须带 root=1；子目录不能带 root，否则只回根文件夹
+        rec("/", 0, root=True)
+        return out
+
+    def ensure_dir(self, path="/我的资源/豆瓣临时"):
+        try:
+            self.s.post(self.BASE + "/api/create",
+                        params={"a": "commit", "channel": "chunlei", "web": "1",
+                                "app_id": "250528", "clienttype": "0"},
+                        data={"path": path, "isdir": "1", "block_list": "[]", "size": "0"},
+                        timeout=15)
+        except Exception:
+            pass
+
+    def transfer(self, share_url, share_path, share_fid=""):
+        """把分享里的单个文件转存到自己的临时目录，返回自己的路径。"""
+        uk, sid, surl, pwd = self.parse_share(share_url)
+        if not uk or not sid:
+            return ""
+        self.ensure_dir()
+        sekey = unquote(self.pub.cookies.get_dict().get("BDCLND", ""))
+        try:
+            r = self.s.post(self.BASE + "/share/transfer",
+                            params={"shareid": sid, "from": uk, "sekey": sekey,
+                                    "ondup": "overwrite", "async": "1",
+                                    "channel": "chunlei", "web": "1",
+                                    "app_id": "250528", "clienttype": "0"},
+                            data={"fsidlist": json.dumps([share_fid or share_path], ensure_ascii=False),
+                                  "path": "/我的资源/豆瓣临时"}, timeout=30)
+            data = r.json() or {}
+            if data.get("errno") == 0:
+                own = "/我的资源/豆瓣临时/" + os.path.basename(share_path)
+                try:
+                    extra = (data.get("extra") or {}).get("list") or []
+                    if extra:
+                        fid = str(extra[0].get("to_fs_id") or "")
+                        if fid:
+                            BD_TRANSFER_FID[own] = fid
+                except Exception:
+                    pass
+                return own
+        except Exception:
+            pass
+        return ""
+
+    def _bdstoken(self):
+        if _BD_BDS_TOKEN.get("v"):
+            return _BD_BDS_TOKEN["v"]
+        try:
+            r = self.s.get(self.BASE + "/api/gettemplatevariable",
+                           params={"fields": json.dumps(["bdstoken"], ensure_ascii=False)},
+                           timeout=15)
+            v = ((r.json() or {}).get("result") or {}).get("bdstoken") or ""
+            if v:
+                _BD_BDS_TOKEN["v"] = v
+            return v
+        except Exception:
+            return ""
+
+    def delete_file(self, fs_id):
+        """只删自己转存的临时文件；本地包也是播完 3 秒后删。"""
+        if not fs_id or not BD_COOKIE:
+            return False
+        token = self._bdstoken()
+        try:
+            h = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                              "(KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",
+                 "Accept": "application/json;charset=UTF-8",
+                 "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                 "Referer": "https://pan.baidu.com",
+                 "Cookie": BD_COOKIE}
+            r = self.s.post(self.BASE + "/api/filemanager",
+                            params={"async": "2", "onnest": "fail", "opera": "delete",
+                                    "bdstoken": token},
+                            data={"filelist": json.dumps([str(fs_id)], ensure_ascii=False)},
+                            headers=h, timeout=20)
+            data = r.json() or {}
+            return data.get("errno") == 0
+        except Exception:
+            return False
+
+    def clean_temp(self, path="/我的资源/豆瓣临时"):
+        """清空临时目录里的文件（开了 bd_clean_temp 才调用）。"""
+        token = self._bdstoken()
+        h = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                              "(KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",
+             "Accept": "application/json;charset=UTF-8",
+             "Cookie": BD_COOKIE,
+             "Referer": "https://pan.baidu.com"}
+        total = 0
+        start = 0
+        while start < 10000:
+            try:
+                r = self.s.get(self.BASE + "/api/list",
+                               params={"dir": path, "order": "time", "desc": "1",
+                                       "web": "1", "app_id": "250528", "clienttype": "0",
+                                       "bdstoken": token, "channel": "chunlei",
+                                       "start": str(start), "limit": "1000"},
+                               headers=h, timeout=20)
+                data = r.json() or {}
+                items = data.get("list") or []
+            except Exception:
+                break
+            for it in items:
+                if it.get("isdir"):
+                    continue
+                fid = it.get("fs_id")
+                if fid and self.delete_file(fid):
+                    total += 1
+            if len(items) < 1000:
+                break
+            start += 1000
+        return total
+
+    def find_fid(self, path):
+        """按文件路径查 fs_id；找不到返回空。"""
+        parent = os.path.dirname(path) or "/"
+        name = os.path.basename(path)
+        token = self._bdstoken()
+        try:
+            r = self.s.get(self.BASE + "/api/list",
+                           params={"dir": parent, "order": "name", "desc": "0",
+                                   "web": "1", "app_id": "250528", "clienttype": "0",
+                                   "bdstoken": token, "channel": "chunlei",
+                                   "start": "0", "limit": "1000", "key": name},
+                           headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                                                  "AppleWebKit/537.36 (KHTML, like Gecko) "
+                                                  "Chrome/151.0.0.0 Safari/537.36",
+                                    "Accept": "application/json;charset=UTF-8",
+                                    "Cookie": BD_COOKIE, "Referer": "https://pan.baidu.com"},
+                           timeout=20)
+            for it in (r.json() or {}).get("list") or []:
+                if it.get("server_filename") == name and not it.get("isdir"):
+                    return str(it.get("fs_id") or "")
+        except Exception:
+            pass
+        return ""
+
+    def _schedule_delete(self, own):
+        def _run():
+            fid = BD_TRANSFER_FID.get(own, "") or self.find_fid(own)
+            if not fid:
+                return
+            time.sleep(900.0)       # 留 15 分钟：拖进度/重播都直接复用，不用再转存一遍
+            self.delete_file(fid)
+        t = threading.Thread(target=_run, daemon=True)
+        t.start()
+
+    def play_share(self, share_url, share_path, share_fid=""):
+        if not share_url or not share_path:
+            return {"parse": 0, "url": "", "msg": "百度线路参数不完整"}
+        own = BD_TRANSFER_CACHE.get(share_path, "")
+        # 之前已经转存过：先直接取直链，避免重复转存
+        if own:
+            res = self.play(own)
+            if res.get("url"):
+                self._schedule_delete(own)
+                return res
+        own = "/我的资源/豆瓣临时/" + os.path.basename(share_path)
+        res = self.play(own)
+        if res.get("url"):
+            BD_TRANSFER_CACHE[share_path] = own
+            self._schedule_delete(own)
+            return res
+        own = self.transfer(share_url, share_path, share_fid)
+        if not own:
+            return {"parse": 0, "url": "", "msg": "百度转存失败，请重试或换线路"}
+        BD_TRANSFER_CACHE[share_path] = own
+        # 刚转存的文件百度索引有延迟，errno 12 时重试几秒
+        for _ in range(4):
+            res = self.play(own)
+            if res.get("url"):
+                self._schedule_delete(own)
+                return res
+            time.sleep(1.0)
+        return {"parse": 0, "url": "", "msg": "百度转存后索引超时，请再点一次"}
+
+    def _direct(self, path):
+        if not path or not BD_COOKIE:
+            return ""
+        # 优先用本地包同款 mediainfo（origin=dlna），它的 dlink 不会像 filemetas 那样 503
+        try:
+            h = {"User-Agent": "netdisk;12.11.9;V2238A;android-android;12;JSbridge4.4.0;jointBridge;1.1.0;", "Cookie": BD_COOKIE}
+            r = self.s.get(self.BASE + "/api/mediainfo",
+                           params={"type": "M3U8_FLV_264_480", "path": path,
+                                   "clienttype": "80", "origin": "dlna"},
+                           headers=h, timeout=20)
+            data = r.json() or {}
+            info = data.get("info") or {}
+            u = _dump(info.get("dlink")) if isinstance(info, dict) else ""
+            if u:
+                return u
+        except Exception:
+            pass
+        # 兜底再走 filemetas
+        try:
+            r = self.s.get(self.BASE + "/api/filemetas",
+                           params={"target": json.dumps([path], ensure_ascii=False),
+                                   "dlink": "1", "web": "1", "channel": "chunlei",
+                                   "app_id": "250528", "clienttype": "0"}, timeout=20)
+            data = r.json() or {}
+            info = data.get("info") or []
+            if data.get("errno") == 0 and info:
+                return _dump(info[0].get("dlink"))
+        except Exception:
+            pass
+        return ""
+
+    def play(self, path):
+        if not path or not BD_COOKIE:
+            return {"parse": 0, "url": "", "msg": "百度网盘未配置 BDUSS，无法取直链"}
+        u = self._direct(path)
+        if not u:
+            return {"parse": 0, "url": "", "msg": "百度直链获取失败，请重试"}
+        # 本地包 bdPlay 的做法：直链 + 播放头，不再套本机代理，少一层转发。
+        return {"parse": 0, "url": u,
+                "header": {"Referer": "https://pan.baidu.com",
+                           "Cookie": BD_COOKIE,
+                           "User-Agent": "netdisk;12.11.9;V2238A;android-android;12;JSbridge4.4.0;jointBridge;1.1.0;"}}
+
+_BD_DRIVE_BOX = {}
+_BD_PLAY_CACHE = {}
+_BD_EP_CACHE = {}
+
+
+def _bd_drive():
+    d = _BD_DRIVE_BOX.get('d')
+    if d is None:
+        d = BaiduDrive(_bd_cookie())
+        _BD_DRIVE_BOX['d'] = d
+    return d
+
+
+def _bd_expand(share, budget=8.0, limit=400):
+    """百度分享 → 视频文件列表；超时返回空（调用方退化成懒解析）"""
+    box = {}
+
+    def _w():
+        try:
+            box['f'] = _bd_drive().walk(share, limit=limit)
+        except Exception:
+            box['f'] = []
+
+    t = threading.Thread(target=_w, daemon=True)
+    t.start()
+    t.join(max(1.0, budget))
+    return box.get('f') or []
+
+
+def _bd_play(tok):
+    """bdpan|分享|路径|fsid → 直链（8 分钟内复用）"""
+    parts = _dump(tok).split('|')
+    if len(parts) < 4:
+        return {'parse': 0, 'url': '', 'msg': '百度线路参数不完整'}
+    share, path, fid = parts[1], parts[2], parts[3]
+    ck = '%s|%s|%s' % (share, path, fid)
+    hit = _BD_PLAY_CACHE.get(ck)
+    if hit and hit[0] > time.time():
+        return dict(hit[1])
+    try:
+        res = _bd_drive().play_share(share, path, fid) or {}
+    except Exception as e:
+        return {'parse': 0, 'url': '', 'msg': '百度播放异常：%s' % e}
+    if res.get('url'):
+        _BD_PLAY_CACHE[ck] = (time.time() + 480, dict(res))
+        while len(_BD_PLAY_CACHE) > 100:
+            _BD_PLAY_CACHE.pop(next(iter(_BD_PLAY_CACHE)), None)
+    return res
+
 
 SH_HOST = 'https://seedhub.cc'
 SH_UA = ('Mozilla/5.0 (Linux; Android 13; Redmi K80 Ultra) AppleWebKit/537.36 '
@@ -36,7 +435,6 @@ _CF = {'blocked': False, 'ts': 0.0}
 
 PAN_LABEL = (
     ('pan.baidu.com', '百度网盘'),
-    ('pan.quark.cn', '夸克网盘'),
     ('drive.uc.cn', 'UC网盘'),
     ('pan.xunlei.com', '迅雷云盘'),
     ('aliyundrive', '阿里云盘'),
@@ -395,12 +793,34 @@ class Spider(object):
             return {'list': [hit]}
         page = _get_html(SH_HOST + '/movies/%s/' % vid)
         det = _parse_detail(page, vid)
+        try:
+            froms = det['vod_play_from'].split('$$$') if det['vod_play_from'] else []
+            urls = det['vod_play_url'].split('$$$') if det['vod_play_url'] else []
+            if '百度网盘' in froms:
+                k = froms.index('百度网盘')
+                got = _baidu_items(urls[k].split('#'))
+                if got:
+                    urls[k] = '#'.join(got)
+                    det['vod_play_url'] = '$$$'.join(urls)
+        except Exception:
+            pass
         _cache_put('d:' + vid, det, DETAIL_TTL)
         return {'list': [det]}
 
     # 播放 ---------------------------------------------------------------
     def playerContent(self, flag, pdt, vipFlags=None):
         tok = str(pdt or '')
+        if tok.startswith('bdpan|'):
+            return _bd_play(tok)
+        if tok.startswith('bdlazy:'):
+            share = _b64d(tok[7:])
+            files = _bd_expand(share, budget=8.0, limit=40)
+            if not files:
+                return {'parse': 0, 'url': '', 'msg': '百度目录没列出来，再点一次'}
+            files.sort(key=lambda x: _dump(x.get('file_name')))
+            f = files[0]
+            return _bd_play('bdpan|%s|%s|%s' % (share, _dump(f.get('path')),
+                                                _dump(f.get('fs_id'))))
         target = ''
         try:
             if tok.startswith('seed:'):
@@ -446,6 +866,43 @@ def _resolve_link(path):
         return ''
     except Exception:
         return ''
+
+
+def _baidu_items(tokens, budget=10.0):
+    """百度分享令牌 → 集表：第N集$bdpan|分享|路径|fsid"""
+    if not tokens:
+        return []
+    box = {'v': []}
+
+    def _w():
+        items = []
+        for tok in tokens:
+            try:
+                path = _b64d(tok[4:]) if tok.startswith('pan:') else tok
+                if not path.startswith('http'):
+                    path = SH_HOST + path
+                share = _resolve_link(path)
+                if not share:
+                    continue
+                files = _bd_expand(share, budget=max(2.0, budget - 1))
+                if not files:
+                    items.append('待列目录$bdlazy:' + _b64e(share))
+                    continue
+                files.sort(key=lambda x: _dump(x.get('file_name')))
+                for i, f in enumerate(files, 1):
+                    lab = _dump(f.get('file_name')) or ('第%d集' % i)
+                    if len(lab) > 40:
+                        lab = lab[:38] + '…'
+                    items.append('%s$bdpan|%s|%s|%s' % (
+                        lab, share, _dump(f.get('path')), _dump(f.get('fs_id'))))
+            except Exception:
+                continue
+        box['v'] = items
+
+    t = threading.Thread(target=_w, daemon=True)
+    t.start()
+    t.join(max(2.0, budget))
+    return box.get('v') or []
 
 
 def _cf_card():
