@@ -32865,6 +32865,105 @@ def _dm3_attach(name, ep, tag, label):
         return {}
 
 
+# ============ 解析结果落盘缓存（影探/小山 4kzj 类线路，照影探4K那份抄的） ============
+_PC_TTL = 24 * 3600          # 24 小时窗口
+_PC = {}
+_PC_DIRTY = [False]
+_PC_LAST_SAVE = [0.0]
+_PC_TLS = threading.Lock()
+
+
+def _pc_path():
+    try:
+        d = os.path.dirname(os.path.abspath(__file__))
+    except Exception:
+        d = ''
+    return os.path.join(d or '.', 'xmb_play_cache.json')
+
+
+def _pc_load():
+    try:
+        with open(_pc_path(), 'r', encoding='utf-8') as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            for k, v in d.items():
+                if isinstance(v, list) and len(v) >= 2:
+                    _PC[str(k)] = (float(v[0]), str(v[1]))
+    except Exception:
+        pass
+
+
+def _pc_save(force=False):
+    with _PC_TLS:
+        if not force and not _PC_DIRTY[0]:
+            return
+        if not force and time.time() - _PC_LAST_SAVE[0] < 60:
+            return
+        data = {}
+        now = time.time()
+        for k, (ts, u) in list(_PC.items()):
+            if ts > now and u:
+                data[k] = [ts, u]
+        try:
+            with open(_pc_path(), 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False)
+            _PC_DIRTY[0] = False
+            _PC_LAST_SAVE[0] = time.time()
+        except Exception:
+            pass
+
+
+def _pc_alive(u, timeout=3.0):
+    """只取 1 字节验活；网络异常当“还活着”，别因为一次抖动就把好缓存删了。"""
+    if not u.startswith('http'):
+        return False
+    try:
+        r = requests.get(u, headers={'User-Agent': 'okhttp/4.12.0', 'Range': 'bytes=0-0',
+                                     'Accept-Encoding': 'identity'},
+                         timeout=timeout, stream=True)
+        try:
+            r.raw.read(1)
+        except Exception:
+            pass
+        code = r.status_code
+        r.close()
+        return code in (200, 206, 302, 301)
+    except Exception:
+        return True
+
+
+def _pc_get(key):
+    hit = _PC.get(key)
+    if not hit:
+        return ''
+    if hit[0] <= time.time():
+        _PC.pop(key, None)
+        _PC_DIRTY[0] = True
+        return ''
+    if not _pc_alive(hit[1]):
+        _PC.pop(key, None)      # 云盘临时链提前死：作废，回去重新解析
+        _PC_DIRTY[0] = True
+        return ''
+    return hit[1]
+
+
+def _pc_put(key, url):
+    if not key or not url or not url.startswith('http'):
+        return
+    _PC[key] = (time.time() + _PC_TTL, url)
+    _PC_DIRTY[0] = True
+    try:
+        threading.Thread(target=_pc_save, args=(True,), daemon=True).start()
+    except Exception:
+        pass
+
+
+try:
+    _pc_load()
+except Exception:
+    pass
+
+
 def _dmx_ep(label):
     nums = re.findall(r'\d+', str(label or ''))
     try:
@@ -33651,6 +33750,11 @@ class Spider(XMFCore):
                     pass
             return got
         if self._xf is not None and s:
+            _pck = 'xf|' + s
+            _h = _pc_get(_pck)
+            if _h:
+                return {'parse': 0, 'jx': 0, 'url': _h,
+                        'header': {'User-Agent': 'okhttp/4.12.0'}}
             got = self._xf.playerContent(flag, s, vipFlags)
             # 影探/网页类线路常常只回一个“平台播放页”，播放器拿到网页必黑屏：
             # 这里按域名就地换成真流（爱奇艺走官方集页+本地清单，腾讯走 oxapi，芒果走 oxapi）
@@ -33660,6 +33764,7 @@ class Spider(XMFCore):
                 # 影探接口抖/挂时它连页面都不回，这时从 token 里直接抠平台页自救
                 fixed = _fix_platform_page(_tok_page(s))
             if fixed:
+                _pc_put(_pck, fixed)
                 return {'parse': 0, 'jx': 0, 'url': fixed,
                         'header': {'User-Agent': 'okhttp/4.12.0'}}
             return got
