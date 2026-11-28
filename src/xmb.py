@@ -32745,31 +32745,51 @@ def _dm3_tag_of(label):
     return (m.group(1) or m.group(2) or '').strip()
 
 
+_DM3_BUILDING = {}
+
+
 def _dm3_build(name):
-    """整剧一次搜索：把每集的 episodeId 按集号+来源标签建表（后续播放直接拼地址，不阻塞）。"""
+    """三个候选剧名并行去问，谁先命中用谁——单条串行太慢（一条要 24 秒），并行后一般 1~3 秒。"""
     key = _title_norm(name)
-    if not key:
+    if not key or _DM3_BUILDING.get(key):
         return
-    hh = {'User-Agent': UA, 'Accept': 'application/json', 'Referer': 'https://www.dandanplay.com/'}
-    by_ep, by_tag = {}, {}
-    for nm in _dm3_names(name):
-        try:
-            js = requests.get(_DMX3_BASE + '/api/v2/search/episodes',
-                              params={'anime': nm}, headers=hh, timeout=25).json()
-        except Exception:
-            continue
-        animes = js.get('animes') or []
-        if not animes:
-            continue
-        kn = _title_norm(nm)
-        best = None
-        for a in animes:
-            tn = _title_norm(a.get('animeTitle'))
-            sc = 3 if (kn and tn == kn) else (2 if kn and (kn in tn or tn in kn) else 0)
-            if best is None or sc > best[0]:
-                best = (sc, a)
-        if not best or best[0] <= 0:
-            continue
+    _DM3_BUILDING[key] = True
+    try:
+        hh = {'User-Agent': UA, 'Accept': 'application/json',
+              'Referer': 'https://www.dandanplay.com/'}
+        names = _dm3_names(name)[:3]
+        got = {}
+        lk = threading.Lock()
+
+        def _one(nm):
+            try:
+                js = requests.get(_DMX3_BASE + '/api/v2/search/episodes',
+                                  params={'anime': nm}, headers=hh, timeout=12).json()
+            except Exception:
+                return
+            animes = js.get('animes') or []
+            kn = _title_norm(nm)
+            best = None
+            for a in animes:
+                tn = _title_norm(a.get('animeTitle'))
+                sc = 3 if (kn and tn == kn) else (2 if kn and (kn in tn or tn in kn) else 0)
+                if best is None or sc > best[0]:
+                    best = (sc, a)
+            if best and best[0] > 0:
+                with lk:
+                    got[nm] = best
+
+        ts = [threading.Thread(target=_one, args=(nm,), daemon=True) for nm in names]
+        [t.start() for t in ts]
+        dl = time.time() + 12.0
+        while time.time() < dl:
+            if got or not any(t.is_alive() for t in ts):
+                break
+            time.sleep(0.2)
+        if not got:
+            return
+        best = max(got.values(), key=lambda x: x[0])
+        by_ep, by_tag = {}, {}
         for e in (best[1].get('episodes') or []):
             eid = e.get('episodeId')
             if not eid:
@@ -32779,9 +32799,10 @@ def _dm3_build(name):
             by_ep.setdefault(n, eid)
             if tag:
                 by_tag.setdefault(tag.lower(), {}).setdefault(n, eid)
-        break
-    if by_ep:
-        _DM3_SERIES[key] = {'by_ep': by_ep, 'tags': by_tag, 'ts': time.time()}
+        if by_ep:
+            _DM3_SERIES[key] = {'by_ep': by_ep, 'tags': by_tag, 'ts': time.time()}
+    finally:
+        _DM3_BUILDING.pop(key, None)
 
 
 def _dm3_prefetch(name):
@@ -33496,8 +33517,19 @@ class Spider(XMFCore):
                         _tg = _v
                         break
                 _u5 = _dm3_url(_nm, _ep, _tg) if _nm else ''
+                if not _u5 and _nm:
+                    try:
+                        _t = threading.Thread(target=_dm3_build, args=(_nm,), daemon=True)
+                        _t.start()
+                        _t.join(4.0)     # 有界兜底：手快点也不至于拿不到第三方弹幕
+                    except Exception:
+                        pass
+                    _u5 = _dm3_url(_nm, _ep, _tg)
+                _list = []
                 if _u5:
-                    res['danmaku'] = [{'name': '第三方弹幕', 'url': _u5}]
+                    _list.append({'name': '第三方弹幕', 'url': _u5})
+                if _list:
+                    res['danmaku'] = _list
         except Exception:
             pass
         return res
