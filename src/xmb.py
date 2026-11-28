@@ -30756,7 +30756,7 @@ class BaiduDrive:
             fid = BD_TRANSFER_FID.get(own, "") or self.find_fid(own)
             if not fid:
                 return
-            time.sleep(3.0)
+            time.sleep(900.0)       # 留 15 分钟：拖进度/重播都直接复用，不用再转存一遍
             self.delete_file(fid)
         t = threading.Thread(target=_run, daemon=True)
         t.start()
@@ -32244,6 +32244,7 @@ def _gs_baidu_shares(name, budget=10.0):
 
 _BD_SITE_CACHE = {}
 _BD_EP_CACHE = {}
+_BD_DEAD = {}       # 站点 → 关闭 JSON 接口的时间（10 分钟内不再去问，省掉白等）
 
 
 def _bd_json(host, name, timeout=8):
@@ -32253,10 +32254,14 @@ def _bd_json(host, name, timeout=8):
                                              "AppleWebKit/537.36 Chrome/120 Safari/537.36",
                                   "Referer": host + "/"})
     with _ur.urlopen(req, timeout=timeout) as r:
-        raw = r.read().decode("utf-8", "ignore")
-    if not raw.strip().startswith("{"):
+        raw = r.read().decode("utf-8", "ignore").strip()
+    if raw == "closed" or not raw.startswith("{"):
+        _BD_DEAD[host] = time.time()      # 该站关了 JSON 接口，记下来别再浪费时间
         return {}
-    return json.loads(raw)
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {}
 
 
 def _bd_norm(x):
@@ -32361,28 +32366,44 @@ def _bd_shares(name, budget=6.0):
         return hit[1]
     box = {}
 
-    def _work():
-        out = []
-        for host in _BD_SITES:
-            try:
-                d = _bd_json(host, name)
-            except Exception:
+    def _one(host):
+        if time.time() - float(_BD_DEAD.get(host) or 0) < 600:
+            return []
+        got = []
+        try:
+            d = _bd_json(host, name)
+        except Exception:
+            return got
+        for it in (d.get("list") or []):
+            if _bd_norm(it.get("vod_name")) != key:
                 continue
-            for it in (d.get("list") or []):
-                if _bd_norm(it.get("vod_name")) != key:
+            ff = [x for x in _dump(it.get("vod_play_from")).split("$$$") if x]
+            uu = [x for x in _dump(it.get("vod_play_url")).split("$$$") if x]
+            for f, u in zip(ff, uu):
+                if "百度" not in f or not u:
                     continue
-                ff = [x for x in _dump(it.get("vod_play_from")).split("$$$") if x]
-                uu = [x for x in _dump(it.get("vod_play_url")).split("$$$") if x]
-                for f, u in zip(ff, uu):
-                    if "百度" not in f or not u:
-                        continue
-                    lu = u.split("#")[0].split("$")[-1]
-                    if "pan.baidu.com" in lu:
-                        out.append((f, lu))
-                if out:
-                    box["v"] = out[:2]
-                    return
-        box["v"] = out[:2]
+                lu = u.split("#")[0].split("$")[-1]
+                if "pan.baidu.com" in lu:
+                    got.append((f, lu))
+        return got
+
+    def _work():
+        # 多个站点并行问，谁先返回用谁的（原来串行，慢的那个会把预算吃光）
+        lock2 = threading.Lock()
+        got = []
+
+        def _run(host):
+            r = _one(host)
+            if not r:
+                return
+            with lock2:
+                if not got:
+                    got.extend(r[:2])
+        ts = [threading.Thread(target=_run, args=(h,), daemon=True) for h in _BD_SITES]
+        [t.start() for t in ts]
+        for t in ts:
+            t.join(max(0.5, budget / 2.0))
+        box["v"] = got[:2]
 
     t = threading.Thread(target=_work, daemon=True)
     t.start()
@@ -32404,9 +32425,8 @@ def _bd_eps(share_url, budget=8.0):
     def _work():
         # 先小批量探活（快），活着再整季拉一遍，避免死链把预算耗光
         try:
-            d0 = BaiduDrive(BD_COOKIE)
-            probe = d0.walk(share_url, limit=8)
-            files = d0.walk(share_url, limit=400) if probe else []
+            d0 = _bd_drive()
+            files = d0.walk(share_url, limit=400)
         except Exception:
             files = []
         if len(files) < 1:
@@ -32428,16 +32448,40 @@ def _bd_eps(share_url, budget=8.0):
     return v
 
 
+_BD_PLAY_CACHE = {}
+_BD_DRIVE_BOX = {}
+
+
+def _bd_drive():
+    d = _BD_DRIVE_BOX.get("d")
+    if d is None:
+        d = BaiduDrive(BD_COOKIE)
+        _BD_DRIVE_BOX["d"] = d
+    return d
+
+
 def _bd_play(tok):
-    """bdpan|分享|路径|fsid → 直链"""
+    """bdpan|分享|路径|fsid → 直链（直链 8 分钟内复用，重播/拖动秒开）"""
     parts = _dump(tok).split("|")
     if len(parts) < 4:
         return {"parse": 0, "url": "", "msg": "百度线路参数不完整"}
     share, path, fid = parts[1], parts[2], parts[3]
+    ck = "%s|%s|%s" % (share, path, fid)
+    hit = _BD_PLAY_CACHE.get(ck)
+    if hit and hit[0] > time.time():
+        return dict(hit[1])
     try:
-        return BaiduDrive(BD_COOKIE).play_share(share, path, fid) or {}
+        res = _bd_drive().play_share(share, path, fid) or {}
     except Exception as e:
         return {"parse": 0, "url": "", "msg": "百度播放异常：%s" % e}
+    try:
+        if res.get("url"):
+            _BD_PLAY_CACHE[ck] = (time.time() + 480, dict(res))
+            while len(_BD_PLAY_CACHE) > 100:
+                _BD_PLAY_CACHE.pop(next(iter(_BD_PLAY_CACHE)), None)
+    except Exception:
+        pass
+    return res
 
 
 # ======================================================================
