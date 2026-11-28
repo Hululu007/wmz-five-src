@@ -31562,6 +31562,7 @@ def _k4_chain(page):
 
 
 _BL_CACHE = {}
+_BL_Q = {}
 BL_API = 'https://api.bilibili.com'
 BL_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
          '(KHTML, like Gecko) Chrome/120.0 Safari/537.36')
@@ -31700,6 +31701,37 @@ def _bl_eps(name, budget=10.0):
 _BL_DM = {}     # 播放页 → cid（B站官方弹幕 XML 直接按 cid 取）
 
 
+def _bl_qn(page='', q=0):
+    """B站 quality: 127=8K 120=4K 116=1080P60 112=1080P+ 80=1080P 74=720P60
+    64=720P 32=480P 16=360P"""
+    q = q or (_BL_Q.get(page) or 0)
+    return {127: '·8K', 120: '·4K', 116: '·1080P60', 112: '·1080P+',
+            80: '·1080P', 74: '·720P60', 64: '·720P', 32: '·480P',
+            16: '·360P'}.get(q, '')
+
+
+def _bl_cookie():
+    """免登只有 720P（UGC）/480P（会员集）。同目录放 xmb_bili_cookie.txt，
+    写一行 SESSDATA=xxx（或整条 Cookie），就能拿 1080P/大会员清晰度。"""
+    try:
+        for d in (os.path.dirname(os.path.abspath(__file__)), '/sdcard/py',
+                  '/storage/emulated/0/py', '/sdcard/Download'):
+            p = os.path.join(d, 'xmb_bili_cookie.txt')
+            if os.path.exists(p):
+                t = (io.open(p, encoding='utf-8', errors='ignore').read() or '').strip()
+                if t:
+                    return t if '=' in t else 'SESSDATA=' + t
+    except Exception:
+        pass
+    try:
+        t = (os.environ.get('XMB_SESSDATA') or '').strip()
+        if t:
+            return t if '=' in t else 'SESSDATA=' + t
+    except Exception:
+        pass
+    return ''
+
+
 def _bl_play(page):
     """B站：4kzj 全 parsesId 已「解析失败」，它给的 .mpd 里 BaseURL 的 & 还没转义
     （ffmpeg 报 unterminated entity reference，谁都读不了）。改走自家 playurl 的
@@ -31716,6 +31748,9 @@ def _bl_play(page):
           '(KHTML, like Gecko) Chrome/120.0 Safari/537.36')
     s0 = _rq.Session()
     s0.headers.update({'User-Agent': ua, 'Referer': 'https://www.bilibili.com/'})
+    _ck = _bl_cookie()
+    if _ck:
+        s0.headers['Cookie'] = _ck
     try:
         s0.get('https://www.bilibili.com/', timeout=6)
     except Exception:
@@ -31741,12 +31776,15 @@ def _bl_play(page):
                     _BL_DM[page] = int(pick.get('cid') or 0)
                 except Exception:
                     pass
-                j2 = s0.get('https://api.bilibili.com/pgc/player/web/playurl',
-                            params={'ep_id': pick.get('id'), 'qn': 80, 'fnval': 1, 'fourk': 0},
-                            timeout=8).json()
-                d = ((j2.get('result') or {}).get('durl') or [])
-                if d:
-                    url = d[0].get('url') or ''
+                for _qn in ((112, 80, 64, 32, 16) if _ck else (80, 64, 32, 16)):
+                    j2 = s0.get('https://api.bilibili.com/pgc/player/web/playurl',
+                                params={'ep_id': pick.get('id'), 'qn': _qn, 'fnval': 1,
+                                        'fourk': 1, 'fnver': 0}, timeout=8).json()
+                    d = ((j2.get('result') or {}).get('durl') or [])
+                    if d:
+                        url = d[0].get('url') or ''
+                        _BL_Q[page] = int(((j2.get('result') or {}).get('quality')) or 0)
+                        break
         elif mbv:
             bv = mbv.group(1)
             j1 = s0.get('https://api.bilibili.com/x/web-interface/view',
@@ -31757,12 +31795,15 @@ def _bl_play(page):
                     _BL_DM[page] = int(cid)
                 except Exception:
                     pass
-                j2 = s0.get('https://api.bilibili.com/x/player/playurl',
-                            params={'bvid': bv, 'cid': cid, 'qn': 80, 'fnval': 1, 'fourk': 0},
-                            timeout=8).json()
-                d = ((j2.get('data') or {}).get('durl') or [])
-                if d:
-                    url = d[0].get('url') or ''
+                for _qn in ((112, 80, 64, 32, 16) if _ck else (80, 64, 32, 16)):
+                    j2 = s0.get('https://api.bilibili.com/x/player/playurl',
+                                params={'bvid': bv, 'cid': cid, 'qn': _qn, 'fnval': 1,
+                                        'fourk': 1, 'fnver': 0}, timeout=8).json()
+                    d = ((j2.get('data') or {}).get('durl') or [])
+                    if d:
+                        url = d[0].get('url') or ''
+                        _BL_Q[page] = int(((j2.get('data') or {}).get('quality')) or 0)
+                        break
     except Exception:
         url = ''
     _BL_CACHE[page] = (time.time() + (600 if url else 20), url)
@@ -33329,11 +33370,13 @@ class Spider(XMFCore):
                         return
                     # 头 3 集里有一集能出流就上线；全都不行也照样挂，
                     # 让面板显示「·失效」而不是整条线消失（影探4K 版的做法）
-                    _ok = any(_bl_play(pg) for _lab, pg in _e[:3])
-                    _box['bl'] = [('哔哩哔哩·官方MP4'
-                                   if _ok else '哔哩哔哩·官方MP4·待观察',
-                                   '#'.join('%s$blweb:%s' % (lab, page) for lab, page in _e))]
-                    _box['bl'] = [('哔哩哔哩·官方MP4',
+                    _ok, _q = False, 0
+                    for _lab, pg in _e[:6]:
+                        if _bl_play(pg):
+                            _ok = True
+                            _q = max(_q, _BL_Q.get(pg) or 0)
+                    _box['bl'] = [('哔哩哔哩·官方' + _bl_qn('', _q)
+                                   if _ok else '哔哩哔哩·官方·待观察',
                                    '#'.join('%s$blweb:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['bl'] = []
