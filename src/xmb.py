@@ -32756,6 +32756,31 @@ def _dmx_serve():
 
 # ============== 第三方弹幕源（LogVar / 弹弹play 协议，直接给 XML 地址） ==============
 _DMX3_BASE = 'https://dm.66608880.xyz/87654321'
+_DMX3_SET = ['']
+
+
+def _dm3_base():
+    """第三方弹幕库根地址。同目录或 /sdcard/py/ 放 dm3_base.txt，写一行就覆盖，
+    例如 https://172.252.125.145/87654321 —— 源里直接调它，不经过任何中转。"""
+    if _DMX3_SET[0]:
+        return _DMX3_SET[0]
+    cands = ['/sdcard/py/dm3_base.txt', '/storage/emulated/0/py/dm3_base.txt']
+    try:
+        cands.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                     'dm3_base.txt'))
+    except Exception:
+        pass
+    for q in cands:
+        try:
+            if os.path.exists(q):
+                t = open(q, encoding='utf-8', errors='ignore').read().strip()
+                t = re.sub(r'\s+', '', t)
+                if t.startswith('http'):
+                    _DMX3_SET[0] = t.rstrip('/')
+                    return _DMX3_SET[0]
+        except Exception:
+            continue
+    return _DMX3_BASE
 _DMX3_CACHE = {}
 _DMX3_TLS = threading.Lock()
 
@@ -32804,7 +32829,7 @@ def _dm3_build(name):
 
         def _one(nm):
             try:
-                js = requests.get(_DMX3_BASE + '/api/v2/search/episodes',
+                js = requests.get(_dm3_base() + '/api/v2/search/episodes',
                                   params={'anime': nm}, headers=hh, timeout=12).json()
             except Exception:
                 return
@@ -32873,7 +32898,7 @@ def _dm3_url(name, ep, tag=''):
         eid = hit['by_ep'].get(n) or hit['by_ep'].get(1) or 0
     if not eid:
         return ''
-    return '%s/api/v2/comment/%s?withRelated=true&format=xml' % (_DMX3_BASE, eid)
+    return '%s/api/v2/comment/%s?withRelated=true&format=xml' % (_dm3_base(), eid)
 
 
 _DM3_OKC = {}
