@@ -4,7 +4,7 @@
       "key": "xmb_xf",
       "name": "🐝小蜜蜂｜全剧",
       "type": 3,
-      "api": "https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@main/src/xmb.py",
+      "api": "https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@25fac62/src/xmb.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0,
