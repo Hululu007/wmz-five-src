@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel5'
+        CODE_VERSION = '20261129.panel6'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33416,7 +33416,7 @@ def _panel_trim_lines(ff, uu):
                 pan.setdefault('百度', []).append((f, u))
             else:
                 rest.append((f, u))
-        # 其他 4K：优选 2 条，真 4K 优先、假 4K 排后；同源只留一条
+        # 其他 4K：只优选 1 条（真 4K 优先、同源只留一条）
         sel4 = []
         seen_src = set()
         for f, u in sorted(four, key=lambda t: (_4k_score(t[0]), t[0])):
@@ -33425,37 +33425,38 @@ def _panel_trim_lines(ff, uu):
                 continue
             seen_src.add(src)
             sel4.append((f, u))
-            if len(sel4) >= 2:
-                break
-        # 4K 不够 2 条时，从运营商云里补（这些本身就是 4K 云盘直链）
-        if len(sel4) < 2:
-            for k, arr in cloud.items():
-                for f, u in arr:
-                    if len(sel4) >= 2:
-                        break
-                    if (f, u) in sel4:
-                        continue
-                    sel4.append((f, u))
-                    break
-        # 运营商云：每家留一条（已进 sel4 的不再重复）
-        selcloud = []
+            break
+        # 运营商云：移动云/天翼云/联通云 合计只优选 1 条（带 4K 字样的优先）
+        def _cloud_score(f):
+            nm = str(f)
+            s4 = 0 if ('4K' in nm or '4k' in nm.lower()) else 1
+            for i, k in enumerate(('移动云', '天翼云', '联通云', '电信云', '华为云')):
+                if k in nm:
+                    return (s4, i, nm)
+            return (s4, 9, nm)
+        _cand = []
         for k, arr in cloud.items():
             for f, u in arr:
                 if (f, u) in sel4:
                     continue
-                selcloud.append((f, u))
+                _cand.append((f, u))
                 break
-        # 用户要求：网盘优先出——百度 → 夸克 → UC → 迅雷 → 115/阿里，再运营商云
-        _pan_order = ('百度',)
-        def _pan_rank(k):
-            for i, kw in enumerate(_pan_order):
-                if kw in str(k):
-                    return i
-            return len(_pan_order)
-        selpan = [arr[0] for kk, arr in sorted(pan.items(), key=lambda t: _pan_rank(t[0]))]
-        selcloud = [x for kk, x in sorted(
-            ((kk, v[0]) for kk, v in cloud.items()), key=lambda t: _pan_rank(t[0]))]
-        selcloud = [x for x in selcloud if x not in sel4]
+        _cand.sort(key=lambda t: _cloud_score(t[0]))
+        selcloud = _cand[:1]
+        # 网盘只出百度，最多 2 条（木偶/双星各一条，必须出现）
+        selpan = []
+        _seen_pan = set()
+        for kk, arr in pan.items():
+            for f, u in arr:
+                nmw = str(f)
+                if nmw in _seen_pan:
+                    continue
+                _seen_pan.add(nmw)
+                selpan.append((f, u))
+                if len(selpan) >= 2:
+                    break
+            if len(selpan) >= 2:
+                break
         out = selpan + selcloud + off + sel4
         n1080 = 0
         for f, u in rest:
@@ -33997,6 +33998,21 @@ class Spider(XMFCore):
                     self._tag_speed(vod, _th)
                 except Exception:
                     pass
+        # 用户要求：失效的线路（含官方线）不出现在面板里；全失效时才保留原样
+        for vod in ((core or {}).get('list') or []):
+            if not isinstance(vod, dict):
+                continue
+            try:
+                _f2 = [x for x in str(vod.get('vod_play_from') or '').split('$$$') if x]
+                _u2 = [x for x in str(vod.get('vod_play_url') or '').split('$$$') if x]
+                if len(_f2) != len(_u2) or not _f2:
+                    continue
+                _keep = [(f, u) for f, u in zip(_f2, _u2) if '失效' not in f]
+                if _keep and len(_keep) < len(_f2):
+                    vod['vod_play_from'] = '$$$'.join(f for f, _ in _keep)
+                    vod['vod_play_url'] = '$$$'.join(u for _, u in _keep)
+            except Exception:
+                pass
         return core
 
     SPEED_BUDGET = 5.2      # 量速总共等这么久（并行，测不出就不加）
