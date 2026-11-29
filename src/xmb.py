@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel23'
+        CODE_VERSION = '20261129.panel24'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33425,7 +33425,7 @@ def _panel_trim_lines(ff, uu):
     运营商云（移动/联通/天翼/电信/华为）每家留一条、「其他 4K」优选出 2 条（必须 4K），
     1080 最多 3 条。返回裁剪后的 (ff, uu)。"""
     try:
-        OFF_N = ('腾讯官方', '芒果TV', '无意云')
+        OFF_N = ('腾讯官方', '芒果TV', '无意云', '奇艺·无意云')
         OFF_U = ('txhd:', 'mgx4:')
         CLOUD = ('移动云', '联通云', '天翼云', '电信云', '华为云')
         PAN = ('网盘', '百度', '夸克', '迅雷', '115', '阿里云盘')
@@ -33926,7 +33926,9 @@ class Spider(XMFCore):
             _mg_thread.start()
             _tx_thread.daemon = True
             _tx_thread.start()
-            # 爱奇艺/哔哩哔哩/优酷 官方线已按用户要求移除，不再起跑
+            _iq_thread.daemon = True
+            _iq_thread.start()   # 爱奇艺集页：只喂「奇艺·无意云」，官方空线不出
+            # 哔哩哔哩/优酷 官方线已按用户要求移除，不再起跑
         except Exception:
             _bd_thread = None
         _t.join(self.XF_BUDGET)
@@ -33997,6 +33999,21 @@ class Spider(XMFCore):
                     if _weps:
                         ff.append('无意云·4K·%d集' % _cnt)
                         uu.append('#'.join(_weps))
+                # 「奇艺·无意云」：爱奇艺集页交给无意云解析（奇艺官方直链现在出不了流）
+                _iqsrc = ''
+                for _f, _u in zip(ff, uu):
+                    if _u.startswith('iqweb:'):
+                        _iqsrc = _u
+                        break
+                if _iqsrc and not any('奇艺' in x and '无意云' in x for x in ff):
+                    _qeps = []
+                    for _it in _iqsrc.split('#'):
+                        if '$iqweb:' in _it:
+                            _lab, _tok = _it.split('$', 1)
+                            _qeps.append('%s$wyy:%s' % (_lab, _tok.split(':', 1)[1]))
+                    if _qeps:
+                        ff.append('奇艺·无意云·%d集' % len(_qeps))
+                        uu.append('#'.join(_qeps))
             except Exception:
                 pass
             # 用户要求：站点的「普通线路一」(-jsm3u8-)、「自建线路」(-covip-) 不要了
