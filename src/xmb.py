@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel29'
+        CODE_VERSION = '20261129.panel30'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32646,8 +32646,34 @@ _BD_PLAY_CACHE = {}
 _BD_DRIVE_BOX = {}
 
 
+def _bd_cookie():
+    """百度登录态优先级：环境变量 > 本地配置中心(config.json 里的 bd_cookie) > 源内常量。
+    用户在影视仓「配置中心/本地包 config.json」里填一次，源就自动用他的登录态验证。"""
+    import os as _os
+    ck = (_os.environ.get('BD_COOKIE') or '').strip()
+    if ck:
+        return ck
+    for fn in ('config.json', 'config-xmb.json'):
+        try:
+            _p = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), fn)
+            if not _os.path.exists(_p):
+                _p = _os.path.join(_os.getcwd(), fn)
+            if _os.path.exists(_p):
+                _j = json.load(open(_p, encoding='utf-8', errors='ignore'))
+                for k in ('bd_cookie', 'BD_COOKIE', 'baidu_cookie'):
+                    v = (_j.get(k) or '').strip() if isinstance(_j, dict) else ''
+                    if v:
+                        return v
+        except Exception:
+            pass
+    return BD_COOKIE
+
+
 def _bd_drive():
     d = _BD_DRIVE_BOX.get("d")
+    if d is None:
+        d = BaiduDrive(_bd_cookie())
+        _BD_DRIVE_BOX["d"] = d
     if d is None:
         d = BaiduDrive(BD_COOKIE)
         _BD_DRIVE_BOX["d"] = d
