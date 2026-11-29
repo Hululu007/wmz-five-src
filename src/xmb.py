@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel13'
+        CODE_VERSION = '20261129.panel14'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34132,17 +34132,29 @@ class Spider(XMFCore):
                     if _k in str(flag or ''):
                         _tg = _v
                         break
-                _u5 = _dmk_guess(_nm, _ep) if _nm else ''
-                if not _u5 and _nm:
-                    _u5 = _dm3_url(_nm, _ep, _tg)
-                if not _u5 and _nm:
-                    try:
-                        _t = threading.Thread(target=_dm3_build, args=(_nm,), daemon=True)
-                        _t.start()
-                        _t.join(6.0)     # 有界兜底：手快点也不至于拿不到第三方弹幕
-                    except Exception:
-                        pass
-                    _u5 = _dm3_url(_nm, _ep, _tg)
+                # 镜像搜索先起跑（约 4~8 秒），自建库探测限 3.5 秒并行做，谁先有就用谁
+                _bt = None
+                if _nm:
+                    _u5 = _dm3_url(_nm, _ep, _tg)      # 表已预热过就直接出
+                    if not _u5:
+                        try:
+                            _bt = threading.Thread(target=_dm3_build, args=(_nm,), daemon=True)
+                            _bt.start()
+                        except Exception:
+                            _bt = None
+                        _gt = {}
+                        def _pick_self():
+                            try:
+                                _gt['v'] = _dmk_guess(_nm, _ep)
+                            except Exception:
+                                _gt['v'] = ''
+                        _pt = threading.Thread(target=_pick_self, daemon=True)
+                        _pt.start()
+                        _pt.join(3.5)
+                        _u5 = _gt.get('v') or ''
+                        if not _u5 and _bt is not None:
+                            _bt.join(7.0)
+                            _u5 = _dm3_url(_nm, _ep, _tg)
                 if not _u5 and _nm:
                     # 换清洗过的剧名再试一次（去《》、去年份括号、去季数）
                     try:
