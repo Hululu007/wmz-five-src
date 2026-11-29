@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel2'
+        CODE_VERSION = '20261129.panel4'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33443,8 +33443,18 @@ def _panel_trim_lines(ff, uu):
                     continue
                 selcloud.append((f, u))
                 break
-        selpan = [arr[0] for arr in pan.values()]
-        out = off + sel4 + selcloud + selpan
+        # 用户要求：网盘优先出——百度 → 夸克 → UC → 迅雷 → 115/阿里，再运营商云
+        _pan_order = ('百度', '夸克', 'UC', '迅雷', '115', '阿里')
+        def _pan_rank(k):
+            for i, kw in enumerate(_pan_order):
+                if kw in str(k):
+                    return i
+            return len(_pan_order)
+        selpan = [arr[0] for kk, arr in sorted(pan.items(), key=lambda t: _pan_rank(t[0]))]
+        selcloud = [x for kk, x in sorted(
+            ((kk, v[0]) for kk, v in cloud.items()), key=lambda t: _pan_rank(t[0]))]
+        selcloud = [x for x in selcloud if x not in sel4]
+        out = selpan + selcloud + off + sel4
         n1080 = 0
         for f, u in rest:
             if n1080 >= 3:
@@ -33840,6 +33850,11 @@ class Spider(XMFCore):
             _tx_thread = _th.Thread(target=_job_tx)
             _iq_thread = _th.Thread(target=_job_iq)
             _bl_thread = _th.Thread(target=_job_bl)
+            # 网盘优先：百度/夸克这两个任务先起跑，别的线路慢半拍也没关系
+            _bd_thread.daemon = True
+            _bd_thread.start()
+            _muou_thread.daemon = True
+            _muou_thread.start()
             _iq_thread.daemon = True
             _iq_thread.start()
             _mg_thread.daemon = True
@@ -33848,10 +33863,6 @@ class Spider(XMFCore):
             _tx_thread.start()
             _bl_thread.daemon = True
             _bl_thread.start()
-            _bd_thread.daemon = True
-            _bd_thread.start()
-            _muou_thread.daemon = True
-            _muou_thread.start()
         except Exception:
             _bd_thread = None
         _t.join(self.XF_BUDGET)
