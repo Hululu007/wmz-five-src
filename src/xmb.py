@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel8'
+        CODE_VERSION = '20261129.panel9'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33459,9 +33459,9 @@ def _panel_trim_lines(ff, uu):
                 continue
             _seen_pan.add(nmw)
             selpan.append((f, u))
-            if len(selpan) >= len(off):
+            if len(selpan) >= max(2, len(off)):
                 break
-        while len(off) > len(selpan):
+        while max(2, len(off)) > len(selpan):
             selpan.append(('百度网盘·失效%d' % (len(selpan) + 1), '暂不可用$hole:网盘'))
         out = selpan + selcloud + off + sel4
         n1080 = 0
@@ -33864,14 +33864,9 @@ class Spider(XMFCore):
             _bd_thread.start()
             _muou_thread.daemon = True
             _muou_thread.start()
-            _iq_thread.daemon = True
-            _iq_thread.start()
             _mg_thread.daemon = True
             _mg_thread.start()
-            _tx_thread.daemon = True
-            _tx_thread.start()
-            _bl_thread.daemon = True
-            _bl_thread.start()
+            # 腾讯/爱奇艺/哔哩哔哩/优酷 官方线已按用户要求移除，不再起跑
         except Exception:
             _bd_thread = None
         _t.join(self.XF_BUDGET)
@@ -33910,8 +33905,12 @@ class Spider(XMFCore):
                  + list(_box.get('bd') or []))
         # 规定的线路一条都不能少：抓不到就补一条 ·失效 占位（点了给提示，不影响别的线）
         try:
+            # 用户要求：官方线里腾讯/爱奇艺/优酷/哔哩哔哩全部删掉，只留芒果TV
+            lines = [(f, u) for f, u in lines
+                     if not any(str(f or '').startswith(k) for k in
+                                ('腾讯官方', '爱奇艺官方', '哔哩哔哩', '优酷官方'))]
             _hn = [str(x[0] or '') for x in lines]
-            for _lb in ('腾讯官方线路', '爱奇艺官方', '芒果TV', '哔哩哔哩', '优酷官方'):
+            for _lb in ('芒果TV',):
                 if not any(n.startswith(_lb) for n in _hn):
                     lines.append((_lb + '·失效', '暂不可用$hole:%s' % _lb))
             _hn = [str(x[0] or '') for x in lines]
