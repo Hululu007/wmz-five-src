@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel17'
+        CODE_VERSION = '20261129.panel18'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33892,13 +33892,18 @@ class Spider(XMFCore):
                 if not _nm:
                     return
                 try:
-                    # 用户要求：不用夸克，只用百度
-                    _links = [x for x in _mipan_search(_nm, 8.0) if x[0] == 'baidu']
-                    for _u in [x[1] for x in _links][:3]:
-                        _e = _bd_eps(_u, 10.0)
-                        if _e:
-                            _box['muou'] = ('觅盘·网盘·百度网盘·%d集' % _e.count('#'), _e)
-                            return
+                    # 用户要求：不用夸克，只用百度；觅盘给的百度分享依次全试（最多 3 条），取集数最多的
+                    _links = [x for x in _mipan_search(_nm, 7.0) if x[0] == 'baidu'][:3]
+                    _best = None
+                    for _typ, _u, _note in _links:
+                        _e = _bd_eps(_u, 4.5)
+                        if not _e:
+                            continue
+                        _sc = (_e.count('#'), 1 if ('全' in str(_note) and '集' in str(_note)) else 0)
+                        if _best is None or _sc > _best[0]:
+                            _best = (_sc, _e)
+                    if _best:
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集' % _best[0][0], _best[1])
                 except Exception:
                     pass
 
@@ -33928,7 +33933,7 @@ class Spider(XMFCore):
             pass
         try:
             if _muou_thread is not None:
-                _muou_thread.join(12.0)
+                _muou_thread.join(14.0)
         except Exception:
             pass
         try:
