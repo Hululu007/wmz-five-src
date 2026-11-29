@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel12'
+        CODE_VERSION = '20261129.panel13'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33872,7 +33872,7 @@ class Spider(XMFCore):
             pass
         try:
             if _muou_thread is not None:
-                _muou_thread.join(9.0)
+                _muou_thread.join(12.0)
         except Exception:
             pass
         try:
