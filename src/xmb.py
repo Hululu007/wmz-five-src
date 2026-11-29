@@ -32896,8 +32896,12 @@ def _dm3_prefetch(name):
         pass
 
 
+_DM3_TAG_LAST = ['']
+
+
 def _dm3_url(name, ep, tag=''):
     """只用已建好的表，绝不在这里发请求，保证点播不被拖慢。"""
+    _DM3_TAG_LAST[0] = (tag or '').lower()
     hit = _DM3_SERIES.get(_title_norm(name))
     if not hit:
         return ''
@@ -32906,6 +32910,7 @@ def _dm3_url(name, ep, tag=''):
     tg = hit['tags'].get((tag or '').lower()) or {}
     if tg.get(n):
         eid = tg[n]
+        _DM3_TAG_LAST[0] = (tag or '').lower()
     if not eid:
         eid = hit['by_ep'].get(n) or hit['by_ep'].get(1) or 0
     if not eid:
@@ -33844,7 +33849,7 @@ class Spider(XMFCore):
                     _u5 = _dm3_url(_nm, _ep, _tg)
                 _list = []
                 if _u5:
-                    _use_tg = _tg or _DM3_TAG_LAST[0]
+                    _use_tg = _tg or (_DM3_TAG_LAST[0] if '_DM3_TAG_LAST' in globals() else '')
                     _pfx = '自建库弹幕' if '/dmk/' in str(_u5) else '第三方弹幕'
                     _lab = {'qq': _pfx + '·腾讯', 'iqiyi': _pfx + '·爱奇艺',
                             'youku': _pfx + '·优酷', 'imgo': _pfx + '·芒果'}.get(_use_tg)
