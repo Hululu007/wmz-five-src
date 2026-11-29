@@ -32913,6 +32913,11 @@ def _dm3_url(name, ep, tag=''):
         _DM3_TAG_LAST[0] = (tag or '').lower()
     if not eid:
         eid = hit['by_ep'].get(n) or hit['by_ep'].get(1) or 0
+    if eid and not _DM3_TAG_LAST[0]:
+        for _k, _v in (hit.get('tags') or {}).items():
+            if (_v or {}).get(n) or (_v or {}).get(1):
+                _DM3_TAG_LAST[0] = str(_k or '').lower()
+                break
     if not eid:
         return ''
     base = hit.get('base') or _dm3_base()
