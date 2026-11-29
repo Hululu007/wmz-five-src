@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel16'
+        CODE_VERSION = '20261129.panel17'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33892,20 +33892,12 @@ class Spider(XMFCore):
                 if not _nm:
                     return
                 try:
-                    _links = _mipan_search(_nm, 8.0)
-                    if not _links:
-                        return
-                    _bd = [x for x in _links if x[0] == 'baidu']
-                    _qk = [x for x in _links if x[0] == 'quark']
-                    if _bd:
-                        _e = _bd_eps(_bd[0][1], 12.0)
+                    # 用户要求：不用夸克，只用百度
+                    _links = [x for x in _mipan_search(_nm, 8.0) if x[0] == 'baidu']
+                    for _u in [x[1] for x in _links][:3]:
+                        _e = _bd_eps(_u, 10.0)
                         if _e:
                             _box['muou'] = ('觅盘·网盘·百度网盘·%d集' % _e.count('#'), _e)
-                            return
-                    for _u in [x[1] for x in _qk][:3]:
-                        _e5, _c5 = _muou_eps(_u)
-                        if _e5:
-                            _box['muou'] = ('觅盘·网盘·夸克·%d集' % _c5, _e5)
                             return
                 except Exception:
                     pass
