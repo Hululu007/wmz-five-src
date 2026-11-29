@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.biliq'
+        CODE_VERSION = '20261129.dmorder'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32964,6 +32964,46 @@ def _dm3_url(name, ep, tag=''):
     return '%s/api/v2/comment/%s?withRelated=true&format=xml' % (base, eid)
 
 
+
+def _dm_pick(name, ep, tag='', label=''):
+    """弹幕候选顺序：先用自建库（静态 XML，命中就不会走到镜像），
+    自建库没有这份，才退回自建库镜像（danmu_api）。返回壳要的 [{name,url}]。"""
+    out = []
+    nm = str(name or '').strip()
+    if not nm:
+        return out
+    try:
+        n = max(1, int(ep or 1))
+    except Exception:
+        n = 1
+    try:
+        g = _dmk_guess(nm, n)
+    except Exception:
+        g = ''
+    if g:
+        out.append({'name': str(label or '').replace('第三方', '自建库') or '自建库弹幕', 'url': g})
+        return out
+    try:
+        base = _dmk_base()
+        if base:
+            u = '%s/dm3_%s_%08x_%d.xml' % (
+                base, ((tag or '') or 'x').lower(),
+                zlib.crc32(nm.encode('utf-8')) & 0xffffffff, n)
+            if _dmk_probe(u):
+                out.append({'name': str(label or '').replace('第三方', '自建库') or '自建库弹幕',
+                            'url': u})
+                return out
+    except Exception:
+        pass
+    try:
+        u = _dm3_url(nm, n, tag)
+    except Exception:
+        u = ''
+    if u:
+        out.append({'name': '自建库弹幕·镜像', 'url': u})
+    return out
+
+
 _DM3_OKC = {}
 
 
@@ -34065,9 +34105,7 @@ class Spider(XMFCore):
                 _dm_list = []
                 _bi = _DM3_TOK.get(s) or {}
                 if _bi.get('name'):
-                    _u3 = _dm3_url(_bi['name'], int(_bi.get('ep') or 1), '')
-                    if _u3:
-                        _dm_list.append({'name': ('自建库弹幕' if '/dmk/' in str(_u3) else '自建库弹幕·镜像'), 'url': _u3})
+                    _dm_list.extend(_dm_pick(_bi['name'], int(_bi.get('ep') or 1), ''))
                 _cid = _BL_DM.get(page) or 0
                 if _cid:
                     # 原链配官方弹幕（B站官方 XML，部分 cid 会 412，所以排在第三条）
