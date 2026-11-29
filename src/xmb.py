@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel6'
+        CODE_VERSION = '20261129.panel7'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33460,7 +33460,7 @@ def _panel_trim_lines(ff, uu):
         out = selpan + selcloud + off + sel4
         n1080 = 0
         for f, u in rest:
-            if n1080 >= 3:
+            if n1080 >= 1:
                 break
             n1080 += 1
             out.append((f, u))
@@ -33902,6 +33902,23 @@ class Spider(XMFCore):
         lines = (list(_box.get('xf') or []) + list(_box.get('mg') or []) + list(_box.get('tx') or [])
                  + list(_box.get('iq') or []) + list(_box.get('bl') or [])
                  + list(_box.get('bd') or []))
+        # 规定的线路一条都不能少：抓不到就补一条 ·失效 占位（点了给提示，不影响别的线）
+        try:
+            _hn = [str(x[0] or '') for x in lines]
+            for _lb in ('腾讯官方线路', '爱奇艺官方', '芒果TV', '哔哩哔哩', '优酷官方'):
+                if not any(n.startswith(_lb) for n in _hn):
+                    lines.append((_lb + '·失效', '暂不可用$hole:%s' % _lb))
+            _hn = [str(x[0] or '') for x in lines]
+            if not any('百度网盘' in n for n in _hn):
+                lines.append(('木偶·网盘·百度网盘·失效', '暂不可用$hole:百度网盘'))
+                lines.append(('双星·网盘·百度网盘·失效', '暂不可用$hole:百度网盘'))
+            elif not any('双星' in n and '百度网盘' in n for n in _hn):
+                lines.append(('双星·网盘·百度网盘·失效', '暂不可用$hole:百度网盘'))
+            _hn = [str(x[0] or '') for x in lines]
+            if not any(any(k in n for k in ('移动云', '天翼云', '联通云')) for n in _hn):
+                lines.append(('移动云·4K·失效', '暂不可用$hole:运营商云'))
+        except Exception:
+            pass
         for vod in ((core or {}).get('list') or []):
             if not isinstance(vod, dict):
                 continue
@@ -33951,8 +33968,8 @@ class Spider(XMFCore):
             for f, u in lines:
                 if any(k in f for k in self.XF_SKIP) and not ('百度' in f and '网盘' in f):
                     continue   # 稀饭那边只留 4K/云线，网盘一律不上；百度网盘单独加
-                if '优酷' in f:
-                    continue   # 影探侧带出来的「影探·优酷·1080P」同样摘掉
+                if '优酷' in f and not str(u).startswith('暂不可用$hole:'):
+                    continue   # 影探侧带出来的「影探·优酷·1080P」同样摘掉；占位线放行
                 if any(self._nm(f) == self._nm(x) for x in ff):
                     continue
                 ff.append(f)
@@ -33998,21 +34015,7 @@ class Spider(XMFCore):
                     self._tag_speed(vod, _th)
                 except Exception:
                     pass
-        # 用户要求：失效的线路（含官方线）不出现在面板里；全失效时才保留原样
-        for vod in ((core or {}).get('list') or []):
-            if not isinstance(vod, dict):
-                continue
-            try:
-                _f2 = [x for x in str(vod.get('vod_play_from') or '').split('$$$') if x]
-                _u2 = [x for x in str(vod.get('vod_play_url') or '').split('$$$') if x]
-                if len(_f2) != len(_u2) or not _f2:
-                    continue
-                _keep = [(f, u) for f, u in zip(_f2, _u2) if '失效' not in f]
-                if _keep and len(_keep) < len(_f2):
-                    vod['vod_play_from'] = '$$$'.join(f for f, _ in _keep)
-                    vod['vod_play_url'] = '$$$'.join(u for _, u in _keep)
-            except Exception:
-                pass
+        # 失效线不再删除：用户要求规定的线路必须全部出现在面板里（失效就标·失效）
         return core
 
     SPEED_BUDGET = 5.2      # 量速总共等这么久（并行，测不出就不加）
@@ -34183,6 +34186,9 @@ class Spider(XMFCore):
 
     def _pc(self, flag, id, vipFlags=None):
         s = str(id or '')
+        if s.startswith('hole:'):
+            return {'parse': 0, 'jx': 0, 'url': '',
+                    'msg': '这条线路这次没抓出来（%s），换别的线路' % s.split(':', 1)[-1]}
         if s.startswith('mgx4:'):
             page = s.split(':', 1)[1]
             u = _mg_play(page, True) or _mg_play(page, False)
