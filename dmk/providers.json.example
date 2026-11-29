@@ -1,0 +1,9 @@
+{
+  "dm3": {
+    "base": "https://你的第三方域名/token路径",
+    "episodes": "/api/v2/search/episodes?anime={name}",
+    "comment": "/api/v2/comment/{eid}?withRelated=true&format=xml",
+    "token": "",
+    "token_header": ""
+  }
+}

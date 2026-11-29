@@ -139,6 +139,117 @@ def bl_xml(cid):
     return t if '<d p=' in t else ''
 
 
+def _providers():
+    p = os.path.join(OUT, 'providers.json')
+    try:
+        return json.load(open(p, encoding='utf-8'))
+    except Exception:
+        return {}
+
+
+def _dm3_cfg():
+    c = dict(_providers().get('dm3') or {})
+    if not c.get('base'):
+        return None
+    c['base'] = c['base'].rstrip('/')
+    return c
+
+
+def _dm3_get(cfg, path):
+    tk = cfg.get('token') or ''
+    params = {}
+    h = {'User-Agent': cfg.get('ua') or UA, 'Referer': cfg['base'] + '/'}
+    if tk:
+        if cfg.get('token_header'):
+            h[cfg['token_header']] = tk
+        else:
+            params['token'] = tk
+    return requests.get(cfg['base'] + path, params=params, headers=h,
+                        timeout=cfg.get('timeout') or 20)
+
+
+def _num(s):
+    m = re.search(r'\d+', str(s or ''))
+    return int(m.group()) if m else 0
+
+
+def dm3_episode(cfg, name, ep):
+    """在第三方库里查 剧名+集数 对应的 episodeId"""
+    path = (cfg.get('episodes') or '/api/v2/search/episodes?anime={name}')
+    try:
+        r = _dm3_get(cfg, path.format(name=requests.utils.quote(name), ep=ep))
+        if r.status_code != 200:
+            return ''
+        js = r.json()
+    except Exception:
+        return ''
+    cands = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            eid = o.get('episodeId') or o.get('episode_id') or o.get('id')
+            if eid:
+                no = _num(o.get('episodeNo') or o.get('ep') or o.get('name') or o.get('title'))
+                cands.append((no, str(eid)))
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(js)
+    for no, eid in cands:
+        if no == int(ep):
+            return eid
+    if len(cands) >= int(ep):
+        return cands[int(ep) - 1][1]
+    return ''
+
+
+def dm3_xml(name, ep):
+    """第三方库：拿到的 XML 原样入库，命名仍是 iq_<crc>_<ep>.xml，壳那边无感"""
+    cfg = _dm3_cfg()
+    if not cfg:
+        return ''
+    eid = dm3_episode(cfg, name, ep)
+    if not eid:
+        return ''
+    path = (cfg.get('comment') or '/api/v2/comment/{eid}?withRelated=true&format=xml')
+    try:
+        r = _dm3_get(cfg, path.format(eid=requests.utils.quote(eid)))
+        if r.status_code != 200:
+            return ''
+        t = r.text or ''
+        if '<d p=' in t:
+            return t
+        js = r.json()
+    except Exception:
+        return ''
+    items = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            if ('p' in o or 'time' in o or 'stime' in o) and ('m' in o or 'text' in o or 'content' in o):
+                items.append(o)
+            else:
+                for v in o.values():
+                    walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(js)
+    rows = []
+    for it in items:
+        try:
+            t0 = float(str(it.get('p') or it.get('time') or it.get('stime') or 0).split(',')[0])
+        except Exception:
+            t0 = 0.0
+        txt = it.get('m') or it.get('text') or it.get('content') or ''
+        if txt:
+            rows.append((t0, str(txt)))
+    rows.sort(key=lambda x: x[0])
+    return to_xml(rows, '%s#%d' % (name, ep)) if rows else ''
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     tg = os.path.join(OUT, 'targets.json')
@@ -158,6 +269,12 @@ def main():
                     continue
                 rows = iq_rows(name, ep)
                 if not rows:
+                    xml = dm3_xml(name, ep)
+                    if xml:
+                        open(path, 'w', encoding='utf-8').write(xml)
+                        made += 1
+                        print('iq', name, ep, 'via dm3', len(xml))
+                        continue
                     print('miss', name, ep)
                     continue
                 open(path, 'w', encoding='utf-8').write(to_xml(rows, '%s#%d' % (name, ep)))
