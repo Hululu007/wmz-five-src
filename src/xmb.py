@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.dmorder'
+        CODE_VERSION = '20261129.panel'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33354,10 +33354,70 @@ def _dmx_attach(kind, page):
         return {}
 
 
+
+
+def _panel_trim_lines(ff, uu):
+    """面板线路收敛（用户要求）：官方线全留、网盘全留、芒果TV4K 必留、
+    运营商云（移动/联通/天翼/电信/华为）每家留一条、其余 4K 只优选出 1 条，1080 最多 3 条。
+    返回裁剪后的 (ff, uu)。"""
+    try:
+        OFF_N = ('腾讯官方', '爱奇艺官方', '芒果TV', '哔哩哔哩', '优酷官方')
+        OFF_U = ('txhd:', 'iqweb:', 'blweb:', 'mgx4:')
+        CLOUD = ('移动云', '联通云', '天翼云', '电信云', '华为云')
+        PAN = ('网盘', '百度', '夸克', 'UC', '迅雷', '115', '阿里云盘', '阿里')
+        def _is_off(f, u):
+            return any(t in str(u) for t in OFF_U) or str(f).startswith(OFF_N)
+        def _cloud_key(f):
+            for k in CLOUD:
+                if k in str(f):
+                    return k
+            return ''
+        def _is_pan(f, u):
+            return ('bdpan|' in str(u)) or any(k in str(f) for k in PAN)
+        def _is_4k(f):
+            nm = str(f)
+            low = nm.lower()
+            if any(k in nm for k in ('720', '480', '360', '标清', '流畅', '普清', '低清')):
+                return False
+            return any(k in low for k in ('4k', 'uhd', '2160', '至臻')) or ('4K' in nm)
+        out = []
+        cloud_seen = set()
+        pan_seen = set()
+        got_4k = False
+        n1080 = 0
+        for f, u in zip(ff, uu):
+            f = str(f or '')
+            if not f:
+                continue
+            if _is_off(f, u):
+                out.append((f, u)); continue
+            ck = _cloud_key(f)
+            if ck:
+                # 运营商云盘：每家只留第一条（4K 优先的那条已经在最前）
+                if ck in cloud_seen:
+                    continue
+                cloud_seen.add(ck); out.append((f, u)); continue
+            if _is_pan(f, u):
+                pk = next((k for k in ('百度', '夸克', 'UC', '迅雷', '115', '阿里') if k in f), f)
+                if pk in pan_seen:
+                    continue
+                pan_seen.add(pk); out.append((f, u)); continue
+            if _is_4k(f):
+                if got_4k:
+                    continue
+                got_4k = True; out.append((f, u)); continue
+            if n1080 >= 3:
+                continue
+            n1080 += 1; out.append((f, u))
+        return ([x[0] for x in out], [x[1] for x in out])
+    except Exception:
+        return ff, uu
+
+
 class Spider(XMFCore):
     XF_BUDGET = 7.0          # 稀饭线路最多等这么久，超时只上小蜜蜂自己的线
     BD_BUDGET = 12.0          # 百度网盘线（快映/木偶）最多等这么久
-    XF_SKIP = ('网盘', '快映', '木偶', '玩偶', '剧透')   # 这些线不往小蜜蜂面板里塞
+    XF_SKIP = ('快映', '玩偶', '剧透')   # 这些线不往小蜜蜂面板里塞；网盘/木偶要留（用户要求网盘必须显示）
 
     def _sx_only_detail(self, url):
         """搜索兜底进来的双星资源：自己组的详情，只带百度网盘线"""
@@ -33633,9 +33693,10 @@ class Spider(XMFCore):
                     _u = _mg_play(_e[0][1], True)
                     _nm2 = '芒果TV·4K'
                     if not _u:
+                        # 4K 档拿不到也照样挂（播时自动回落高清），不然面板里就没芒果了
                         _u = _mg_play(_e[0][1], False)
-                        _nm2 = '芒果TV'
-                    if not _u:
+                        _nm2 = '芒果TV·4K·高清兜底' if _u else '芒果TV·4K·待观察'
+                    if not _u and not _e:
                         _box['mg'] = []
                         return
                     _tok = '#'.join('%s$mgx4:%s' % (lab, page) for lab, page in _e)
@@ -33848,8 +33909,10 @@ class Spider(XMFCore):
             _keep = [(f, u) for f, u in zip(ff, uu)
                      if not ('txhd:' in u or 'iqweb:' in u or 'blweb:' in u
                              or (_yk_ok and f.startswith('优酷官方·1080P')))]
-            vod['vod_play_from'] = '$$$'.join([f for f, _ in _mine + _keep])
-            vod['vod_play_url'] = '$$$'.join([u for _, u in _mine + _keep])
+            _fft, _uut = _panel_trim_lines([f for f, _ in _mine + _keep],
+                                           [u for _, u in _mine + _keep])
+            vod['vod_play_from'] = '$$$'.join(_fft)
+            vod['vod_play_url'] = '$$$'.join(_uut)
             try:      # 记下每个播放页对应的剧名/集号，播放时按页取官方弹幕
                 _nm_all = str(vod.get('vod_name') or '')
                 for _u2 in (vod['vod_play_url'] or '').split('$$$'):
