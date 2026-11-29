@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel22'
+        CODE_VERSION = '20261129.panel23'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -30510,6 +30510,10 @@ import re as _re
 import threading
 from urllib.parse import unquote, quote
 
+WYY_PARSE = 'https://qsy.wya6.cn/unified_parse.php'
+WYY_KEY = 'ozZZQ'
+_WYY_CACHE = {}
+
 BD_COOKIE = 'BDUSS=hTd0sxblBmY3hZZjd1MTVtN0dVenJVb1llZ2N6NEhzUlpSOURtdG5uQnhoeUpwSVFBQUFBJCQAAAAAAAAAAAEAAAAcq2wzZ2FvMjMzNDUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHH6-mhx-vpoTm;STOKEN=f39e38007dc616d08439a9700fa4bb1e165d7e1eba9bee5f6cc759874e3453e3'
 BD_TRANSFER_FID = {}
 BD_TRANSFER_CACHE = {}
@@ -33421,7 +33425,7 @@ def _panel_trim_lines(ff, uu):
     运营商云（移动/联通/天翼/电信/华为）每家留一条、「其他 4K」优选出 2 条（必须 4K），
     1080 最多 3 条。返回裁剪后的 (ff, uu)。"""
     try:
-        OFF_N = ('腾讯官方', '芒果TV')
+        OFF_N = ('腾讯官方', '芒果TV', '无意云')
         OFF_U = ('txhd:', 'mgx4:')
         CLOUD = ('移动云', '联通云', '天翼云', '电信云', '华为云')
         PAN = ('网盘', '百度', '夸克', '迅雷', '115', '阿里云盘')
@@ -33970,6 +33974,31 @@ class Spider(XMFCore):
             uu = [x for x in str(vod.get('vod_play_url') or '').split('$$$') if x]
             # 站点自带「腾讯官方线路」= 它自己的 flv 云转链，常停在缓冲不动：先摘掉，
             # 让下面我们那条官方 m3u8 顶着同一个名字上第一
+            # 「无意云」线：把官方播放页交给无意云解析（浮光4K那条就是它）
+            try:
+                _wyy_src = None
+                for _f, _u in zip(ff, uu):
+                    if _u.startswith('txhd:'):
+                        _wyy_src = _u
+                        break
+                if _wyy_src is None:
+                    for _f, _u in zip(ff, uu):
+                        if _u.startswith('mgx4:'):
+                            _wyy_src = _u
+                            break
+                if _wyy_src and not any('无意云' in x for x in ff):
+                    _weps = []
+                    _cnt = 0
+                    for _it in _wyy_src.split('#'):
+                        if '$txhd:' in _it or '$mgx4:' in _it:
+                            _lab, _tok = _it.split('$', 1)
+                            _weps.append('%s$wyy:%s' % (_lab, _tok.split(':', 1)[1]))
+                            _cnt += 1
+                    if _weps:
+                        ff.append('无意云·4K·%d集' % _cnt)
+                        uu.append('#'.join(_weps))
+            except Exception:
+                pass
             # 用户要求：站点的「普通线路一」(-jsm3u8-)、「自建线路」(-covip-) 不要了
             # 「腾讯官方线路」(-qq-) 用我们自己的官方 m3u8 顶替，站点那条也摘掉
             _kk = [(f, u) for f, u in zip(ff, uu)
@@ -34164,7 +34193,7 @@ class Spider(XMFCore):
         out = []
         for i, f in enumerate(ff):
             got = box.get(i)
-            if 'MB/s' in f or '失效' in f or f.endswith('·有效') or '未收录' in f:
+            if 'MB/s' in f or '失效' in f or f.endswith('·有效') or '未收录' in f or '无意云' in f:
                 out.append(f)
                 continue
             if got is None:
@@ -34251,6 +34280,25 @@ class Spider(XMFCore):
         if s.startswith('hole:'):
             return {'parse': 0, 'jx': 0, 'url': '',
                     'msg': '%s 这次没搜到这部，换另一条网盘线或官方线' % s.split(':', 1)[-1]}
+        if s.startswith('wyy:'):
+            # 无意云解析：把腾讯/芒果的播放页丢给它，换回 m3u8
+            _pg = s[4:]
+            try:
+                _hit = _WYY_CACHE.get(_pg)
+                if _hit and time.time() - _hit[0] < 600:
+                    _j = _hit[1]
+                else:
+                    import requests as _rq
+                    _r = _rq.get(WYY_PARSE, params={'key': WYY_KEY, 'url': _pg},
+                                 headers={'User-Agent': 'okhttp/4.9.1'}, timeout=12)
+                    _j = _r.json()
+                    _WYY_CACHE[_pg] = (time.time(), _j)
+                if _j.get('status') == 'no_count' or not _j.get('url'):
+                    return {'parse': 0, 'jx': 0, 'url': '',
+                            'msg': '无意云次数不足（%s），在浮光App里签到后再试' % (_j.get('message') or '')}
+                return {'parse': 0, 'jx': 0, 'url': _j.get('url'), 'header': {'User-Agent': 'okhttp/4.9.1'}}
+            except Exception as _e:
+                return {'parse': 0, 'jx': 0, 'url': '', 'msg': '无意云解析失败'}
         if s.startswith('mgx4:'):
             page = s.split(':', 1)[1]
             u = _mg_play(page, True) or _mg_play(page, False)
