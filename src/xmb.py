@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel18'
+        CODE_VERSION = '20261129.panel19'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33963,12 +33963,6 @@ class Spider(XMFCore):
         lines = [(f, u) for f, u in lines
                  if not any(str(f or '').startswith(k) for k in
                             ('爱奇艺官方', '哔哩哔哩', '优酷官方'))]
-        # 网盘固定两条、一条都不能少：木偶/双星各自没抓到时，用同名线占位（点了给提示）
-        _all_nm = [str(x[0] or '') for x in lines]
-        if not any(('觅盘' in n and '网盘' in n) for n in _all_nm):
-            lines.append(('觅盘·网盘·百度网盘·未收录', '暂无资源$hole:觅盘'))
-        if not any(('双星' in n and '网盘' in n) for n in _all_nm):
-            lines.append(('双星·网盘·百度网盘·未收录', '暂无资源$hole:双星网盘'))
         for vod in ((core or {}).get('list') or []):
             if not isinstance(vod, dict):
                 continue
@@ -34025,6 +34019,14 @@ class Spider(XMFCore):
                 ff.append(f)
                 uu.append(u)
             # 我们这条腾讯官方 m3u8 排到第一位，点开就能播
+            # 网盘固定两条：真实线都在 ff 里之后再判断，抓到了就不补占位（之前判早了，出现两条觅盘）
+            _all_nm = [str(x or '') for x in ff]
+            if not any(('觅盘' in n and '网盘' in n) for n in _all_nm):
+                ff.append('觅盘·网盘·百度网盘·未收录')
+                uu.append('暂无资源$hole:觅盘')
+            if not any(('双星' in n and '网盘' in n) for n in _all_nm):
+                ff.append('双星·网盘·百度网盘·未收录')
+                uu.append('暂无资源$hole:双星网盘')
             _yk_ok = any(f.startswith('优酷官方·1080P') for f in ff)
             _mine = [(f, u) for f, u in zip(ff, uu)
                      if ('txhd:' in u or 'iqweb:' in u or 'blweb:' in u
