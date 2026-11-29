@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel28'
+        CODE_VERSION = '20261129.panel29'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34354,12 +34354,29 @@ class Spider(XMFCore):
                     _r = _rq.get(WYY_PARSE, params={'key': WYY_KEY, 'url': _pg},
                                  headers={'User-Agent': 'okhttp/4.9.1'}, timeout=12)
                     _j = _r.json()
-                    _WYY_CACHE[_pg] = (time.time(), _j)
+                    # 只缓存成功结果：失败/没次数不缓存，签到后马上能生效
+                    if _j.get('status') != 'no_count' and _j.get('url'):
+                        _WYY_CACHE[_pg] = (time.time(), _j)
                 _u8 = str(_j.get('url') or '')
                 _ok = (_j.get('status') != 'no_count') and _u8 and ('jxdb.mp4' not in _u8)
+                _alive = False
                 if _ok:
+                    # 坏链校验：拿头 200 字节，确认真是 m3u8/mp4，避免解析回死链直接黑屏
+                    try:
+                        import requests as _rq2
+                        _lk = _rq2.get(_u8, headers={'User-Agent': 'okhttp/4.9.1',
+                                                     'Referer': 'https://qsy.wya6.cn/'},
+                                       timeout=6, stream=True, allow_redirects=True)
+                        if _lk.status_code < 400:
+                            _head = next(_lk.iter_content(200), b'') or b''
+                            _alive = ('#EXTM3U' in _head.decode('utf8', 'ignore')) or len(_head) > 40
+                        _lk.close()
+                    except Exception:
+                        _alive = False
+                if _alive:
                     return {'parse': 0, 'jx': 0, 'url': _u8,
-                            'header': {'User-Agent': 'okhttp/4.9.1'}}
+                            'header': {'User-Agent': 'okhttp/4.9.1',
+                                       'Referer': 'https://qsy.wya6.cn/'}}
                 # 无意云没次数/只回广告片时，腾讯页直接用我们自己的官方直链兜底
                 if 'v.qq.com' in _pg:
                     try:
