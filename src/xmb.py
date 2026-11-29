@@ -32955,7 +32955,9 @@ def _dm3_attach(name, ep, tag, label):
         u = _dm3_url(name, ep, tag)
         if not u:
             return {}
-        return {'danmaku': [{'name': label, 'url': u}]}
+        _lb2 = str(label or '').replace('第三方', '自建库')
+        _lb2 = (_lb2 + '·镜像') if _lb2 else '自建库弹幕·镜像'
+        return {'danmaku': [{'name': _lb2, 'url': u}]}
     except Exception:
         return {}
 
@@ -33850,7 +33852,7 @@ class Spider(XMFCore):
                 _list = []
                 if _u5:
                     _use_tg = _tg or (_DM3_TAG_LAST[0] if '_DM3_TAG_LAST' in globals() else '')
-                    _pfx = '自建库弹幕' if '/dmk/' in str(_u5) else '第三方弹幕'
+                    _pfx = '自建库弹幕' if '/dmk/' in str(_u5) else '自建库弹幕·镜像'
                     _lab = {'qq': _pfx + '·腾讯', 'iqiyi': _pfx + '·爱奇艺',
                             'youku': _pfx + '·优酷', 'imgo': _pfx + '·芒果'}.get(_use_tg)
                     if not _lab:
@@ -33871,7 +33873,7 @@ class Spider(XMFCore):
                 out = {'parse': 0, 'jx': 0, 'url': u, 'header': {'User-Agent': MG_CDN_UA}}
                 _m3 = _DMX_META.get(page) or {}
                 if _m3.get('name'):
-                    _e3 = _dm3_attach(_m3['name'], _dmx_ep(_m3.get('ep')), 'imgo', '第三方弹幕·芒果')
+                    _e3 = _dm3_attach(_m3['name'], _dmx_ep(_m3.get('ep')), 'imgo', '自建库弹幕·芒果')
                     if _e3:
                         out.update(_e3)
                 return out
@@ -33885,7 +33887,7 @@ class Spider(XMFCore):
                 _m3 = _DMX_META.get(page) or {}
                 _tp = []
                 if _m3.get('name'):
-                    _e3 = _dm3_attach(_m3['name'], _dmx_ep(_m3.get('ep')), 'qq', '第三方·腾讯官方库')
+                    _e3 = _dm3_attach(_m3['name'], _dmx_ep(_m3.get('ep')), 'qq', '自建库弹幕·腾讯')
                     _tp = _e3.get('danmaku') or []
                 _all = _tp + _off
                 if _all:
@@ -33902,7 +33904,7 @@ class Spider(XMFCore):
                 _m3 = _DMX_META.get(page) or {}
                 _tp = []
                 if _m3.get('name'):
-                    _e3 = _dm3_attach(_m3['name'], _dmx_ep(_m3.get('ep')), 'iqiyi', '第三方·爱奇艺官方库')
+                    _e3 = _dm3_attach(_m3['name'], _dmx_ep(_m3.get('ep')), 'iqiyi', '自建库弹幕·爱奇艺')
                     _tp = _e3.get('danmaku') or []
                 _all = _tp + _off
                 if _all:
@@ -33922,7 +33924,7 @@ class Spider(XMFCore):
                 if _bi.get('name'):
                     _u3 = _dm3_url(_bi['name'], int(_bi.get('ep') or 1), '')
                     if _u3:
-                        _dm_list.append({'name': ('自建库弹幕' if '/dmk/' in str(_u3) else '第三方弹幕'), 'url': _u3})
+                        _dm_list.append({'name': ('自建库弹幕' if '/dmk/' in str(_u3) else '自建库弹幕·镜像'), 'url': _u3})
                 _cid = _BL_DM.get(page) or 0
                 if _cid:
                     # 原链配官方弹幕（B站官方 XML，部分 cid 会 412，所以排在第三条）
