@@ -32923,6 +32923,33 @@ def _dm3_url(name, ep, tag=''):
 _DM3_OKC = {}
 
 
+_DM3_WARM = {}
+
+
+def _dm3_warm(name, ep, budget=45.0):
+    """后台预热一集的弹幕，让云端（Netlify/EdgeOne）先把这集算好并缓存。
+    用户从详情页点线路到真正开播通常有 5~15 秒，冷启动 29 秒的坑就填掉一大半。"""
+    try:
+        key = _title_norm(name)
+        if not key:
+            return
+        ck = (key, int(ep or 1))
+        if _DM3_WARM.get(ck, 0) > time.time() - 600:
+            return
+        _DM3_WARM[ck] = time.time()
+        if not _DM3_SERIES.get(key):
+            _dm3_build(name)
+        u = _dm3_url(name, ep, '')
+        if '/dmk/' in u:
+            return          # 自建库本来就是静态，不用预热
+        t0 = time.time()
+        r = requests.get(u, headers={'User-Agent': UA}, timeout=budget, stream=False)
+        _DM3_WARM[ck] = time.time()
+        return (r.status_code, len(r.content or b''), round(time.time() - t0, 1))
+    except Exception:
+        return None
+
+
 def _dm3_ok(u):
     """轻量验一下这份 XML 真的有条目（空壳就 31 字节），免得壳里显示 0 条。"""
     hit = _DM3_OKC.get(u)
@@ -33745,6 +33772,9 @@ class Spider(XMFCore):
             _lastn = str((_first or {}).get('vod_name') or '')
             if _lastn:
                 globals()['_DM3_LAST_NAME'][0] = _lastn
+                # 后台预热第 1 集弹幕（不占用户等待时间）
+                _w = threading.Thread(target=_dm3_warm, args=(_lastn, 1), daemon=True)
+                _w.start()
         except Exception:
             pass
         for vod in ((core or {}).get('list') or []):
