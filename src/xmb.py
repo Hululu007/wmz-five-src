@@ -32668,6 +32668,7 @@ def iq(name, ep):
 # ===================== 官方弹幕（腾讯 / 爱奇艺 / B站）→ 本机 XML 服务 =====================
 _DMX_META = {}      # 播放页 → {'name': 剧名, 'ep': 集号}
 _DM3_TOK = {}       # 播放 token → {'name': 剧名, 'ep': 集号}（所有线路都记）
+_DM3_LAST_NAME = ['']   # 最近一次详情页剧名：token 表漏记时的兜底
 _DMX_DONE = {}      # key → xml bytes
 _DMX_JOB = {}       # key → 取数函数
 _DMX_FAIL = {}      # key → 上次取空的时间
@@ -32939,10 +32940,35 @@ def _dm3_ok(u):
     return ok
 
 
+def _dmk_guess(name, ep, tags=('x', 'youku', 'qq', 'iqiyi', 'imgo', 'tx', 'iq')):
+    """不看第三方表，直接按剧名+集号猜自建库文件名，命中就返回静态地址。
+    这样库里有剧时压根不用碰第三方（高峰期也不受影响）。"""
+    try:
+        base = _dmk_base()
+        if not (base and name):
+            return ''
+        crc = zlib.crc32(str(name).encode('utf-8')) & 0xffffffff
+        _n = max(1, int(ep or 1))
+        for tg in tags:
+            u = '%s/dm3_%s_%08x_%d.xml' % (base, tg, crc, _n)
+            if _dmk_probe(u):
+                return u
+        u = '%s/iq_%08x_%d.xml' % (base, crc, _n)
+        if _dmk_probe(u):
+            return u
+    except Exception:
+        pass
+    return ''
+
+
 def _dm3_attach(name, ep, tag, label):
     """第三方弹幕：自建库里有镜像（dm3_<tag>_<crc>_<集>.xml）就先用镜像，
     没有再回第三方站。镜像在 GitHub 上，不受第三方高峰期 503 / 522 影响。"""
     try:
+        _g = _dmk_guess(name, ep)
+        if _g:
+            _lb0 = str(label or '').replace('第三方', '自建库') or '自建库弹幕'
+            return {'danmaku': [{'name': _lb0, 'url': _g}]}
         base = _dmk_base()
         if base and name:
             _u = '%s/dm3_%s_%08x_%d.xml' % (
@@ -33226,6 +33252,10 @@ class Spider(XMFCore):
         """搜索兜底进来的双星资源：自己组的详情，只带百度网盘线"""
         ttl, eps, pan = _sx_detail(_dump(url), 6.0)
         name = re.sub(r'^【[^】]{1,6}】', '', ttl or '双星资源').strip()
+        try:
+            globals()['_DM3_LAST_NAME'][0] = name
+        except Exception:
+            pass
         eps_txt = ('更%d集' % eps) if eps and eps > 0 else ('全集' if eps == -1 else '')
         lines, urls = [], []
         for u in pan[:2]:
@@ -33710,6 +33740,13 @@ class Spider(XMFCore):
                                 _DMX_META[_tok[len(_pfx):]] = {'name': _nm_all, 'ep': _lab}
             except Exception:
                 pass
+        try:
+            _first = ((core or {}).get('list') or [{}])[0]
+            _lastn = str((_first or {}).get('vod_name') or '')
+            if _lastn:
+                globals()['_DM3_LAST_NAME'][0] = _lastn
+        except Exception:
+            pass
         for vod in ((core or {}).get('list') or []):
             if isinstance(vod, dict):
                 try:
@@ -33834,21 +33871,41 @@ class Spider(XMFCore):
             if isinstance(res, dict) and res.get('url') and not res.get('danmaku'):
                 _info = _DM3_TOK.get(str(id or '')) or {}
                 _nm = _info.get('name') or ''
-                _ep = int(_info.get('ep') or 1)
+                if not _nm:
+                    # token 表没记到（部分详情分支/搜索结果直进）→ 用最近详情剧名
+                    _nm = (globals().get('_DM3_LAST_NAME') or [''])[0]
+                _ep = int(_info.get('ep') or 0)
+                if _ep <= 0:
+                    try:
+                        _m = re.search(r'第(\d{1,3})[集话話]', str(flag or '') + ' ' + str(id or ''))
+                        _ep = int(_m.group(1)) if _m else 1
+                    except Exception:
+                        _ep = 1
                 _tg = ''
                 for _k, _v in (('腾讯', 'qq'), ('爱奇艺', 'iqiyi'), ('优酷', 'youku'), ('芒果', 'imgo')):
                     if _k in str(flag or ''):
                         _tg = _v
                         break
-                _u5 = _dm3_url(_nm, _ep, _tg) if _nm else ''
+                _u5 = _dmk_guess(_nm, _ep) if _nm else ''
+                if not _u5 and _nm:
+                    _u5 = _dm3_url(_nm, _ep, _tg)
                 if not _u5 and _nm:
                     try:
                         _t = threading.Thread(target=_dm3_build, args=(_nm,), daemon=True)
                         _t.start()
-                        _t.join(4.0)     # 有界兜底：手快点也不至于拿不到第三方弹幕
+                        _t.join(6.0)     # 有界兜底：手快点也不至于拿不到第三方弹幕
                     except Exception:
                         pass
                     _u5 = _dm3_url(_nm, _ep, _tg)
+                if not _u5 and _nm:
+                    # 换清洗过的剧名再试一次（去《》、去年份括号、去季数）
+                    try:
+                        _nm2 = re.sub(r'《|》|（[^）]*）|\([^)]*\)', '', str(_nm)).strip()
+                        _nm2 = re.sub(r'第[一二三四五六七八九十\d]+季$', '', _nm2).strip()
+                        if _nm2 and _nm2 != _nm:
+                            _u5 = _dm3_url(_nm2, _ep, _tg)
+                    except Exception:
+                        pass
                 _list = []
                 if _u5:
                     _use_tg = _tg or (_DM3_TAG_LAST[0] if '_DM3_TAG_LAST' in globals() else '')
