@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel31'
+        CODE_VERSION = '20261129.panel32'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32647,12 +32647,51 @@ _BD_DRIVE_BOX = {}
 
 
 def _bd_cookie():
-    """百度登录态优先级：环境变量 > 本地包里的 bd_cookie.txt > 本地包 config.json 的 bd_cookie > 源内常量。
-    把登录态放本地包里（和 config.json 同级）就能用，不用改源。"""
+    """百度登录态映射：优先用壳「配置中心/我的丨百度网盘」里登录好的那套。
+    读取顺序：BD_COOKIE 环境变量 → 壳的 shared_prefs/配置中心数据 → 本地包 bd_cookie.txt → 本地包 config.json 的 bd_cookie → 源内常量。"""
     import os as _os
+    import glob as _glob
+    _pat = re.compile(r'BDUSS=([^;"\s<>]+)(?:;|\s|$)[^;"\s<>]*STOKEN=([^;"\s<>]+)')
     ck = (_os.environ.get('BD_COOKIE') or '').strip()
-    if ck:
+    if 'BDUSS=' in ck:
         return ck
+
+    def _from_text(t):
+        m = _pat.search(t or '')
+        if m:
+            return 'BDUSS=%s;STOKEN=%s' % (m.group(1), m.group(2))
+        return ''
+
+    # 1) 壳的配置中心：登录态一般落在 shared_prefs 的 xml 里
+    _pkg_dirs = []
+    for root in ('/data/user/0', '/data/data'):
+        try:
+            if _os.path.isdir(root):
+                for d in _os.listdir(root):
+                    _pkg_dirs.append(_os.path.join(root, d))
+        except Exception:
+            pass
+    for base in (_os.getcwd(), _os.path.dirname(_os.getcwd())):
+        if base:
+            up = _os.path.dirname(base)
+            _pkg_dirs.append(up)
+            _pkg_dirs.append(_os.path.dirname(up))
+    _cands = []
+    for d in _pkg_dirs:
+        _cands += _glob.glob(_os.path.join(d, 'shared_prefs', '*.xml'))
+        _cands += _glob.glob(_os.path.join(d, 'files', '*.json'))
+        _cands += _glob.glob(_os.path.join(d, 'files', '*config*'))
+    for f in _cands[:200]:
+        try:
+            if _os.path.getsize(f) > 4 * 1024 * 1024:
+                continue
+            hit = _from_text(open(f, encoding='utf-8', errors='ignore').read())
+            if hit:
+                return hit
+        except Exception:
+            continue
+
+    # 2) 本地包里手写的登录态（bd_cookie.txt / config.json 的 bd_cookie）
     roots = []
     try:
         _here = _os.path.dirname(_os.path.abspath(__file__))
@@ -32661,23 +32700,20 @@ def _bd_cookie():
     for base in (_here, _os.getcwd()):
         if not base:
             continue
-        for up in (base, _os.path.dirname(base), _os.path.dirname(_os.path.dirname(base))):
+        for up in (base, _os.path.dirname(base)):
             if up and up not in roots:
                 roots.append(up)
     roots += ['/sdcard', '/sdcard/Download', '/storage/emulated/0',
-              '/storage/emulated/0/Download', '/storage/emulated/0/Android/data',
-              '/data/local/tmp', '/home/user/Doubao/chats/38410585652941058']
-    names = ('bd_cookie.txt', 'BD_COOKIE.txt', 'baidu_cookie.txt')
+              '/storage/emulated/0/Download', '/data/local/tmp',
+              '/home/user/Doubao/chats/38410585652941058']
     for d in roots:
-        for n in names:
+        for n in ('bd_cookie.txt', 'BD_COOKIE.txt', 'baidu_cookie.txt'):
             f = _os.path.join(d, n)
             try:
                 if _os.path.exists(f):
-                    t = open(f, encoding='utf-8', errors='ignore').read().strip()
-                    if t:
-                        for ln in t.splitlines():
-                            if ln.strip() and not ln.strip().startswith('#'):
-                                return ln.strip()
+                    for ln in open(f, encoding='utf-8', errors='ignore').read().splitlines():
+                        if ln.strip() and not ln.strip().startswith('#'):
+                            return ln.strip()
             except Exception:
                 continue
         for cj in ('config.json', 'config-xmb.json'):
