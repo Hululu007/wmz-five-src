@@ -1,0 +1,35 @@
+name: dmk danmaku build
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 */6 * * *"
+  push:
+    paths:
+      - "dmk/targets.json"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests
+      - name: build danmaku
+        run: DMK_ONLY_NEW=1 python3 dmk_build.py
+      - name: commit
+        run: |
+          git config user.name "dmk-bot"
+          git config user.email "dmk-bot@users.noreply.github.com"
+          git add dmk
+          if git diff --cached --quiet; then
+            echo "no change"
+          else
+            git commit -m "dmk: refresh $(date -u '+%F %H:%M')"
+            git push
+          fi

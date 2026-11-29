@@ -33014,6 +33014,33 @@ def _dmx_ep(label):
 
 
 _DMK_HOST = ''
+_DMK_BASE = ''
+
+
+def _dmk_base():
+    """GitHub 静态弹幕库根地址。同目录 dmk_base.txt 里写一行，例如
+    https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/dmk
+    文件名规则：iq_<crc32>_<集>.xml / tx_<vid>.xml / bl_<cid>.xml"""
+    global _DMK_BASE
+    if _DMK_BASE:
+        return _DMK_BASE
+    cands = ['/sdcard/py/dmk_base.txt', '/storage/emulated/0/py/dmk_base.txt']
+    try:
+        cands.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                     'dmk_base.txt'))
+    except Exception:
+        pass
+    for q in cands:
+        try:
+            if os.path.exists(q):
+                t = open(q, encoding='utf-8', errors='ignore').read().strip()
+                t = re.sub(r'\s+', '', t)
+                if t.startswith('http'):
+                    _DMK_BASE = t.rstrip('/')
+                    return _DMK_BASE
+        except Exception:
+            continue
+    return ''
 
 
 def _dmk_host():
@@ -33052,6 +33079,10 @@ def _dmx_attach(kind, page):
             vid = base.split('.')[0]
             if not re.match(r'^[a-z0-9]{8,}$', vid):
                 return {}
+            base = _dmk_base()
+            if base:
+                return {'danmaku': [{'name': '腾讯视频官方弹幕',
+                                     'url': '%s/tx_%s.xml' % (base, vid)}]}
             if host:
                 return {'danmaku': [{'name': '腾讯视频官方弹幕',
                                      'url': '%s/tx?v=%s' % (host, vid)}]}
@@ -33066,6 +33097,11 @@ def _dmx_attach(kind, page):
             ep = _dmx_ep(meta.get('ep'))
             if not name:
                 return {}
+            base = _dmk_base()
+            if base:
+                return {'danmaku': [{'name': '爱奇艺官方弹幕',
+                                     'url': '%s/iq_%08x_%d.xml' % (
+                                         base, zlib.crc32(name.encode('utf-8')) & 0xffffffff, ep)}]}
             if host:
                 return {'danmaku': [{'name': '爱奇艺官方弹幕',
                                      'url': '%s/iq?name=%s&ep=%d' % (
