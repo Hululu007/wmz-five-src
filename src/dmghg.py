@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import base64, hashlib, json, re, time, random, urllib.request
+import base64, hashlib, json, os, re, time, random, urllib.request, zlib
 from urllib.parse import urlencode, quote
 
 try:
@@ -389,6 +389,115 @@ def _gh_play(value):
 
 
 
+
+# ---------------- 弹幕（第三方库，跟源里同一套 dm3 接口） ----------------
+_GH_DM_C = {}
+
+
+def _gh_dm3_base():
+    for q in ('/sdcard/py/dm3_base.txt', '/storage/emulated/0/py/dm3_base.txt'):
+        try:
+            if os.path.exists(q):
+                t = open(q, encoding='utf-8', errors='ignore').read().strip()
+                if t.startswith('http'):
+                    return t.rstrip('/')
+        except Exception:
+            continue
+    return 'https://dm.66608880.xyz/87654321'
+
+
+def _gh_key(s):
+    return re.sub(r'[\s·:：\-—_、,，.。!！?？《》<>\[\]()（）]+', '', str(s or '')).lower()
+
+
+def _gh_epno(s):
+    m = re.search(r'\d+', str(s or ''))
+    return int(m.group()) if m else 0
+
+
+def _gh_dm3_series(name):
+    key = _gh_key(name)
+    hit = _GH_DM_C.get(key)
+    if hit and time.time() - hit.get('ts', 0) < 1800:
+        return hit
+    base = _gh_dm3_base()
+    try:
+        req = urllib.request.Request(
+            base + '/api/v2/search/episodes?anime=' + quote(str(name)),
+            headers={'User-Agent': GH_UA, 'Accept': 'application/json'})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            js = json.loads(r.read().decode('utf-8', 'ignore'))
+    except Exception:
+        return {}
+    animes = js.get('animes') or []
+    best = None
+    for a in animes:
+        tn = _gh_key(a.get('animeTitle'))
+        sc = 3 if (key and tn == key) else (2 if key and (key in tn or tn in key) else 0)
+        if best is None or sc > best[0]:
+            best = (sc, a)
+    if not best or best[0] <= 0:
+        return {}
+    by_ep, by_tag = {}, {}
+    for e in (best[1].get('episodes') or []):
+        eid = e.get('episodeId')
+        if not eid:
+            continue
+        n = _gh_epno(e.get('episodeTitle'))
+        by_ep.setdefault(n, eid)
+        m = re.search(r'【([^】]+)】', str(e.get('episodeTitle') or ''))
+        if m:
+            by_tag.setdefault(m.group(1).strip().lower(), {}).setdefault(n, eid)
+    d = {'by': by_ep, 'tags': by_tag, 'base': base, 'ts': time.time()}
+    _GH_DM_C[key] = d
+    return d
+
+
+def _gh_static_base():
+    for q in ('/sdcard/py/dmk_base.txt', '/storage/emulated/0/py/dmk_base.txt'):
+        try:
+            if os.path.exists(q):
+                t = open(q, encoding='utf-8', errors='ignore').read().strip()
+                if t.startswith('http'):
+                    return t.rstrip('/')
+        except Exception:
+            continue
+    return ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+            'gaijinxiang/danmaku-lib/main/dmk')
+
+
+def _gh_static_ok(u):
+    try:
+        req = urllib.request.Request(u, headers={'User-Agent': GH_UA}, method='HEAD')
+        with urllib.request.urlopen(req, timeout=3) as r:
+            n = int(r.headers.get('Content-Length') or 0)
+            return r.status != 404 and (n > 1000 or n == 0)
+    except Exception:
+        return False
+
+
+def _gh_dm_url(name, ep):
+    if not name:
+        return ''
+    n = max(1, int(ep or 1))
+    base_st = _gh_static_base()
+    crc = zlib.crc32(str(name).encode('utf-8')) & 0xffffffff
+    for tag in ('youku', 'qq', 'iqiyi', 'imgo', 'x'):
+        u = '%s/dm3_%s_%08x_%d.xml' % (base_st, tag, crc, n)
+        if _gh_static_ok(u):
+            return u
+    u = '%s/iq_%08x_%d.xml' % (base_st, crc, n)
+    if _gh_static_ok(u):
+        return u
+    d = _gh_dm3_series(name)
+    if not d:
+        return ''
+    eid = d['by'].get(n) or d['by'].get(1)
+    if not eid:
+        return ''
+    return '%s/api/v2/comment/%s?withRelated=true&format=xml' % (d['base'], eid)
+
+
 try:
     from base.spider import Spider as BaseSpider
 except Exception:
@@ -452,6 +561,19 @@ class Spider(BaseSpider):
         if not _sources_on():
             return {"parse": 0, "jx": 0, "url": "", "msg": "源已关闭"}
         try:
-            return _gh_play(id)
+            res = _gh_play(id)
         except Exception as e:
             return {"parse": 0, "jx": 0, "url": "", "msg": str(e)}
+        try:
+            token = str(id or '')
+            if token.startswith('gh:'):
+                token = token[3:]
+            payload = _gh_b64d(token)
+            nm = str(payload.get('name') or '')
+            ep = _gh_epno(payload.get('part') or flag) or 1
+            u = _gh_dm_url(nm, ep)
+            if u and res.get('url'):
+                res['danmaku'] = [{'name': '共和·第三方弹幕', 'url': u}]
+        except Exception:
+            pass
+        return res
