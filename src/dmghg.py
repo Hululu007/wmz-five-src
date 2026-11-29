@@ -399,16 +399,34 @@ class Spider(BaseSpider):
     def init(self, cfg):
         return None
 
-    def getName(self):
-        return "共和动漫"
-
     def homeContent(self, filter):
-        if not _sources_on():
+        try:
+            if not _sources_on():
+                return {"class": []}
+            return {"class": [{"type_id": "1", "type_name": "动漫"}]}
+        except Exception:
             return {"class": []}
-        return {"class": [{"type_id": "1", "type_name": "动漫"}]}
+
+    def categoryContent(self, tid, pg, filter, extend):
+        # 这站接口没有分类列表（只有 /pc/video/search、detail、play），
+        # 分类页一律返回空，但不抛异常——抛异常壳会直接判“加载失败”。
+        try:
+            return {"list": [], "page": int(pg or 1), "pagecount": 0,
+                    "limit": 24, "total": 0}
+        except Exception:
+            return {"list": [], "page": 1, "pagecount": 0, "limit": 24, "total": 0}
 
     def homeVideoContent(self):
         return {"list": []}
+
+    def getName(self):
+        return "共和动漫"
+
+    def isVideoFormat(self, url):
+        return False
+
+    def manualVideoCheck(self):
+        return False
 
     def searchContent(self, key, quick, pg="1"):
         if not _sources_on():
