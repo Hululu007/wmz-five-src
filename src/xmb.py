@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261122.kish4'
+        CODE_VERSION = '20261129.iqwatch'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -31220,6 +31220,9 @@ def _tx_play(page):
 IQ_SEARCH = 'https://mesh.if.iqiyi.com/portal/lw/search/homePageV3?key='
 IQ_EPS_API = 'https://pcw-api.iqiyi.com/albums/album/avlistinfo?aid=%s&page=%s&size=50'
 IQ_WEB_API = 'https://4kzj.lyyytv.cn/api/index?appid=10001&videoUrl='
+# 解析站主机池：4kzj 与 fys 同源不同口，一个 500 就换另一个试
+IQ_WEB_HOSTS = ('https://4kzj.lyyytv.cn/api/index?appid=10001&videoUrl=',
+                'http://fys.lyyytv.cn/api/index?appid=10001&videoUrl=')
 IQ_WEB_IDS = (5, 3, 1, 2)      # parsesId=5 才认爱奇艺 v_ 页，其余是新版口
 IQ_DEC_PREFIX = 'https://baidu.con/'
 _IQ_CACHE = {}
@@ -31363,11 +31366,13 @@ def _iq_stream(page, force=False):
     url = ''
     ids = [x for x in (IQ_WEB_IDS + ((5, 3, 1, 2) if force else ())) if _pid_ok(x)]
     deadline = time.time() + 16.0     # 解析站逐个白等的总预算（借影探4K版的 16s）
-    for pid in ids:
+    _hosts = IQ_WEB_HOSTS if not force else (IQ_WEB_HOSTS + IQ_WEB_HOSTS)
+    for _hi, pid in enumerate(ids):
         if time.time() > deadline:
             break
+        _base = _hosts[_hi % len(_hosts)]
         try:
-            r = _rq.get(IQ_WEB_API + urllib.parse.quote(page, safe='') + '&parsesId=%d' % pid,
+            r = _rq.get(_base + urllib.parse.quote(page, safe='') + '&parsesId=%d' % pid,
                         headers={'User-Agent': 'okhttp/4.12.0', 'Referer': 'https://www.iqiyi.com/',
                                  'Accept-Encoding': 'identity'}, timeout=6)
             body = r.text or ''
@@ -33576,17 +33581,21 @@ class Spider(XMFCore):
                     _box['tx'] = []
 
             def _job_iq():
-                """爱奇艺官方：官方集页 + 4kzj 解密 + 本地清单代理，1080P"""
+                """爱奇艺官方：官方集页 + 4kzj 解密 + 本地清单代理，1080P
+                出不了流也照挂（标「·待观察」）：整条线消失用户就不知道爱奇艺有没有这部片"""
                 try:
                     _nm = _box.get('name') or ''
                     _e = _iq_pages(_nm, 9.0)
                     if not _e:
                         _box['iq'] = []
                         return
-                    if not _iq_stream(_e[0][1]):
-                        _box['iq'] = []
-                        return
-                    _box['iq'] = [('爱奇艺官方·1080P',
+                    _ok = False
+                    try:
+                        _ok = bool(_iq_stream(_e[0][1]))
+                    except Exception:
+                        _ok = False
+                    _lab = '爱奇艺官方·1080P' if _ok else '爱奇艺官方·待观察'
+                    _box['iq'] = [(_lab,
                                    '#'.join('%s$iqweb:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['iq'] = []
