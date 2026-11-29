@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel'
+        CODE_VERSION = '20261129.panel2'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33358,13 +33358,23 @@ def _dmx_attach(kind, page):
 
 def _panel_trim_lines(ff, uu):
     """面板线路收敛（用户要求）：官方线全留、网盘全留、芒果TV4K 必留、
-    运营商云（移动/联通/天翼/电信/华为）每家留一条、其余 4K 只优选出 1 条，1080 最多 3 条。
-    返回裁剪后的 (ff, uu)。"""
+    运营商云（移动/联通/天翼/电信/华为）每家留一条、「其他 4K」优选出 2 条（必须 4K），
+    1080 最多 3 条。返回裁剪后的 (ff, uu)。"""
     try:
         OFF_N = ('腾讯官方', '爱奇艺官方', '芒果TV', '哔哩哔哩', '优酷官方')
         OFF_U = ('txhd:', 'iqweb:', 'blweb:', 'mgx4:')
         CLOUD = ('移动云', '联通云', '天翼云', '电信云', '华为云')
-        PAN = ('网盘', '百度', '夸克', 'UC', '迅雷', '115', '阿里云盘', '阿里')
+        PAN = ('网盘', '百度', '夸克', '迅雷', '115', '阿里云盘')
+        # 实测/长期验证的真 4K 线（名字里就能认出来的那批）
+        KNOWN4K = ('小山·蓝光4K', '小山·4K', '橘汁·VIP4K', '橘汁·自建4K',
+                   '橘汁·JD4K', '橘汁·新咕噜4K', '橘汁·鲸宝4K',
+                   '咕噜·新咕噜4K', '咕噜·鲸宝4K', '河豚·蓝光4K', '河豚·4K',
+                   '片帝·专享4K', '片帝·4K官方C', '枫奇·至臻4K', '找剧·4K海外',
+                   '4K(123)', '4K(YD)', '4K(BD)', '至臻')
+        # 名字带 4K、实测普遍是 1080 的营销线：排到 4K 名额的最后
+        FAKEISH = ('四源4K', '影探·优酷', '影探·爱奇艺', '影探·腾讯',
+                   '咕噜·iyf4k', '咕噜·小熊', '咕噜·VIP4K', '天堂·', '华谊', '布布',
+                   '苹果·', '超级无敌', '高清4k')
         def _is_off(f, u):
             return any(t in str(u) for t in OFF_U) or str(f).startswith(OFF_N)
         def _cloud_key(f):
@@ -33379,36 +33389,68 @@ def _panel_trim_lines(ff, uu):
             low = nm.lower()
             if any(k in nm for k in ('720', '480', '360', '标清', '流畅', '普清', '低清')):
                 return False
-            return any(k in low for k in ('4k', 'uhd', '2160', '至臻')) or ('4K' in nm)
-        out = []
-        cloud_seen = set()
-        pan_seen = set()
-        got_4k = False
-        n1080 = 0
+            return ('4k' in low) or ('uhd' in low) or ('2160' in nm) or ('至臻' in nm)
+        def _4k_score(f):
+            nm = str(f)
+            if any(k in nm for k in KNOWN4K):
+                return 0
+            if any(k in nm for k in FAKEISH):
+                return 2
+            return 1
+        # 先分桶
+        off, pan, cloud, four, rest = [], {}, {}, [], []
         for f, u in zip(ff, uu):
             f = str(f or '')
             if not f:
                 continue
             if _is_off(f, u):
-                out.append((f, u)); continue
-            ck = _cloud_key(f)
-            if ck:
-                # 运营商云盘：每家只留第一条（4K 优先的那条已经在最前）
-                if ck in cloud_seen:
-                    continue
-                cloud_seen.add(ck); out.append((f, u)); continue
-            if _is_pan(f, u):
-                pk = next((k for k in ('百度', '夸克', 'UC', '迅雷', '115', '阿里') if k in f), f)
-                if pk in pan_seen:
-                    continue
-                pan_seen.add(pk); out.append((f, u)); continue
-            if _is_4k(f):
-                if got_4k:
-                    continue
-                got_4k = True; out.append((f, u)); continue
-            if n1080 >= 3:
+                off.append((f, u))
+            elif _is_4k(f) and not _cloud_key(f) and not _is_pan(f, u):
+                four.append((f, u))
+            elif _cloud_key(f):
+                cloud.setdefault(_cloud_key(f), []).append((f, u))
+            elif _is_pan(f, u):
+                pk = next((k for k in ('百度', '夸克', '迅雷', '115', '阿里') if k in f), f)
+                pan.setdefault(pk, []).append((f, u))
+            else:
+                rest.append((f, u))
+        # 其他 4K：优选 2 条，真 4K 优先、假 4K 排后；同源只留一条
+        sel4 = []
+        seen_src = set()
+        for f, u in sorted(four, key=lambda t: (_4k_score(t[0]), t[0])):
+            src = f.split('·')[0] if '·' in f else f
+            if src in seen_src:
                 continue
-            n1080 += 1; out.append((f, u))
+            seen_src.add(src)
+            sel4.append((f, u))
+            if len(sel4) >= 2:
+                break
+        # 4K 不够 2 条时，从运营商云里补（这些本身就是 4K 云盘直链）
+        if len(sel4) < 2:
+            for k, arr in cloud.items():
+                for f, u in arr:
+                    if len(sel4) >= 2:
+                        break
+                    if (f, u) in sel4:
+                        continue
+                    sel4.append((f, u))
+                    break
+        # 运营商云：每家留一条（已进 sel4 的不再重复）
+        selcloud = []
+        for k, arr in cloud.items():
+            for f, u in arr:
+                if (f, u) in sel4:
+                    continue
+                selcloud.append((f, u))
+                break
+        selpan = [arr[0] for arr in pan.values()]
+        out = off + sel4 + selcloud + selpan
+        n1080 = 0
+        for f, u in rest:
+            if n1080 >= 3:
+                break
+            n1080 += 1
+            out.append((f, u))
         return ([x[0] for x in out], [x[1] for x in out])
     except Exception:
         return ff, uu
