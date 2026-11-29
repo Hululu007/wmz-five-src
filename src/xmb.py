@@ -33361,8 +33361,8 @@ def _panel_trim_lines(ff, uu):
     运营商云（移动/联通/天翼/电信/华为）每家留一条、「其他 4K」优选出 2 条（必须 4K），
     1080 最多 3 条。返回裁剪后的 (ff, uu)。"""
     try:
-        OFF_N = ('腾讯官方', '爱奇艺官方', '芒果TV', '哔哩哔哩', '优酷官方')
-        OFF_U = ('txhd:', 'iqweb:', 'blweb:', 'mgx4:')
+        OFF_N = ('腾讯官方', '芒果TV')
+        OFF_U = ('txhd:', 'mgx4:')
         CLOUD = ('移动云', '联通云', '天翼云', '电信云', '华为云')
         PAN = ('网盘', '百度', '夸克', '迅雷', '115', '阿里云盘')
         # 实测/长期验证的真 4K 线（名字里就能认出来的那批）
@@ -33461,15 +33461,8 @@ def _panel_trim_lines(ff, uu):
             selpan.append((f, u))
             if len(selpan) >= max(2, len(off)):
                 break
-        while max(2, len(off)) > len(selpan):
-            selpan.append(('百度网盘·失效%d' % (len(selpan) + 1), '暂不可用$hole:网盘'))
         out = selpan + selcloud + off + sel4
-        n1080 = 0
-        for f, u in rest:
-            if n1080 >= 1:
-                break
-            n1080 += 1
-            out.append((f, u))
+        # 其余 1080/杂线不再显示：面板只留 网盘 + 云 + 腾讯/芒果 + 一条 4K
         return ([x[0] for x in out], [x[1] for x in out])
     except Exception:
         return ff, uu
@@ -33905,27 +33898,10 @@ class Spider(XMFCore):
         lines = (list(_box.get('xf') or []) + list(_box.get('mg') or []) + list(_box.get('tx') or [])
                  + list(_box.get('iq') or []) + list(_box.get('bl') or [])
                  + list(_box.get('bd') or []))
-        # 规定的线路一条都不能少：抓不到就补一条 ·失效 占位（点了给提示，不影响别的线）
-        try:
-            # 用户要求：官方线里腾讯/爱奇艺/优酷/哔哩哔哩全部删掉，只留芒果TV
-            lines = [(f, u) for f, u in lines
-                     if not any(str(f or '').startswith(k) for k in
-                                ('爱奇艺官方', '哔哩哔哩', '优酷官方'))]
-            _hn = [str(x[0] or '') for x in lines]
-            for _lb in ('腾讯官方线路', '芒果TV'):
-                if not any(n.startswith(_lb) for n in _hn):
-                    lines.append((_lb + '·失效', '暂不可用$hole:%s' % _lb))
-            _hn = [str(x[0] or '') for x in lines]
-            if not any('百度网盘' in n for n in _hn):
-                lines.append(('木偶·网盘·百度网盘·失效', '暂不可用$hole:百度网盘'))
-                lines.append(('双星·网盘·百度网盘·失效', '暂不可用$hole:百度网盘'))
-            elif not any('双星' in n and '百度网盘' in n for n in _hn):
-                lines.append(('双星·网盘·百度网盘·失效', '暂不可用$hole:百度网盘'))
-            _hn = [str(x[0] or '') for x in lines]
-            if not any(any(k in n for k in ('移动云', '天翼云', '联通云')) for n in _hn):
-                lines.append(('移动云·4K·失效', '暂不可用$hole:运营商云'))
-        except Exception:
-            pass
+        # 官方线只留 腾讯 + 芒果TV；面板只显示真实抓到的线，不再补 ·失效 占位
+        lines = [(f, u) for f, u in lines
+                 if not any(str(f or '').startswith(k) for k in
+                            ('爱奇艺官方', '哔哩哔哩', '优酷官方'))]
         for vod in ((core or {}).get('list') or []):
             if not isinstance(vod, dict):
                 continue
