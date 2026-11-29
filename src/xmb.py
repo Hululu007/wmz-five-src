@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel15'
+        CODE_VERSION = '20261129.panel16'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32389,6 +32389,66 @@ def _muou_quark(name, budget=9.0):
         return qk[0]
     return ''
 
+_MIPAN_HOST = 'https://www.mipan.so'
+_MIPAN_TOK = {}
+_MIPAN_CACHE = {}
+
+
+def _mipan_search(name, budget=8.0):
+    """觅盘（mipan.so，PanSou 后端）搜片名 → [(网盘类型, 分享链接, 标题)]
+    返回里 百度/夸克 都是免登能列目录的，优先用百度。"""
+    key = _bd_norm(name)
+    if not key:
+        return []
+    hit = _MIPAN_CACHE.get(key)
+    if hit and time.time() - hit[0] < 1200:
+        return hit[1]
+    out = []
+
+    def _work():
+        import requests as _rq
+        sess = _rq.Session()
+        sess.headers.update({'User-Agent': pn_PC_UA})
+        tok = _MIPAN_TOK.get('t') or ''
+        if not tok:
+            try:
+                d = sess.get(_MIPAN_HOST + '/api/token', timeout=5).json()
+                tok = d.get('token') or (d.get('data') or {}).get('token') or ''
+                _MIPAN_TOK['t'] = tok
+            except Exception:
+                tok = ''
+        if not tok:
+            return
+        try:
+            js = sess.post(_MIPAN_HOST + '/api/search', json={'kw': name, 'page': 1},
+                           headers={'x-mipan-token': tok}, timeout=7).json()
+        except Exception:
+            return
+        mbt = ((js.get('data') or {}).get('merged_by_type') or {})
+        for typ in ('baidu', 'quark', 'xunlei'):
+            for it in (mbt.get(typ) or []):
+                if not isinstance(it, dict):
+                    continue
+                u = it.get('url') or it.get('link') or ''
+                if not u:
+                    continue
+                note = _re.sub(r'</?em>', '', it.get('note') or it.get('title') or '')
+                n2 = _bd_norm(note)
+                if key[:4] and key[:4] not in n2:
+                    continue
+                out.append((typ, u, note))
+
+    t = threading.Thread(target=_work, daemon=True)
+    t.start()
+    t.join(max(2.0, budget))
+    try:
+        if out:
+            _MIPAN_CACHE[key] = (time.time(), out)
+    except Exception:
+        pass
+    return out
+
+
 def _muou_baidu(name, budget=9.0):
     """木偶（333.333291.xyz）详情页 → 百度分享链接"""
     import requests as _rq
@@ -33450,7 +33510,7 @@ def _panel_trim_lines(ff, uu):
                 if k in nm:
                     rk = i
                     break
-            return (rk, 0 if '木偶' in nm else 1, '失效' in nm, nm)
+            return (rk, 0 if '觅盘' in nm else (1 if '双星' in nm else 2), '失效' in nm, nm)
         selpan = []
         _seen_pan = set()
         for f, u in sorted(pan, key=_pan_score):
@@ -33824,6 +33884,7 @@ class Spider(XMFCore):
                     _box['bl'] = []
 
             def _job_muou():
+                """觅盘（原木偶位）：百度优先，百度列不出目录就用夸克，实测夸克 0.5 秒能出集"""
                 _t0 = time.time()
                 while time.time() - _t0 < 4.0 and not _box.get('name'):
                     time.sleep(0.2)
@@ -33831,18 +33892,21 @@ class Spider(XMFCore):
                 if not _nm:
                     return
                 try:
-                    _shb = _muou_baidu(_nm, 9.0)
-                    if _shb:
-                        _eb = _bd_eps(_shb, 14.0)
-                        if _eb:
-                            _box['muou'] = ('木偶·网盘·百度网盘·%d集' % len(_eb.split('#')), _eb)
-                            return
-                    _sh = _muou_quark(_nm, 9.0)
-                    if not _sh:
+                    _links = _mipan_search(_nm, 8.0)
+                    if not _links:
                         return
-                    _e5, _c5 = _muou_eps(_sh)
-                    if _e5:
-                        _box['muou'] = ('木偶·网盘·夸克4K·%d集' % _c5, _e5)
+                    _bd = [x for x in _links if x[0] == 'baidu']
+                    _qk = [x for x in _links if x[0] == 'quark']
+                    if _bd:
+                        _e = _bd_eps(_bd[0][1], 12.0)
+                        if _e:
+                            _box['muou'] = ('觅盘·网盘·百度网盘·%d集' % _e.count('#'), _e)
+                            return
+                    for _u in [x[1] for x in _qk][:3]:
+                        _e5, _c5 = _muou_eps(_u)
+                        if _e5:
+                            _box['muou'] = ('觅盘·网盘·夸克·%d集' % _c5, _e5)
+                            return
                 except Exception:
                     pass
 
@@ -33904,8 +33968,8 @@ class Spider(XMFCore):
                             ('爱奇艺官方', '哔哩哔哩', '优酷官方'))]
         # 网盘固定两条、一条都不能少：木偶/双星各自没抓到时，用同名线占位（点了给提示）
         _all_nm = [str(x[0] or '') for x in lines]
-        if not any(('木偶' in n and '网盘' in n) for n in _all_nm):
-            lines.append(('木偶·网盘·百度网盘·未收录', '暂无资源$hole:木偶网盘'))
+        if not any(('觅盘' in n and '网盘' in n) for n in _all_nm):
+            lines.append(('觅盘·网盘·百度网盘·未收录', '暂无资源$hole:觅盘'))
         if not any(('双星' in n and '网盘' in n) for n in _all_nm):
             lines.append(('双星·网盘·百度网盘·未收录', '暂无资源$hole:双星网盘'))
         for vod in ((core or {}).get('list') or []):
