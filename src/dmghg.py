@@ -482,7 +482,7 @@ def _gh_dm_url(name, ep):
     n = max(1, int(ep or 1))
     base_st = _gh_static_base()
     crc = zlib.crc32(str(name).encode('utf-8')) & 0xffffffff
-    for tag in ('youku', 'qq', 'iqiyi', 'imgo', 'x'):
+    for tag in ('x', 'youku', 'qq', 'iqiyi', 'imgo'):
         u = '%s/dm3_%s_%08x_%d.xml' % (base_st, tag, crc, n)
         if _gh_static_ok(u):
             return u
