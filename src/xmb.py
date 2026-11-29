@@ -32828,12 +32828,22 @@ def _dm3_build(name):
         lk = threading.Lock()
 
         def _one(nm):
-            try:
-                js = requests.get(_dm3_base() + '/api/v2/search/episodes',
-                                  params={'anime': nm}, headers=hh, timeout=12).json()
-            except Exception:
+            animes, okb = [], ''
+            bases = [_dm3_base()]
+            if _DMX3_BASE not in bases:
+                bases.append(_DMX3_BASE)
+            for b in bases:
+                try:
+                    js = requests.get(b + '/api/v2/search/episodes',
+                                      params={'anime': nm}, headers=hh, timeout=12).json()
+                except Exception:
+                    continue
+                animes = js.get('animes') or []
+                if animes:
+                    okb = b
+                    break
+            if not animes:
                 return
-            animes = js.get('animes') or []
             kn = _title_norm(nm)
             best = None
             for a in animes:
@@ -32843,7 +32853,7 @@ def _dm3_build(name):
                     best = (sc, a)
             if best and best[0] > 0:
                 with lk:
-                    got[nm] = best
+                    got[nm] = (best[0], best[1], okb)
 
         ts = [threading.Thread(target=_one, args=(nm,), daemon=True) for nm in names]
         [t.start() for t in ts]
@@ -32856,6 +32866,7 @@ def _dm3_build(name):
             return
         best = max(got.values(), key=lambda x: x[0])
         by_ep, by_tag = {}, {}
+        base_ok = best[2] if len(best) > 2 else _dm3_base()
         for e in (best[1].get('episodes') or []):
             eid = e.get('episodeId')
             if not eid:
@@ -32866,7 +32877,8 @@ def _dm3_build(name):
             if tag:
                 by_tag.setdefault(tag.lower(), {}).setdefault(n, eid)
         if by_ep:
-            _DM3_SERIES[key] = {'by_ep': by_ep, 'tags': by_tag, 'ts': time.time()}
+            _DM3_SERIES[key] = {'by_ep': by_ep, 'tags': by_tag,
+                                'base': base_ok, 'ts': time.time()}
     finally:
         _DM3_BUILDING.pop(key, None)
 
@@ -32898,7 +32910,8 @@ def _dm3_url(name, ep, tag=''):
         eid = hit['by_ep'].get(n) or hit['by_ep'].get(1) or 0
     if not eid:
         return ''
-    return '%s/api/v2/comment/%s?withRelated=true&format=xml' % (_dm3_base(), eid)
+    base = hit.get('base') or _dm3_base()
+    return '%s/api/v2/comment/%s?withRelated=true&format=xml' % (base, eid)
 
 
 _DM3_OKC = {}
@@ -33052,8 +33065,12 @@ _DMK_HOST = ''
 _DMK_BASE = ''
 
 
+_DMK_BASE_DEF = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+                 'gaijinxiang/danmaku-lib/main/dmk')
+
+
 def _dmk_base():
-    """GitHub 静态弹幕库根地址。同目录 dmk_base.txt 里写一行，例如
+    """GitHub 静态弹幕库根地址（默认直连远程库，不用再放 dmk_base.txt）。同目录 dmk_base.txt 里写一行，例如
     https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/dmk
     文件名规则：iq_<crc32>_<集>.xml / tx_<vid>.xml / bl_<cid>.xml"""
     global _DMK_BASE
@@ -33075,7 +33092,8 @@ def _dmk_base():
                     return _DMK_BASE
         except Exception:
             continue
-    return ''
+    _DMK_BASE = _DMK_BASE_DEF
+    return _DMK_BASE
 
 
 def _dmk_host():
