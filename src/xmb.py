@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel14'
+        CODE_VERSION = '20261129.panel15'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33898,10 +33898,16 @@ class Spider(XMFCore):
         lines = (list(_box.get('xf') or []) + list(_box.get('mg') or []) + list(_box.get('tx') or [])
                  + list(_box.get('iq') or []) + list(_box.get('bl') or [])
                  + list(_box.get('bd') or []))
-        # 官方线只留 腾讯 + 芒果TV；面板只显示真实抓到的线，不再补 ·失效 占位
+        # 官方线只留 腾讯 + 芒果TV
         lines = [(f, u) for f, u in lines
                  if not any(str(f or '').startswith(k) for k in
                             ('爱奇艺官方', '哔哩哔哩', '优酷官方'))]
+        # 网盘固定两条、一条都不能少：木偶/双星各自没抓到时，用同名线占位（点了给提示）
+        _all_nm = [str(x[0] or '') for x in lines]
+        if not any(('木偶' in n and '网盘' in n) for n in _all_nm):
+            lines.append(('木偶·网盘·百度网盘·未收录', '暂无资源$hole:木偶网盘'))
+        if not any(('双星' in n and '网盘' in n) for n in _all_nm):
+            lines.append(('双星·网盘·百度网盘·未收录', '暂无资源$hole:双星网盘'))
         for vod in ((core or {}).get('list') or []):
             if not isinstance(vod, dict):
                 continue
@@ -34097,7 +34103,7 @@ class Spider(XMFCore):
         out = []
         for i, f in enumerate(ff):
             got = box.get(i)
-            if 'MB/s' in f or '失效' in f or f.endswith('·有效'):
+            if 'MB/s' in f or '失效' in f or f.endswith('·有效') or '未收录' in f:
                 out.append(f)
                 continue
             if got is None:
@@ -34183,7 +34189,7 @@ class Spider(XMFCore):
         s = str(id or '')
         if s.startswith('hole:'):
             return {'parse': 0, 'jx': 0, 'url': '',
-                    'msg': '这条线路这次没抓出来（%s），换别的线路' % s.split(':', 1)[-1]}
+                    'msg': '%s 这次没搜到这部，换另一条网盘线或官方线' % s.split(':', 1)[-1]}
         if s.startswith('mgx4:'):
             page = s.split(':', 1)[1]
             u = _mg_play(page, True) or _mg_play(page, False)
