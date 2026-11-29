@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel7'
+        CODE_VERSION = '20261129.panel8'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33398,7 +33398,7 @@ def _panel_trim_lines(ff, uu):
                 return 2
             return 1
         # 先分桶
-        off, pan, cloud, four, rest = [], {}, {}, [], []
+        off, pan, cloud, four, rest = [], [], {}, [], []
         for f, u in zip(ff, uu):
             f = str(f or '')
             if not f:
@@ -33410,10 +33410,8 @@ def _panel_trim_lines(ff, uu):
             elif _cloud_key(f):
                 cloud.setdefault(_cloud_key(f), []).append((f, u))
             elif _is_pan(f, u):
-                # 用户要求：网盘线路只显示百度，其余（夸克/UC/迅雷/115/阿里）一律不出
-                if '百度' not in f:
-                    continue
-                pan.setdefault('百度', []).append((f, u))
+                # 用户要求：网盘线路条数必须与官方线路相等（百度优先，其余夸克/UC/迅雷/115/阿里补位）
+                pan.append((f, u))
             else:
                 rest.append((f, u))
         # 其他 4K：只优选 1 条（真 4K 优先、同源只留一条）
@@ -33443,20 +33441,28 @@ def _panel_trim_lines(ff, uu):
                 break
         _cand.sort(key=lambda t: _cloud_score(t[0]))
         selcloud = _cand[:1]
-        # 网盘只出百度，最多 2 条（木偶/双星各一条，必须出现）
+        # 网盘：条数必须与官方线路相等（官方几条，网盘就几条）；百度优先，其余网盘补位，
+        # 抓不够的用 ·失效 占位补齐，保证数量一条不差
+        def _pan_score(t):
+            nm = str(t[0])
+            rk = 9
+            for i, k in enumerate(('百度', '夸克', '115', '迅雷', '阿里云盘', 'UC')):
+                if k in nm:
+                    rk = i
+                    break
+            return (rk, 0 if '木偶' in nm else 1, '失效' in nm, nm)
         selpan = []
         _seen_pan = set()
-        for kk, arr in pan.items():
-            for f, u in arr:
-                nmw = str(f)
-                if nmw in _seen_pan:
-                    continue
-                _seen_pan.add(nmw)
-                selpan.append((f, u))
-                if len(selpan) >= 2:
-                    break
-            if len(selpan) >= 2:
+        for f, u in sorted(pan, key=_pan_score):
+            nmw = str(f)
+            if nmw in _seen_pan:
+                continue
+            _seen_pan.add(nmw)
+            selpan.append((f, u))
+            if len(selpan) >= len(off):
                 break
+        while len(off) > len(selpan):
+            selpan.append(('百度网盘·失效%d' % (len(selpan) + 1), '暂不可用$hole:网盘'))
         out = selpan + selcloud + off + sel4
         n1080 = 0
         for f, u in rest:
