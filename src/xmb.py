@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel4'
+        CODE_VERSION = '20261129.panel5'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33410,8 +33410,10 @@ def _panel_trim_lines(ff, uu):
             elif _cloud_key(f):
                 cloud.setdefault(_cloud_key(f), []).append((f, u))
             elif _is_pan(f, u):
-                pk = next((k for k in ('百度', '夸克', '迅雷', '115', '阿里') if k in f), f)
-                pan.setdefault(pk, []).append((f, u))
+                # 用户要求：网盘线路只显示百度，其余（夸克/UC/迅雷/115/阿里）一律不出
+                if '百度' not in f:
+                    continue
+                pan.setdefault('百度', []).append((f, u))
             else:
                 rest.append((f, u))
         # 其他 4K：优选 2 条，真 4K 优先、假 4K 排后；同源只留一条
@@ -33444,7 +33446,7 @@ def _panel_trim_lines(ff, uu):
                 selcloud.append((f, u))
                 break
         # 用户要求：网盘优先出——百度 → 夸克 → UC → 迅雷 → 115/阿里，再运营商云
-        _pan_order = ('百度', '夸克', 'UC', '迅雷', '115', '阿里')
+        _pan_order = ('百度',)
         def _pan_rank(k):
             for i, kw in enumerate(_pan_order):
                 if kw in str(k):
