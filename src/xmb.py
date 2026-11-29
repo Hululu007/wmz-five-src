@@ -32897,7 +32897,17 @@ def _dm3_ok(u):
 
 
 def _dm3_attach(name, ep, tag, label):
+    """第三方弹幕：自建库里有镜像（dm3_<tag>_<crc>_<集>.xml）就先用镜像，
+    没有再回第三方站。镜像在 GitHub 上，不受第三方高峰期 503 / 522 影响。"""
     try:
+        base = _dmk_base()
+        if base and name:
+            _u = '%s/dm3_%s_%08x_%d.xml' % (
+                base, ((tag or '') or 'x').lower(),
+                zlib.crc32(str(name).encode('utf-8')) & 0xffffffff,
+                max(1, int(ep or 1)))
+            if _dmk_probe(_u):
+                return {'danmaku': [{'name': label, 'url': _u}]}
         u = _dm3_url(name, ep, tag)
         if not u:
             return {}
@@ -33068,6 +33078,38 @@ def _dmk_host():
     return ''
 
 
+_DMK_HEAD = {}
+
+
+def _dmk_probe(u):
+    """自建库里有没有这份 XML。只有明确 404 才判“没有”，网差/超时都当有，
+    免得把能用的静态弹幕误丢掉。结果缓存 15 分钟。"""
+    try:
+        hit = _DMK_HEAD.get(u)
+        if hit and hit[0] > time.time():
+            return hit[1]
+    except Exception:
+        pass
+    ok = True
+    try:
+        r = requests.head(u, headers={'User-Agent': UA}, timeout=3,
+                          allow_redirects=True)
+        if r.status_code == 405:
+            r = requests.get(u, headers={'User-Agent': UA}, timeout=3,
+                             stream=True)
+            ok = (r.status_code != 404)
+            r.close()
+        else:
+            ok = (r.status_code != 404)
+    except Exception:
+        ok = True
+    try:
+        _DMK_HEAD[u] = (time.time() + 900, ok)
+    except Exception:
+        pass
+    return ok
+
+
 def _dmx_attach(kind, page):
     """给播放结果挂一条官方弹幕（壳读 playerContent.danmaku 里的 url 列表）。
     配了自建库就走自建库的直链地址；没配才退回 127.0.0.1 本地服务。"""
@@ -33081,8 +33123,10 @@ def _dmx_attach(kind, page):
                 return {}
             base = _dmk_base()
             if base:
-                return {'danmaku': [{'name': '腾讯视频官方弹幕',
-                                     'url': '%s/tx_%s.xml' % (base, vid)}]}
+                _u = '%s/tx_%s.xml' % (base, vid)
+                if _dmk_probe(_u):
+                    return {'danmaku': [{'name': '腾讯视频官方弹幕',
+                                         'url': _u}]}
             if host:
                 return {'danmaku': [{'name': '腾讯视频官方弹幕',
                                      'url': '%s/tx?v=%s' % (host, vid)}]}
@@ -33099,9 +33143,11 @@ def _dmx_attach(kind, page):
                 return {}
             base = _dmk_base()
             if base:
-                return {'danmaku': [{'name': '爱奇艺官方弹幕',
-                                     'url': '%s/iq_%08x_%d.xml' % (
-                                         base, zlib.crc32(name.encode('utf-8')) & 0xffffffff, ep)}]}
+                _u = '%s/iq_%08x_%d.xml' % (
+                    base, zlib.crc32(name.encode('utf-8')) & 0xffffffff, ep)
+                if _dmk_probe(_u):
+                    return {'danmaku': [{'name': '爱奇艺官方弹幕',
+                                         'url': _u}]}
             if host:
                 return {'danmaku': [{'name': '爱奇艺官方弹幕',
                                      'url': '%s/iq?name=%s&ep=%d' % (

@@ -1,0 +1,8 @@
+{
+  "dm3": {
+    "base": "https://dm.66608880.xyz/87654321",
+    "timeout": 90,
+    "episodes": "/api/v2/search/episodes?anime={name}",
+    "comment": "/api/v2/comment/{eid}?withRelated=true&format=xml"
+  }
+}

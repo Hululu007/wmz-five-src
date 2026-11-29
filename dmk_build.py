@@ -5,6 +5,8 @@
   {"type": "iq", "name": "白月梵星", "eps": [1,2,3]}      爱奇艺，按剧名+集数
   {"type": "tx", "vid": "abcdefg1234567890"}              腾讯，按 vid
   {"type": "bl", "cid": 40382957221}                       B站，按 cid
+  {"type": "dm3", "name": "凡人修仙传", "tag": "youku", "eps": [1,2,3]}
+      第三方弹幕库镜像，文件名 dm3_<tag>_<crc32(name)>_<集>.xml
 输出目录 dmk/，文件名规则必须和源里一致：
   iq_<crc32(name)>_<ep>.xml
   tx_<vid>.xml
@@ -173,7 +175,7 @@ def _num(s):
     return int(m.group()) if m else 0
 
 
-def dm3_episode(cfg, name, ep):
+def dm3_episode(cfg, name, ep, tag=''):
     """在第三方库里查 剧名+集数 对应的 episodeId"""
     path = (cfg.get('episodes') or '/api/v2/search/episodes?anime={name}')
     try:
@@ -189,28 +191,35 @@ def dm3_episode(cfg, name, ep):
         if isinstance(o, dict):
             eid = o.get('episodeId') or o.get('episode_id') or o.get('id')
             if eid:
+                tt = str(o.get('episodeTitle') or o.get('name') or o.get('title') or '')
+                m = re.search(r'【([^】]+)】|\[([^\]]+)\]', tt)
+                tg = (m.group(1) or m.group(2) or '').strip().lower() if m else ''
                 no = _num(o.get('episodeNo') or o.get('ep') or o.get('name') or o.get('title'))
-                cands.append((no, str(eid)))
+                cands.append((no, str(eid), tg, tt))
             for v in o.values():
                 walk(v)
         elif isinstance(o, list):
             for v in o:
                 walk(v)
     walk(js)
-    for no, eid in cands:
+    tag = str(tag or '').strip().lower()
+    picked = [c for c in cands if not tag or tag in (c[2] or '') or tag in (c[3] or '').lower()]
+    if tag and not picked:
+        return ''
+    for no, eid, tg, tt in picked:
         if no == int(ep):
             return eid
-    if len(cands) >= int(ep):
-        return cands[int(ep) - 1][1]
-    return ''
+    if len(picked) >= int(ep):
+        return picked[int(ep) - 1][1]
+    return picked[0][1] if picked else ''
 
 
-def dm3_xml(name, ep):
+def dm3_xml(name, ep, tag=''):
     """第三方库：拿到的 XML 原样入库，命名仍是 iq_<crc>_<ep>.xml，壳那边无感"""
     cfg = _dm3_cfg()
     if not cfg:
         return ''
-    eid = dm3_episode(cfg, name, ep)
+    eid = dm3_episode(cfg, name, ep, tag)
     if not eid:
         return ''
     path = (cfg.get('comment') or '/api/v2/comment/{eid}?withRelated=true&format=xml')
@@ -267,9 +276,16 @@ def main():
                 path = os.path.join(OUT, '%s_%d.xml' % (key, int(ep)))
                 if ONLY_NEW and os.path.exists(path):
                     continue
+                use3 = (t.get('src') == 'dm3')
+                xml3 = dm3_xml(name, ep, t.get('tag') or '') if use3 else ''
+                if xml3:
+                    open(path, 'w', encoding='utf-8').write(xml3)
+                    made += 1
+                    print('iq', name, ep, 'via dm3(force)', len(xml3))
+                    continue
                 rows = iq_rows(name, ep)
                 if not rows:
-                    xml = dm3_xml(name, ep)
+                    xml = dm3_xml(name, ep, t.get('tag') or '')
                     if xml:
                         open(path, 'w', encoding='utf-8').write(xml)
                         made += 1
@@ -293,6 +309,21 @@ def main():
             open(path, 'w', encoding='utf-8').write(to_xml(rows, vid))
             made += 1
             print('tx', vid, len(rows))
+        elif typ == 'dm3':
+            name = t.get('title') or t.get('name') or ''
+            tag = (t.get('tag') or 'x').lower()
+            key = 'dm3_%s_%08x' % (tag, zlib.crc32(name.encode('utf-8')) & 0xffffffff)
+            for ep in (t.get('eps') or [1]):
+                path = os.path.join(OUT, '%s_%d.xml' % (key, int(ep)))
+                if ONLY_NEW and os.path.exists(path):
+                    continue
+                xml = dm3_xml(name, ep, t.get('tag') or '')
+                if not xml:
+                    print('miss dm3', name, ep)
+                    continue
+                open(path, 'w', encoding='utf-8').write(xml)
+                made += 1
+                print('dm3', name, ep, len(xml))
         elif typ == 'bl':
             cid = str(t.get('cid') or '')
             path = os.path.join(OUT, 'bl_%s.xml' % cid)
