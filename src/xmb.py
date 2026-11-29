@@ -33510,7 +33510,7 @@ def _panel_trim_lines(ff, uu):
                 if k in nm:
                     rk = i
                     break
-            return (rk, 0 if '觅盘' in nm else (1 if '双星' in nm else 2), '失效' in nm, nm)
+            return (0 if '觅盘' in nm else (1 if '双星' in nm else 2), rk, '失效' in nm, nm)
         selpan = []
         _seen_pan = set()
         for f, u in sorted(pan, key=_pan_score):
