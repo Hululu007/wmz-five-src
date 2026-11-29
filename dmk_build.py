@@ -154,20 +154,33 @@ def _dm3_cfg():
     if not c.get('base'):
         return None
     c['base'] = c['base'].rstrip('/')
+    c['_bases'] = [c['base']] + [str(x.get('base') or '').rstrip('/')
+                                 for x in (c.get('fallbacks') or [])
+                                 if x.get('base')]
     return c
 
 
 def _dm3_get(cfg, path):
+    """按 base → fallbacks 依次试，前一个 5xx/连不上就换下一个。"""
     tk = cfg.get('token') or ''
     params = {}
-    h = {'User-Agent': cfg.get('ua') or UA, 'Referer': cfg['base'] + '/'}
-    if tk:
-        if cfg.get('token_header'):
-            h[cfg['token_header']] = tk
-        else:
-            params['token'] = tk
-    return requests.get(cfg['base'] + path, params=params, headers=h,
-                        timeout=cfg.get('timeout') or 20)
+    last = None
+    for b in (cfg.get('_bases') or [cfg['base']]):
+        h = {'User-Agent': cfg.get('ua') or UA, 'Referer': b + '/'}
+        if tk:
+            if cfg.get('token_header'):
+                h[cfg['token_header']] = tk
+            else:
+                params['token'] = tk
+        try:
+            r = requests.get(b + path, params=params, headers=h,
+                             timeout=cfg.get('timeout') or 20, verify=False)
+            last = r
+            if r.status_code < 500:
+                return r
+        except Exception:
+            continue
+    return last
 
 
 def _num(s):

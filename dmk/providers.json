@@ -3,6 +3,9 @@
     "base": "https://dm.66608880.xyz/87654321",
     "timeout": 90,
     "episodes": "/api/v2/search/episodes?anime={name}",
-    "comment": "/api/v2/comment/{eid}?withRelated=true&format=xml"
+    "comment": "/api/v2/comment/{eid}?withRelated=true&format=xml",
+    "fallbacks": [
+      {"base": "https://172.252.125.145/87654321"}
+    ]
   }
 }
