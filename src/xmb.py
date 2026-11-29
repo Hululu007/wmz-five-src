@@ -32945,7 +32945,8 @@ def _dm3_attach(name, ep, tag, label):
                 zlib.crc32(str(name).encode('utf-8')) & 0xffffffff,
                 max(1, int(ep or 1)))
             if _dmk_probe(_u):
-                return {'danmaku': [{'name': label, 'url': _u}]}
+                _lb = str(label or '').replace('第三方', '自建库') or '自建库弹幕'
+                return {'danmaku': [{'name': _lb, 'url': _u}]}
         u = _dm3_url(name, ep, tag)
         if not u:
             return {}
