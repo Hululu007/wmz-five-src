@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel30'
+        CODE_VERSION = '20261129.panel31'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32647,25 +32647,51 @@ _BD_DRIVE_BOX = {}
 
 
 def _bd_cookie():
-    """百度登录态优先级：环境变量 > 本地配置中心(config.json 里的 bd_cookie) > 源内常量。
-    用户在影视仓「配置中心/本地包 config.json」里填一次，源就自动用他的登录态验证。"""
+    """百度登录态优先级：环境变量 > 本地包里的 bd_cookie.txt > 本地包 config.json 的 bd_cookie > 源内常量。
+    把登录态放本地包里（和 config.json 同级）就能用，不用改源。"""
     import os as _os
     ck = (_os.environ.get('BD_COOKIE') or '').strip()
     if ck:
         return ck
-    for fn in ('config.json', 'config-xmb.json'):
-        try:
-            _p = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), fn)
-            if not _os.path.exists(_p):
-                _p = _os.path.join(_os.getcwd(), fn)
-            if _os.path.exists(_p):
-                _j = json.load(open(_p, encoding='utf-8', errors='ignore'))
-                for k in ('bd_cookie', 'BD_COOKIE', 'baidu_cookie'):
-                    v = (_j.get(k) or '').strip() if isinstance(_j, dict) else ''
-                    if v:
-                        return v
-        except Exception:
-            pass
+    roots = []
+    try:
+        _here = _os.path.dirname(_os.path.abspath(__file__))
+    except Exception:
+        _here = ''
+    for base in (_here, _os.getcwd()):
+        if not base:
+            continue
+        for up in (base, _os.path.dirname(base), _os.path.dirname(_os.path.dirname(base))):
+            if up and up not in roots:
+                roots.append(up)
+    roots += ['/sdcard', '/sdcard/Download', '/storage/emulated/0',
+              '/storage/emulated/0/Download', '/storage/emulated/0/Android/data',
+              '/data/local/tmp', '/home/user/Doubao/chats/38410585652941058']
+    names = ('bd_cookie.txt', 'BD_COOKIE.txt', 'baidu_cookie.txt')
+    for d in roots:
+        for n in names:
+            f = _os.path.join(d, n)
+            try:
+                if _os.path.exists(f):
+                    t = open(f, encoding='utf-8', errors='ignore').read().strip()
+                    if t:
+                        for ln in t.splitlines():
+                            if ln.strip() and not ln.strip().startswith('#'):
+                                return ln.strip()
+            except Exception:
+                continue
+        for cj in ('config.json', 'config-xmb.json'):
+            f = _os.path.join(d, cj)
+            try:
+                if _os.path.exists(f):
+                    j = json.load(open(f, encoding='utf-8', errors='ignore'))
+                    if isinstance(j, dict):
+                        for k in ('bd_cookie', 'BD_COOKIE', 'baidu_cookie'):
+                            v = str(j.get(k) or '').strip()
+                            if v:
+                                return v
+            except Exception:
+                continue
     return BD_COOKIE
 
 
