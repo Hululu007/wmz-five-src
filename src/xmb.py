@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel24'
+        CODE_VERSION = '20261129.panel25'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33976,46 +33976,6 @@ class Spider(XMFCore):
             uu = [x for x in str(vod.get('vod_play_url') or '').split('$$$') if x]
             # 站点自带「腾讯官方线路」= 它自己的 flv 云转链，常停在缓冲不动：先摘掉，
             # 让下面我们那条官方 m3u8 顶着同一个名字上第一
-            # 「无意云」线：把官方播放页交给无意云解析（浮光4K那条就是它）
-            try:
-                _wyy_src = None
-                for _f, _u in zip(ff, uu):
-                    if _u.startswith('txhd:'):
-                        _wyy_src = _u
-                        break
-                if _wyy_src is None:
-                    for _f, _u in zip(ff, uu):
-                        if _u.startswith('mgx4:'):
-                            _wyy_src = _u
-                            break
-                if _wyy_src and not any('无意云' in x for x in ff):
-                    _weps = []
-                    _cnt = 0
-                    for _it in _wyy_src.split('#'):
-                        if '$txhd:' in _it or '$mgx4:' in _it:
-                            _lab, _tok = _it.split('$', 1)
-                            _weps.append('%s$wyy:%s' % (_lab, _tok.split(':', 1)[1]))
-                            _cnt += 1
-                    if _weps:
-                        ff.append('无意云·4K·%d集' % _cnt)
-                        uu.append('#'.join(_weps))
-                # 「奇艺·无意云」：爱奇艺集页交给无意云解析（奇艺官方直链现在出不了流）
-                _iqsrc = ''
-                for _f, _u in zip(ff, uu):
-                    if _u.startswith('iqweb:'):
-                        _iqsrc = _u
-                        break
-                if _iqsrc and not any('奇艺' in x and '无意云' in x for x in ff):
-                    _qeps = []
-                    for _it in _iqsrc.split('#'):
-                        if '$iqweb:' in _it:
-                            _lab, _tok = _it.split('$', 1)
-                            _qeps.append('%s$wyy:%s' % (_lab, _tok.split(':', 1)[1]))
-                    if _qeps:
-                        ff.append('奇艺·无意云·%d集' % len(_qeps))
-                        uu.append('#'.join(_qeps))
-            except Exception:
-                pass
             # 用户要求：站点的「普通线路一」(-jsm3u8-)、「自建线路」(-covip-) 不要了
             # 「腾讯官方线路」(-qq-) 用我们自己的官方 m3u8 顶替，站点那条也摘掉
             _kk = [(f, u) for f, u in zip(ff, uu)
@@ -34065,6 +34025,46 @@ class Spider(XMFCore):
                 ff.append(f)
                 uu.append(u)
             # 我们这条腾讯官方 m3u8 排到第一位，点开就能播
+            # 「无意云」线：把官方播放页交给无意云解析（浮光4K那条就是它）
+            try:
+                _wyy_src = None
+                for _f, _u in zip(ff, uu):
+                    if '$txhd:' in _u:
+                        _wyy_src = _u
+                        break
+                if _wyy_src is None:
+                    for _f, _u in zip(ff, uu):
+                        if '$mgx4:' in _u:
+                            _wyy_src = _u
+                            break
+                if _wyy_src and not any('无意云' in x for x in ff):
+                    _weps = []
+                    _cnt = 0
+                    for _it in _wyy_src.split('#'):
+                        if '$txhd:' in _it or '$mgx4:' in _it:
+                            _lab, _tok = _it.split('$', 1)
+                            _weps.append('%s$wyy:%s' % (_lab, _tok.split(':', 1)[1]))
+                            _cnt += 1
+                    if _weps:
+                        ff.append('无意云·4K·%d集' % _cnt)
+                        uu.append('#'.join(_weps))
+                # 「奇艺·无意云」：爱奇艺集页交给无意云解析（奇艺官方直链现在出不了流）
+                _iqsrc = ''
+                for _f, _u in zip(ff, uu):
+                    if '$iqweb:' in _u:
+                        _iqsrc = _u
+                        break
+                if _iqsrc and not any('奇艺' in x and '无意云' in x for x in ff):
+                    _qeps = []
+                    for _it in _iqsrc.split('#'):
+                        if '$iqweb:' in _it:
+                            _lab, _tok = _it.split('$', 1)
+                            _qeps.append('%s$wyy:%s' % (_lab, _tok.split(':', 1)[1]))
+                    if _qeps:
+                        ff.append('奇艺·无意云·%d集' % len(_qeps))
+                        uu.append('#'.join(_qeps))
+            except Exception:
+                pass
             # 网盘固定两条：真实线都在 ff 里之后再判断，抓到了就不补占位（之前判早了，出现两条觅盘）
             _all_nm = [str(x or '') for x in ff]
             # 只要已经有一条真网盘线，就绝不再补「未收录」；一条都没有时才占位
