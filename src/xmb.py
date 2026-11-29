@@ -33844,10 +33844,12 @@ class Spider(XMFCore):
                     _u5 = _dm3_url(_nm, _ep, _tg)
                 _list = []
                 if _u5:
-                    _lab = {'qq': '第三方弹幕·腾讯', 'iqiyi': '第三方弹幕·爱奇艺',
-                            'youku': '第三方弹幕·优酷', 'imgo': '第三方弹幕·芒果'}.get(_tg)
+                    _use_tg = _tg or _DM3_TAG_LAST[0]
+                    _pfx = '自建库弹幕' if '/dmk/' in str(_u5) else '第三方弹幕'
+                    _lab = {'qq': _pfx + '·腾讯', 'iqiyi': _pfx + '·爱奇艺',
+                            'youku': _pfx + '·优酷', 'imgo': _pfx + '·芒果'}.get(_use_tg)
                     if not _lab:
-                        _lab = '第三方弹幕' if not _tg else ('第三方弹幕·' + _tg)
+                        _lab = _pfx if not _use_tg else (_pfx + '·' + _use_tg)
                     _list.append({'name': _lab, 'url': _u5})
                 if _list:
                     res['danmaku'] = _list
@@ -33915,7 +33917,7 @@ class Spider(XMFCore):
                 if _bi.get('name'):
                     _u3 = _dm3_url(_bi['name'], int(_bi.get('ep') or 1), '')
                     if _u3:
-                        _dm_list.append({'name': '第三方弹幕', 'url': _u3})
+                        _dm_list.append({'name': ('自建库弹幕' if '/dmk/' in str(_u3) else '第三方弹幕'), 'url': _u3})
                 _cid = _BL_DM.get(page) or 0
                 if _cid:
                     # 原链配官方弹幕（B站官方 XML，部分 cid 会 412，所以排在第三条）
