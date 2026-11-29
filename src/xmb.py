@@ -33013,17 +33013,50 @@ def _dmx_ep(label):
         return 1
 
 
-def _dmx_attach(kind, page):
-    """给播放结果挂一条官方弹幕（壳读 playerContent.danmaku 里的 url 列表）。"""
+_DMK_HOST = ''
+
+
+def _dmk_host():
+    """自建弹幕库地址（Cloudflare Worker）。同目录放 dmk_host.txt，
+    里面一行 https://dmk.xxx.workers.dev ，官方弹幕就直接走它，不再走本机回环。"""
+    global _DMK_HOST
+    if _DMK_HOST:
+        return _DMK_HOST
+    cands = ['/sdcard/py/dmk_host.txt', '/storage/emulated/0/py/dmk_host.txt']
     try:
-        port = _dmx_serve()
-        if not port:
-            return {}
+        cands.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                     'dmk_host.txt'))
+    except Exception:
+        pass
+    for q in cands:
+        try:
+            if os.path.exists(q):
+                t = open(q, encoding='utf-8', errors='ignore').read().strip()
+                t = re.sub(r'\s+', '', t)
+                if t.startswith('http'):
+                    _DMK_HOST = t.rstrip('/')
+                    return _DMK_HOST
+        except Exception:
+            continue
+    return ''
+
+
+def _dmx_attach(kind, page):
+    """给播放结果挂一条官方弹幕（壳读 playerContent.danmaku 里的 url 列表）。
+    配了自建库就走自建库的直链地址；没配才退回 127.0.0.1 本地服务。"""
+    try:
         meta = _DMX_META.get(page) or {}
+        host = _dmk_host()
         if kind == 'tx':
             base = page.rstrip('/').split('/')[-1]
             vid = base.split('.')[0]
             if not re.match(r'^[a-z0-9]{8,}$', vid):
+                return {}
+            if host:
+                return {'danmaku': [{'name': '腾讯视频官方弹幕',
+                                     'url': '%s/tx?v=%s' % (host, vid)}]}
+            port = _dmx_serve()
+            if not port:
                 return {}
             key = 'tx_' + vid
             _dmx_start(key, lambda: tx(vid))
@@ -33032,6 +33065,13 @@ def _dmx_attach(kind, page):
             name = meta.get('name') or ''
             ep = _dmx_ep(meta.get('ep'))
             if not name:
+                return {}
+            if host:
+                return {'danmaku': [{'name': '爱奇艺官方弹幕',
+                                     'url': '%s/iq?name=%s&ep=%d' % (
+                                         host, urllib.parse.quote(name), ep)}]}
+            port = _dmx_serve()
+            if not port:
                 return {}
             key = 'iq_%08x_%d' % (zlib.crc32(name.encode('utf-8')) & 0xffffffff, ep)
             _dmx_start(key, lambda: iq(name, ep))
@@ -33042,6 +33082,7 @@ def _dmx_attach(kind, page):
                              'url': 'http://127.0.0.1:%d/dmx/%s.xml' % (port, key)}]}
     except Exception:
         return {}
+
 
 class Spider(XMFCore):
     XF_BUDGET = 7.0          # 稀饭线路最多等这么久，超时只上小蜜蜂自己的线
