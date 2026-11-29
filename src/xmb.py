@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel27'
+        CODE_VERSION = '20261129.panel28'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -30570,12 +30570,26 @@ class BaiduDrive:
         if mm:
             surl = mm.group(1)
         # 分享页里抠不到 shareid/uk 时，走 shorturlinfo 兜底（新版分享页常把这两个字段藏起来）
+        self._surl, self._pwd = surl, pwd
         if not uk or not sid:
             try:
                 js = self.pub.get(self.BASE + "/api/shorturlinfo",
                                   params={"shorturl": surl, "pwd": pwd, "web": "1",
                                           "app_id": "250528", "channel": "chunlei",
                                           "clienttype": "0"}, timeout=12).json()
+                uk = str(js.get("uk") or uk)
+                sid = str(js.get("shareid") or sid)
+            except Exception:
+                pass
+        # 兜底2：share/init 接口（带 pwd 直接回 shareid/uk，最不容易被风控）
+        if (not uk or not sid) and surl:
+            try:
+                js = self.pub.post(self.BASE + "/share/init",
+                                   params={"surl": surl, "t": str(int(time.time() * 1000)),
+                                           "channel": "chunlei", "web": "1",
+                                           "app_id": "250528", "clienttype": "0"},
+                                   data={"pwd": pwd or "", "vcode": "", "vcode_str": ""},
+                                   timeout=12).json()
                 uk = str(js.get("uk") or uk)
                 sid = str(js.get("shareid") or sid)
             except Exception:
@@ -30597,10 +30611,30 @@ class BaiduDrive:
                   "dir": path}
         params["root"] = "1" if root else "0"
         try:
-            r = self.pub.get(self.BASE + "/share/list", params=params, timeout=15)
-            return r.json() or {}
+            j = self.pub.get(self.BASE + "/share/list", params=params, timeout=15).json() or {}
+            if (j.get("list") or (j.get("errno") in (0, None))) and j.get("errno") in (0, None):
+                return j
         except Exception:
-            return {}
+            j = {}
+        # 兜底：微信通道 wxlist（/share/list 被风控时常常还能用）
+        try:
+            w = self.pub.get(self.BASE + "/share/wxlist",
+                             params={"shorturl": getattr(self, "_surl", "") or "",
+                                     "pwd": getattr(self, "_pwd", "") or "",
+                                     "uk": uk, "shareid": sid, "dir": path,
+                                     "root": "1" if root else "0", "page": "1",
+                                     "num": "200", "channel": "weixin",
+                                     "version": "2.2.2", "clienttype": "25", "web": "1"},
+                             timeout=15).json() or {}
+            lst = w.get("data", {}).get("list") if isinstance(w.get("data"), dict) else None
+            if lst:
+                for it in lst:
+                    if not it.get("path"):
+                        it["path"] = (path.rstrip("/") + "/" + str(it.get("server_filename") or "")).replace("//", "/")
+                return {"errno": 0, "list": lst}
+        except Exception:
+            pass
+        return j or {}
 
     def walk(self, share_url, limit=500):
         """递归列出分享里的视频文件，返回 [{file_name,path,size}]。"""
@@ -33911,7 +33945,7 @@ class Spider(XMFCore):
                     _links = [x for x in _mipan_search(_nm, 7.0) if x[0] == 'baidu'][:3]
                     _best = None
                     for _typ, _u, _note in _links:
-                        _e = _bd_eps(_u, 4.5)
+                        _e = _bd_eps(_u, 6.5)
                         if not _e:
                             continue
                         _sc = (_e.count('#'), 1 if ('全' in str(_note) and '集' in str(_note)) else 0)
@@ -33950,7 +33984,7 @@ class Spider(XMFCore):
             pass
         try:
             if _muou_thread is not None:
-                _muou_thread.join(14.0)
+                _muou_thread.join(20.0)
         except Exception:
             pass
         try:
