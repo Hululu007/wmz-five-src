@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel26'
+        CODE_VERSION = '20261129.panel27'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34321,10 +34321,21 @@ class Spider(XMFCore):
                                  headers={'User-Agent': 'okhttp/4.9.1'}, timeout=12)
                     _j = _r.json()
                     _WYY_CACHE[_pg] = (time.time(), _j)
-                if _j.get('status') == 'no_count' or not _j.get('url'):
-                    return {'parse': 0, 'jx': 0, 'url': '',
-                            'msg': '无意云次数不足（%s），在浮光App里签到后再试' % (_j.get('message') or '')}
-                return {'parse': 0, 'jx': 0, 'url': _j.get('url'), 'header': {'User-Agent': 'okhttp/4.9.1'}}
+                _u8 = str(_j.get('url') or '')
+                _ok = (_j.get('status') != 'no_count') and _u8 and ('jxdb.mp4' not in _u8)
+                if _ok:
+                    return {'parse': 0, 'jx': 0, 'url': _u8,
+                            'header': {'User-Agent': 'okhttp/4.9.1'}}
+                # 无意云没次数/只回广告片时，腾讯页直接用我们自己的官方直链兜底
+                if 'v.qq.com' in _pg:
+                    try:
+                        _fb = _tx_play(_pg)
+                    except Exception:
+                        _fb = ''
+                    if _fb:
+                        return {'parse': 0, 'jx': 0, 'url': _fb}
+                return {'parse': 0, 'jx': 0, 'url': '',
+                        'msg': '无意云次数不足（%s），在浮光App里签到后再试' % (_j.get('message') or '')}
             except Exception as _e:
                 return {'parse': 0, 'jx': 0, 'url': '', 'msg': '无意云解析失败'}
         if s.startswith('mgx4:'):
