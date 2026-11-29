@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.iqwatch'
+        CODE_VERSION = '20261129.biliq'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -31568,6 +31568,7 @@ def _k4_chain(page):
 
 _BL_CACHE = {}
 _BL_Q = {}
+_BL_MAXQ = {}      # 该页 DASH 能报出的最高 accept_quality（判断 4K/1080P+ 有没有）
 BL_API = 'https://api.bilibili.com'
 BL_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
          '(KHTML, like Gecko) Chrome/120.0 Safari/537.36')
@@ -31706,6 +31707,14 @@ def _bl_eps(name, budget=10.0):
 _BL_DM = {}     # 播放页 → cid（B站官方弹幕 XML 直接按 cid 取）
 
 
+
+def _bl_has_vip():
+    """粗判：有登录态就当有会员档，只为标签用，不影响取流"""
+    try:
+        return bool(_bl_cookie())
+    except Exception:
+        return False
+
 def _bl_qn(page='', q=0):
     """B站 quality: 127=8K 120=4K 116=1080P60 112=1080P+ 80=1080P 74=720P60
     64=720P 32=480P 16=360P"""
@@ -31720,7 +31729,9 @@ def _bl_cookie():
     写一行 SESSDATA=xxx（或整条 Cookie），就能拿 1080P/大会员清晰度。"""
     try:
         for d in (os.path.dirname(os.path.abspath(__file__)), '/sdcard/py',
-                  '/storage/emulated/0/py', '/sdcard/Download'):
+                  '/storage/emulated/0/py', '/sdcard/Download',
+                  '/storage/emulated/0/Download', '/sdcard/Documents',
+                  '/storage/emulated/0/Documents'):
             p = os.path.join(d, 'xmb_bili_cookie.txt')
             if os.path.exists(p):
                 t = (io.open(p, encoding='utf-8', errors='ignore').read() or '').strip()
@@ -31781,14 +31792,28 @@ def _bl_play(page):
                     _BL_DM[page] = int(pick.get('cid') or 0)
                 except Exception:
                     pass
-                for _qn in ((112, 80, 64, 32, 16) if _ck else (80, 64, 32, 16)):
+                try:
+                    _jm = s0.get('https://api.bilibili.com/pgc/player/web/playurl',
+                                 params={'ep_id': pick.get('id'), 'qn': 120, 'fnval': 16,
+                                         'fourk': 1, 'fnver': 0}, timeout=8).json()
+                    _aq = [int(x) for x in ((_jm.get('result') or {}).get('accept_quality') or [])
+                           if str(x).isdigit()]
+                    if _aq:
+                        _BL_MAXQ[page] = max(_aq)
+                except Exception:
+                    pass
+                for _qn in ((80, 112, 64, 32, 16) if _ck else (80, 64, 32, 16)):
                     j2 = s0.get('https://api.bilibili.com/pgc/player/web/playurl',
                                 params={'ep_id': pick.get('id'), 'qn': _qn, 'fnval': 1,
                                         'fourk': 1, 'fnver': 0}, timeout=8).json()
-                    d = ((j2.get('result') or {}).get('durl') or [])
+                    _r1 = (j2.get('result') or {})
+                    _aq = [int(x) for x in (_r1.get('accept_quality') or []) if str(x).isdigit()]
+                    if _aq:
+                        _BL_MAXQ[page] = max(_aq)
+                    d = (_r1.get('durl') or [])
                     if d:
                         url = d[0].get('url') or ''
-                        _BL_Q[page] = int(((j2.get('result') or {}).get('quality')) or 0)
+                        _BL_Q[page] = int(_r1.get('quality') or 0)
                         break
         elif mbv:
             bv = mbv.group(1)
@@ -31800,14 +31825,28 @@ def _bl_play(page):
                     _BL_DM[page] = int(cid)
                 except Exception:
                     pass
-                for _qn in ((112, 80, 64, 32, 16) if _ck else (80, 64, 32, 16)):
+                try:
+                    _jm = s0.get('https://api.bilibili.com/x/player/playurl',
+                                 params={'bvid': bv, 'cid': cid, 'qn': 120, 'fnval': 16,
+                                         'fourk': 1, 'fnver': 0}, timeout=8).json()
+                    _aq = [int(x) for x in ((_jm.get('data') or {}).get('accept_quality') or [])
+                           if str(x).isdigit()]
+                    if _aq:
+                        _BL_MAXQ[page] = max(_aq)
+                except Exception:
+                    pass
+                for _qn in ((80, 112, 64, 32, 16) if _ck else (80, 64, 32, 16)):
                     j2 = s0.get('https://api.bilibili.com/x/player/playurl',
                                 params={'bvid': bv, 'cid': cid, 'qn': _qn, 'fnval': 1,
                                         'fourk': 1, 'fnver': 0}, timeout=8).json()
-                    d = ((j2.get('data') or {}).get('durl') or [])
+                    _r1 = (j2.get('data') or {})
+                    _aq = [int(x) for x in (_r1.get('accept_quality') or []) if str(x).isdigit()]
+                    if _aq:
+                        _BL_MAXQ[page] = max(_aq)
+                    d = (_r1.get('durl') or [])
                     if d:
                         url = d[0].get('url') or ''
-                        _BL_Q[page] = int(((j2.get('data') or {}).get('quality')) or 0)
+                        _BL_Q[page] = int(_r1.get('quality') or 0)
                         break
     except Exception:
         url = ''
@@ -33615,8 +33654,16 @@ class Spider(XMFCore):
                         if _bl_play(pg):
                             _ok = True
                             _q = max(_q, _BL_Q.get(pg) or 0)
-                    _box['bl'] = [('哔哩哔哩·官方' + _bl_qn('', _q)
-                                   if _ok else '哔哩哔哩·官方·待观察',
+                    _lab = '哔哩哔哩·官方' + _bl_qn('', _q)
+                    if not _ok:
+                        _lab = '哔哩哔哩·官方·待观察'
+                    elif (_q or 0) < 80:
+                        # 免登只能拿 720：标出来，省得以为是源坏了
+                        _lab += '·要登录才能1080P'
+                    elif (_q or 0) < 112 and _bl_has_vip():
+                        # 有大会员 cookie 但只有 1080P：4K 只有 DASH，这条线播不了
+                        _lab += '·4K需DASH'
+                    _box['bl'] = [(_lab,
                                    '#'.join('%s$blweb:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['bl'] = []
