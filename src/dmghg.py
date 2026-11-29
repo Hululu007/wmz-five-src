@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import base64, hashlib, json, os, re, time, random, urllib.request, zlib
+import base64, hashlib, json, os, re, threading, time, random, urllib.request, zlib
 from urllib.parse import urlencode, quote
 
 try:
@@ -498,6 +498,23 @@ def _gh_dm_url(name, ep):
     return '%s/api/v2/comment/%s?withRelated=true&format=xml' % (d['base'], eid)
 
 
+def _gh_dm_push(u):
+    """老壳不读 playerContent.danmaku，用壳自己的本地接口补推一次（同小蜜蜂的做法）。
+    只投递不等待，失败就算了，绝不拖慢播放。"""
+    def _run():
+        try:
+            q = ('http://127.0.0.1:9978/action?do=refresh&type=danmaku&path='
+                 + quote(u, safe=''))
+            urllib.request.urlopen(urllib.request.Request(
+                q, headers={'User-Agent': 'okhttp/3.12.0'}), timeout=1).read()
+        except Exception:
+            pass
+    try:
+        threading.Thread(target=_run, daemon=True).start()
+    except Exception:
+        pass
+
+
 try:
     from base.spider import Spider as BaseSpider
 except Exception:
@@ -574,6 +591,9 @@ class Spider(BaseSpider):
             u = _gh_dm_url(nm, ep)
             if u and res.get('url'):
                 res['danmaku'] = [{'name': '共和·第三方弹幕', 'url': u}]
+                res['danmu'] = u
+                res['danmaku_url'] = u
+                _gh_dm_push(u)
         except Exception:
             pass
         return res
