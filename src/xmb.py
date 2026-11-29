@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel25'
+        CODE_VERSION = '20261129.panel26'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -30569,6 +30569,17 @@ class BaiduDrive:
         mm = re.search(r"sur[" + "l]=(.+?)(?:&|$)", r.url or "")
         if mm:
             surl = mm.group(1)
+        # 分享页里抠不到 shareid/uk 时，走 shorturlinfo 兜底（新版分享页常把这两个字段藏起来）
+        if not uk or not sid:
+            try:
+                js = self.pub.get(self.BASE + "/api/shorturlinfo",
+                                  params={"shorturl": surl, "pwd": pwd, "web": "1",
+                                          "app_id": "250528", "channel": "chunlei",
+                                          "clienttype": "0"}, timeout=12).json()
+                uk = str(js.get("uk") or uk)
+                sid = str(js.get("shareid") or sid)
+            except Exception:
+                pass
         if pwd and surl:
             try:
                 self.pub.post(self.BASE + "/share/verify",
