@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel21'
+        CODE_VERSION = '20261129.panel22'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34034,17 +34034,6 @@ class Spider(XMFCore):
                              or (_yk_ok and f.startswith('优酷官方·1080P')))]
             _fft, _uut = _panel_trim_lines([f for f, _ in _mine + _keep],
                                            [u for _, u in _mine + _keep])
-            # 用户要求：「无意云」固定留在面板里（浮光4K那条），排在网盘线后面
-            try:
-                if not any('无意云' in x for x in _fft):
-                    _pos = 0
-                    for _i, _x in enumerate(_fft):
-                        if '网盘' in _x:
-                            _pos = _i + 1
-                    _fft.insert(_pos, '无意云·4K')
-                    _uut.insert(_pos, '暂无资源$hole:无意云')
-            except Exception:
-                pass
             vod['vod_play_from'] = '$$$'.join(_fft)
             vod['vod_play_url'] = '$$$'.join(_uut)
             try:      # 记下每个播放页对应的剧名/集号，播放时按页取官方弹幕
