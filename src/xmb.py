@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-3.7'
+        CODE_VERSION = 'xmb-3.8'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34159,7 +34159,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·3.7',
+                    _box['tx'] = [('腾讯官方线路·3.8',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34226,14 +34226,14 @@ class Spider(XMFCore):
                     _links = [x for x in _mipan_search(_nm, 7.0) if x[0] == 'baidu'][:3]
                     _got = []
                     for _typ, _u, _note in _links:
-                        _e = _bd_eps(_u, 6.5)
+                        _e = _bd_eps(_u, 9.0)
                         if not _e:
                             continue
                         _sc = (_e.count('#'), 1 if ('全' in str(_note) and '集' in str(_note)) else 0)
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.7' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.8' % _got[0][0][0], _got[0][1])
 
                 except Exception:
                     pass
@@ -34266,7 +34266,7 @@ class Spider(XMFCore):
                                      + '(扫%d/含BDUSS%d)' % (_st.get('n', 0), _st.get('bd', 0)),
                                      '暂无资源$hole:八零')
                     for _c80, _u80 in _l80[:1]:
-                        _e80 = _bd_eps(_u80, 3.0)
+                        _e80 = _bd_eps(_u80, 10.0)
                         if _e80:
                             _box['muou2'] = ('八零·网盘·百度网盘·%d集' % (_e80.count('#') or _c80), _e80)
                             return
@@ -34304,7 +34304,7 @@ class Spider(XMFCore):
             pass
         try:
             if _bl80_thread is not None:
-                _bl80_thread.join(13.0)
+                _bl80_thread.join(15.0)
         except Exception:
             pass
         try:
