@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-2.5'
+        CODE_VERSION = 'xmb-2.6'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32052,6 +32052,9 @@ _BL80_CACHE = {}
 _BL80_UA = 'okhttp/4.9.1'
 
 
+_BL80_DIAG = []
+
+
 def _bl80_search(name, budget=6.0):
     """八零站点搜索 → 百度分享 [(集数, 分享链接)]。它的 vod_down_url 里直接给网盘链接。"""
     name = _dump(name)
@@ -32061,16 +32064,30 @@ def _bl80_search(name, budget=6.0):
     if hit and time.time() - hit[0] < 900:
         return hit[1]
     out = []
+    reason = ''
+    want = _bd_norm(name)
     for host in _BL80_HOSTS:
         try:
-            r = _rq.get(host + '/api.php/provide/vod/',
-                        params={'ac': 'detail', 'wd': name},
-                        headers={'User-Agent': _BL80_UA}, timeout=min(9.0, budget))
-            js = r.json() or {}
-        except Exception:
+            url = (host + '/api.php/provide/vod/?ac=detail&wd='
+                   + quote(name))
+            r = _rq.get(url, headers={'User-Agent': _BL80_UA},
+                        timeout=min(9.0, budget))
+            txt = r.text if hasattr(r, 'text') else ''
+            try:
+                js = r.json() or {}
+            except Exception:
+                try:
+                    js = json.loads(txt) or {}
+                except Exception:
+                    reason = 'HTTP%d非JSON' % int(getattr(r, 'status_code', 0) or 0)
+                    continue
+        except Exception as e:
+            reason = (type(e).__name__)[:14]
             continue
         rows = js.get('list') or []
-        want = _bd_norm(name)
+        if not rows:
+            reason = reason or '0条'
+            continue
         cands = []
         for v in rows:
             if not isinstance(v, dict):
@@ -32080,6 +32097,9 @@ def _bl80_search(name, budget=6.0):
                 cands.insert(0, v)          # 完全同名的优先
             elif t and (want in t or t in want):
                 cands.append(v)
+        if not cands:
+            reason = '名字不符'
+            continue
         for best in cands:
             down = str(best.get('vod_down_url') or '')
             if 'pan.baidu.com' not in down:
@@ -32099,10 +32119,17 @@ def _bl80_search(name, budget=6.0):
                 break
         if out:
             break
+        reason = '无百度'
     if out:
         _BL80_CACHE[_bd_norm(name)] = (time.time(), out)
         while len(_BL80_CACHE) > 50:
             _BL80_CACHE.pop(next(iter(_BL80_CACHE)), None)
+    else:
+        try:
+            _BL80_DIAG.insert(0, reason or '空')
+            del _BL80_DIAG[8:]
+        except Exception:
+            pass
     return out
 
 
@@ -34077,7 +34104,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·2.5',
+                    _box['tx'] = [('腾讯官方线路·2.6',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34151,7 +34178,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v2.5' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v2.6' % _got[0][0][0], _got[0][1])
 
                 except Exception:
                     pass
@@ -34174,7 +34201,7 @@ class Spider(XMFCore):
                             _l80 = _bl80_search(_alt, 5.0)
                     if not _l80:
                         # 搜不到也挂一条，方便判断是「网络没通」还是「线被面板吃掉了」
-                        _box['muou2'] = ('八零·网盘·百度网盘·无收录',
+                        _box['muou2'] = ('八零·网盘·百度网盘·无收录(' + (str(_BL80_DIAG[0]) if _BL80_DIAG else '空') + ')',
                                          '暂无资源$hole:八零')
                         return
                     # 先把线挂出来（百度不放行也有这条），再去补真实集数，绝不因为等百度而消失
