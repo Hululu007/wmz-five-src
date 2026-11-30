@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.11'
+        CODE_VERSION = 'xmb-5.12'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33572,6 +33572,9 @@ def _dmx_serve():
 
 # ============== 第三方弹幕源（LogVar / 弹弹play 协议，直接给 XML 地址） ==============
 _DMX3_BASE = 'https://dm.66608880.xyz/87654321'
+# 弹幕优先自建（你那台 172.252.125.145:9321），挂了自动回落第三方
+_DMX3_BASES = ('http://172.252.125.145:9321/87654321', 'https://dm.66608880.xyz/87654321')
+_DMX3_LIVE = ['']
 _DMX3_SET = ['']
 
 
@@ -33596,6 +33599,19 @@ def _dm3_base():
                     return _DMX3_SET[0]
         except Exception:
             continue
+    if _DMX3_LIVE[0]:
+        return _DMX3_LIVE[0]
+    try:
+        import requests as _r7
+        for _b7 in _DMX3_BASES:
+            try:
+                if _r7.get(_b7, timeout=3).status_code < 500:
+                    _DMX3_LIVE[0] = _b7
+                    return _b7
+            except Exception:
+                continue
+    except Exception:
+        pass
     return _DMX3_BASE
 _DMX3_CACHE = {}
 _DMX3_TLS = threading.Lock()
