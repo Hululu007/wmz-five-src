@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-4.5'
+        CODE_VERSION = 'xmb-4.6'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34490,7 +34490,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.5' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.6' % _got[0][0][0], _got[0][1])
                 except Exception:
                     pass
 
@@ -34745,6 +34745,29 @@ class Spider(XMFCore):
                         if '$' in _it0 and _it0.split('$', 1)[1].split(':', 1)[0] in ('txhd', 'mgx4', 'iqweb'):
                             _c0 += 1
                     _offmax = max(_offmax, _c0)
+                if not _offmax:
+                    # 腾讯/芒果都没上（或没出集页）时，退回页面集数：第N集完结 / 更新至N集 / vod_total
+                    try:
+                        for _src in (str(vod.get('vod_remarks') or ''), str(vod.get('vod_name') or '')):
+                            _m9 = re.search(r'(?:第|更新至|全)\s*(\d+)\s*集', _src)
+                            if _m9:
+                                _offmax = int(_m9.group(1))
+                                break
+                        if not _offmax:
+                            _offmax = int(vod.get('vod_total') or 0)
+                    except Exception:
+                        _offmax = 0
+                if not _offmax:
+                    # 再退一步：非网盘线路的集数众数（同一集数出现最多的那个）
+                    _cnts = []
+                    for _u0 in uu:
+                        if 'bdpan|' in str(_u0):
+                            continue
+                        _c1 = len([x for x in str(_u0).split('#') if '$' in x])
+                        if _c1:
+                            _cnts.append(_c1)
+                    if _cnts:
+                        _offmax = max(set(_cnts), key=_cnts.count)
                 if _offmax:
                     _drop = []
                     for _i0 in range(len(ff)):
