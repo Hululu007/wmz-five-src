@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-1.3'
+        CODE_VERSION = 'xmb-1.4'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34221,8 +34221,10 @@ class Spider(XMFCore):
             try:
                 # 集表按「四大平台集数对齐」：腾讯/芒果/爱奇艺哪条有第 i 集就用哪条，
                 # 集数取所有平台里最大的，缺集用同索引的其它平台页补，保证 1..N 连续
+                # 只认腾讯/芒果/爱奇艺自己的令牌：站点带进来的线路同名但集数可能是别的剧（
+                # 实测蜘蛛侠被判成 145 集就是站点线串进来的），不能用
                 _srcs = []
-                for _f, _u in zip(ff, uu):
+                for _u in list(uu) + [_x[1] for _x in (_box.get('iq') or [])]:
                     if '$txhd:' in _u or '$mgx4:' in _u or '$iqweb:' in _u:
                         _srcs.append(_u)
                 _epmap = {}
@@ -34232,6 +34234,9 @@ class Spider(XMFCore):
                         if '$' not in _it:
                             continue
                         _lab, _tok = _it.split('$', 1)
+                        _pfx = _tok.split(':', 1)[0]
+                        if _pfx not in ('txhd', 'mgx4', 'iqweb'):
+                            continue
                         _idx = 0
                         _mm = re.search(r'(\d+)', _lab)
                         if _mm:
