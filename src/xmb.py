@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel33'
+        CODE_VERSION = '20261129.panel34'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34031,16 +34031,19 @@ class Spider(XMFCore):
                 try:
                     # 用户要求：不用夸克，只用百度；觅盘给的百度分享依次全试（最多 3 条），取集数最多的
                     _links = [x for x in _mipan_search(_nm, 7.0) if x[0] == 'baidu'][:3]
-                    _best = None
+                    _got = []
                     for _typ, _u, _note in _links:
                         _e = _bd_eps(_u, 6.5)
                         if not _e:
                             continue
                         _sc = (_e.count('#'), 1 if ('全' in str(_note) and '集' in str(_note)) else 0)
-                        if _best is None or _sc > _best[0]:
-                            _best = (_sc, _e)
-                    if _best:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集' % _best[0][0], _best[1])
+                        _got.append((_sc, _e))
+                    _got.sort(key=lambda x: x[0], reverse=True)
+                    if _got:
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集' % _got[0][0][0], _got[0][1])
+                    # 备用：双星源站挂掉时，第二份百度分享顶上第二条网盘线
+                    if len(_got) > 1:
+                        _box['muou2'] = ('双星·网盘·百度网盘·%d集' % _got[1][0][0], _got[1][1])
                 except Exception:
                     pass
 
@@ -34140,6 +34143,11 @@ class Spider(XMFCore):
                         _yk_line -= 1
                 ff[_yk_line] = '优酷官方·1080P'
             _mu = _box.get('muou')
+            _mu2 = _box.get('muou2')
+            if _mu2 and not any(('双星' in x) for x in ff):
+                # 双星（star2.cn）源站当前 upstream 503，第二份百度分享顶上这条线
+                ff.append(_mu2[0])
+                uu.append(_mu2[1])
             if _mu and not any('木偶' in x for x in ff):
                 ff.append(_mu[0])
                 uu.append(_mu[1])
