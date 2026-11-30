@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-3.5'
+        CODE_VERSION = 'xmb-3.6'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32753,8 +32753,14 @@ def _bd_cookie():
     import os as _os
     import glob as _glob
     _pat = re.compile(r'BDUSS=([^;"\s<>]+)(?:;|\s|$)[^;"\s<>]*STOKEN=([^;"\s<>]+)')
+    # 用户手动给的这套是实测可用的，优先用它；扫到壳里的可能是别的账号/残缺值
+    try:
+        if 'BDUSS=' in BD_COOKIE and 'STOKEN=' in BD_COOKIE:
+            return BD_COOKIE
+    except Exception:
+        pass
     ck = (_os.environ.get('BD_COOKIE') or '').strip()
-    if 'BDUSS=' in ck:
+    if 'BDUSS=' in ck and 'STOKEN=' in ck:
         return ck
 
     _pat_bd = re.compile(r'BDUSS\s*[=:]\s*["\']?([A-Za-z0-9_\-~+/=]{20,})')
@@ -34153,7 +34159,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·3.5',
+                    _box['tx'] = [('腾讯官方线路·3.6',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34227,7 +34233,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.5' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.6' % _got[0][0][0], _got[0][1])
 
                 except Exception:
                     pass
