@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-4.0'
+        CODE_VERSION = 'xmb-4.1'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32224,11 +32224,119 @@ def _qk_list(share_url, limit=400):
     return files
 
 
-def _qk_dlink(pwd_id, fid, ftok):
-    """夸克直链 + 拉流需要的 cookie 头"""
+_QK_TMP = {}
+_QK_LAST = {}
+
+
+def _qk_tmpdir(ss):
+    """夸克里的临时目录（转存进来才给播放地址）"""
+    if _QK_TMP.get('d'):
+        return _QK_TMP['d']
+    fid = ''
+    try:
+        r = ss.get(_QK_API + '/file/sort?pr=ucpro&fr=pc&pdir_fid=0&_page=1&_size=50'
+                   '&_sort=file_type:asc,updated_at:desc', timeout=10)
+        for it in (((r.json() or {}).get('data') or {}).get('list') or []):
+            if it.get('dir') and str(it.get('file_name') or '') == '_xmb':
+                fid = str(it.get('fid') or '')
+                break
+    except Exception:
+        pass
+    if not fid:
+        try:
+            r = ss.post(_QK_API + '/file?pr=ucpro&fr=pc',
+                        json={'pdir_fid': '0', 'file_name': '_xmb', 'dir_path': '', 'dir': True},
+                        timeout=10)
+            fid = str((((r.json() or {}).get('data') or {}).get('fid')) or '')
+        except Exception:
+            fid = ''
+    if fid:
+        _QK_TMP['d'] = fid
+    return fid
+
+
+def _qk_save(ss, pwd_id, stoken, fid, ftok):
+    """把分享里的一集转存到临时目录，返回自己的 fid（顺便清掉上一集，省空间）"""
+    d = _qk_tmpdir(ss)
+    if not d:
+        return ''
+    old = _QK_LAST.get(pwd_id) or []
+    if old:
+        try:
+            ss.post(_QK_API + '/file/delete?pr=ucpro&fr=pc',
+                    json={'fids': old, 'pdir_fid': d}, timeout=8)
+        except Exception:
+            pass
+        _QK_LAST.pop(pwd_id, None)
+    tid = ''
+    try:
+        r = ss.post(_QK_API + '/share/sharepage/save?pr=ucpro&fr=pc',
+                    json={'fid_list': [fid], 'fid_token_list': [ftok], 'to_pdir_fid': d,
+                          'pwd_id': pwd_id, 'stoken': stoken, 'pdir_fid': '0',
+                          'scene': 'link'}, timeout=15)
+        tid = str((((r.json() or {}).get('data') or {}).get('task_id')) or '')
+        if not tid:
+            tid = str(((((r.json() or {}).get('data') or {}).get('task_resp') or {}
+                        ).get('data') or {}).get('task_id') or '')
+    except Exception:
+        tid = ''
+    if not tid:
+        return ''
+    for _i in range(8):
+        try:
+            t = (ss.get(_QK_API + '/task?pr=ucpro&fr=pc&task_id=' + tid, timeout=10).json() or {})
+            td = t.get('data') or {}
+            fids = td.get('save_as_top_fids') or []
+            if fids:
+                _QK_LAST[pwd_id] = [str(x) for x in fids]
+                return str(fids[0])
+            if td.get('status') == 2:
+                break
+        except Exception:
+            pass
+        time.sleep(0.8)
+    # 有的任务回包不带 save_as_top_fids，直接看临时目录
+    try:
+        r = ss.get(_QK_API + '/file/sort?pr=ucpro&fr=pc&pdir_fid=%s&_page=1&_size=50'
+                   '&_sort=file_type:asc,updated_at:desc' % d, timeout=10)
+        lst = (((r.json() or {}).get('data') or {}).get('list') or [])
+        cand = [x for x in lst if not x.get('dir')]
+        if cand:
+            fids = [str(cand[0].get('fid') or '')]
+            if fids[0]:
+                _QK_LAST[pwd_id] = fids
+                return fids[0]
+    except Exception:
+        pass
+    return ''
+
+
+def _qk_play(fid):
+    """自己的文件 → 播放地址（免费号只有低码率，但能放）"""
     ss = _qk_sess()
-    hit = _QK_CACHE.get(pwd_id)
+    try:
+        r = ss.post(_QK_API + '/file/v2/play?pr=ucpro&fr=pc', json={'fid': fid}, timeout=12)
+        d = (r.json() or {}).get('data') or {}
+        lst = d.get('video_list') or []
+        for it in lst:
+            vi = it.get('video_info') or {}
+            u = str(vi.get('url') or '')
+            if u and it.get('accessable'):
+                return u
+        for it in lst:
+            vi = it.get('video_info') or {}
+            if vi.get('url'):
+                return str(vi['url'])
+    except Exception:
+        pass
+    return ''
+
+
+def _qk_dlink(pwd_id, fid, ftok):
+    """夸克：转存到自己的临时目录 → 取播放 m3u8"""
+    ss = _qk_sess()
     stoken = ''
+    hit = _QK_CACHE.get(pwd_id)
     if hit:
         for f in hit[1]:
             if f['fid'] == fid:
@@ -32236,12 +32344,16 @@ def _qk_dlink(pwd_id, fid, ftok):
                 break
     if not stoken:
         stoken = _qk_token(ss, pwd_id)
+    own = _qk_save(ss, pwd_id, stoken, fid, ftok)
+    if own:
+        u = _qk_play(own)
+        if u:
+            return u, 0
     try:
-        r = ss.post(_QK_API + '/file/download?pr=pc&fr=pc',
+        r = ss.post(_QK_API + '/file/download?pr=ucpro&fr=pc',
                     json={'fids': [fid], 'fids_token': [ftok], 'pwd_id': pwd_id, 'stoken': stoken},
-                    headers={'Content-Type': 'application/json; charset=utf-8'}, timeout=12)
-        d = r.json() or {}
-        arr = d.get('data') or []
+                    timeout=12)
+        arr = (r.json() or {}).get('data') or []
         if arr:
             return str(arr[0].get('download_url') or ''), int(arr[0].get('size') or 0)
     except Exception:
@@ -33952,7 +34064,7 @@ def _panel_trim_lines(ff, uu):
                 continue
             _seen_pan.add(nmw)
             selpan.append((f, u))
-            if len(selpan) >= max(2, len(off)):
+            if len(selpan) >= max(3, len(off)):
                 break
         out = selpan + selcloud + off + sel4
         # 其余 1080/杂线不再显示：面板只留 网盘 + 云 + 腾讯/芒果 + 一条 4K
@@ -34326,11 +34438,14 @@ class Spider(XMFCore):
                 if not _nm:
                     return
                 _box['qk'] = ('夸克·网盘·待登录', '')
+                _box['muou'] = ('觅盘·网盘·百度网盘·待登录', '暂无资源$hole:百度')
                 try:
                     # 用户要求：不用夸克，只用百度；觅盘给的百度分享依次全试（最多 3 条），取集数最多的
                     _all_pan = _mipan_search(_nm, 9.0)
                     _links = [x for x in _all_pan if x[0] == 'baidu'][:3]
                     _ql = [x for x in _all_pan if x[0] == 'quark'][:2]
+                    if not _links:
+                        _box['muou'] = ('觅盘·网盘·百度网盘·无收录', '暂无资源$hole:百度')
                     if not _ql:
                         _box['qk'] = ('夸克·网盘·无收录', '')
                     _got = []
@@ -34342,7 +34457,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.0' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.1' % _got[0][0][0], _got[0][1])
                     # 夸克线：单独一条，播放走夸克直链（cookie 是用户手机登录态，壳里跑才有效）
                     try:
                         for _q in _ql:
@@ -34508,7 +34623,7 @@ class Spider(XMFCore):
             if _qk and not any('夸克' in x for x in ff):
                 ff.append(_qk[0])
                 uu.append(_qk[1])
-            if _mu and not any('木偶' in x for x in ff):
+            if _mu and not any(('觅盘' in x or '木偶' in x) for x in ff):
                 ff.append(_mu[0])
                 uu.append(_mu[1])
             _cached_bd = _BD_LINE_CACHE.get(_bd_norm(str(vod.get('vod_name') or '')))
