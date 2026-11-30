@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.19'
+        CODE_VERSION = 'xmb-5.20'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -35524,7 +35524,10 @@ class Spider(XMFCore):
                 if _all:
                     out['danmaku'] = _all
                 return out
-            return {'parse': 0, 'jx': 0, 'url': '', 'msg': '爱奇艺这集没解出流，换条线路试试'}
+            # 解析口拿不到（多半是会员集）→ 交给壳自己的嗅探，能嗅到试看段就直接开播
+            return {'parse': 1, 'jx': 1, 'url': page,
+                    'header': {'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
+                                             'Chrome/120 Safari/537.36'}}
         if s.startswith('blweb:'):
             page = s.split(':', 1)[1]
             u = _bl_play(page)
