@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel32'
+        CODE_VERSION = '20261129.panel33'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34465,7 +34465,11 @@ class Spider(XMFCore):
                     return {'parse': 0, 'jx': 0, 'url': _u8,
                             'header': {'User-Agent': 'okhttp/4.9.1',
                                        'Referer': 'https://qsy.wya6.cn/'}}
-                # 无意云没次数/只回广告片时，腾讯页直接用我们自己的官方直链兜底
+                # 无意云没次数/只回广告片时，先按「无源播放」走：把官方播放页丢给壳的内置嗅探
+                if _pg:
+                    return {'parse': 1, 'jx': 1, 'url': _pg,
+                            'msg': ''}
+                # 腾讯页再用我们自己的官方直链兜底
                 if 'v.qq.com' in _pg:
                     try:
                         _fb = _tx_play(_pg)
