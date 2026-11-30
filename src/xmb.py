@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-2.8'
+        CODE_VERSION = 'xmb-2.9'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34116,7 +34116,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·2.8',
+                    _box['tx'] = [('腾讯官方线路·2.9',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34190,7 +34190,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v2.8' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v2.9' % _got[0][0][0], _got[0][1])
 
                 except Exception:
                     pass
@@ -34444,6 +34444,26 @@ class Spider(XMFCore):
             _keep = [(f, u) for f, u in zip(ff, uu)
                      if not ('txhd:' in u or 'iqweb:' in u or 'blweb:' in u
                              or (_yk_ok and f.startswith('优酷官方·1080P')))]
+            # 网盘集数向官方对齐（用户要求「集数相等」）：百度多出来的集截掉，少的保持原样不造假
+            try:
+                _offmax = 0
+                for _u0 in uu:
+                    _c0 = 0
+                    for _it0 in str(_u0).split('#'):
+                        if '$' in _it0 and _it0.split('$', 1)[1].split(':', 1)[0] in ('txhd', 'mgx4', 'iqweb'):
+                            _c0 += 1
+                    _offmax = max(_offmax, _c0)
+                if _offmax:
+                    for _i0 in range(len(ff)):
+                        _u0 = str(uu[_i0])
+                        if 'bdpan|' not in _u0:
+                            continue
+                        _parts = [x for x in _u0.split('#') if x]
+                        if len(_parts) > _offmax:
+                            uu[_i0] = '#'.join(_parts[:_offmax])
+                            ff[_i0] = re.sub(r'·\d+集', '·%d集' % _offmax, str(ff[_i0]))
+            except Exception:
+                pass
             _fft, _uut = _panel_trim_lines([f for f, _ in _mine + _keep],
                                            [u for _, u in _mine + _keep])
             vod['vod_play_from'] = '$$$'.join(_fft)
