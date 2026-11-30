@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.16'
+        CODE_VERSION = 'xmb-5.17'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34929,6 +34929,20 @@ class Spider(XMFCore):
                     if _yk_line > _i:
                         _yk_line -= 1
                 ff[_yk_line] = '优酷官方·1080P'
+                try:
+                    _yk_new = []
+                    for _it5 in str(uu[_yk_line]).split('#'):
+                        if '$' not in _it5:
+                            continue
+                        _lb5, _tk5 = _it5.split('$', 1)
+                        _pg5 = _tok_page(_tk5)
+                        if 'youku.com' not in _pg5:
+                            continue
+                        _yk_new.append('%s$ykweb:%s' % (_lb5, _pg5))
+                    if _yk_new:
+                        uu[_yk_line] = '#'.join(_yk_new)
+                except Exception:
+                    pass
             _mu = _box.get('muou')
             _mu2 = _box.get('muou2')
             _mu3 = _box.get('muou3')
@@ -35447,6 +35461,21 @@ class Spider(XMFCore):
                     out['danmaku'] = _all
                 return out
             return {'parse': 0, 'jx': 0, 'url': '', 'msg': '腾讯这集没解析出流，换条线路试试'}
+        if s.startswith('ykweb:'):
+            page = s.split(':', 1)[1]
+            u = ''
+            try:
+                u = _youku_play(page)
+            except Exception:
+                u = ''
+            if u:
+                return {'parse': 0, 'jx': 0, 'url': u,
+                        'header': {'User-Agent': 'okhttp/4.12.0'}}
+            # 官方解析口对优酷正片基本没戏（oxapi 404、4kzj 解析失败）
+            # → 把优酷页交给壳自己的嗅探，点开自动抓 m3u8
+            return {'parse': 1, 'jx': 1, 'url': page,
+                    'header': {'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
+                                             'Chrome/120 Safari/537.36'}}
         if s.startswith('iqweb:'):
             page = s.split(':', 1)[1]
             u = _iq_local_play(page)
