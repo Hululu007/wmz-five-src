@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-1.8'
+        CODE_VERSION = 'xmb-1.9'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32045,7 +32045,9 @@ def _fix_platform_page(url):
 
 
 # ---------------- 八零（80 网盘 / woog.nxog.eu.org）--------------------------------
-_BL80_HOSTS = ('https://woog.nxog.eu.org', 'https://woog.430520.xyz')
+_BL80_HOSTS = ('https://woog.430520.xyz', 'https://woog.nxog.eu.org',
+               'https://ogkk.nxog.eu.org', 'http://woog.430520.xyz',
+               'http://woog.nxog.eu.org')
 _BL80_CACHE = {}
 _BL80_UA = 'okhttp/4.9.1'
 
@@ -32063,7 +32065,7 @@ def _bl80_search(name, budget=6.0):
         try:
             r = _rq.get(host + '/api.php/provide/vod/',
                         params={'ac': 'detail', 'wd': name},
-                        headers={'User-Agent': _BL80_UA}, timeout=budget)
+                        headers={'User-Agent': _BL80_UA}, timeout=min(4.0, budget))
             js = r.json() or {}
         except Exception:
             continue
