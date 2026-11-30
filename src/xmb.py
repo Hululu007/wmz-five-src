@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-4.4'
+        CODE_VERSION = 'xmb-4.5'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34490,7 +34490,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.4' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.5' % _got[0][0][0], _got[0][1])
                 except Exception:
                     pass
 
@@ -34517,11 +34517,9 @@ class Spider(XMFCore):
                         return
                     # 先把线挂出来（百度不放行也有这条），再去补真实集数，绝不因为等百度而消失
                     _c0 = _l80[0][0] or 0
-                    _st = globals().get('_BD_SCAN_STAT') or {}
                     _box['muou2'] = ('八零·网盘·百度网盘' + ('·%d集待登录' % _c0 if _c0 else '·待登录')
-                                     + '(扫%d/含BDUSS%d)' % (_st.get('n', 0), _st.get('bd', 0)),
-                                     '暂无资源$hole:八零')
-                    for _c80, _u80 in _l80[:1]:
+                                     + '(登录态内置)', '暂无资源$hole:八零')
+                    for _c80, _u80 in _l80[:2]:
                         _e80 = _bd_eps(_u80, 10.0)
                         if _e80:
                             _box['muou2'] = ('八零·网盘·百度网盘·%d集' % (_e80.count('#') or _c80), _e80)
