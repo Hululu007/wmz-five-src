@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-2.6'
+        CODE_VERSION = 'xmb-2.7'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32066,23 +32066,35 @@ def _bl80_search(name, budget=6.0):
     out = []
     reason = ''
     want = _bd_norm(name)
+    try:
+        import requests as _rr
+    except Exception:
+        _rr = None
+
+    def _grab(url, tm):
+        if _rr is not None:
+            r = _rr.get(url, headers={'User-Agent': _BL80_UA}, timeout=tm)
+            try:
+                return r.json() or {}
+            except Exception:
+                return json.loads(getattr(r, 'text', '') or '{}') or {}
+        req = urllib.request.Request(url, headers={'User-Agent': _BL80_UA})
+        f = urllib.request.urlopen(req, timeout=tm)
+        try:
+            return json.loads(f.read().decode('utf-8', 'replace')) or {}
+        finally:
+            try:
+                f.close()
+            except Exception:
+                pass
+
     for host in _BL80_HOSTS:
         try:
             url = (host + '/api.php/provide/vod/?ac=detail&wd='
-                   + quote(name))
-            r = _rq.get(url, headers={'User-Agent': _BL80_UA},
-                        timeout=min(9.0, budget))
-            txt = r.text if hasattr(r, 'text') else ''
-            try:
-                js = r.json() or {}
-            except Exception:
-                try:
-                    js = json.loads(txt) or {}
-                except Exception:
-                    reason = 'HTTP%d非JSON' % int(getattr(r, 'status_code', 0) or 0)
-                    continue
+                   + quote(str(name)))
+            js = _grab(url, min(9.0, budget))
         except Exception as e:
-            reason = (type(e).__name__)[:14]
+            reason = (type(e).__name__ + ':' + str(e))[:26]
             continue
         rows = js.get('list') or []
         if not rows:
@@ -34104,7 +34116,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·2.6',
+                    _box['tx'] = [('腾讯官方线路·2.7',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34178,7 +34190,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v2.6' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v2.7' % _got[0][0][0], _got[0][1])
 
                 except Exception:
                     pass
