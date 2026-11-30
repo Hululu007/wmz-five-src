@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-2.1'
+        CODE_VERSION = 'xmb-2.2'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34075,7 +34075,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·2.1',
+                    _box['tx'] = [('腾讯官方线路·2.2',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34163,17 +34163,18 @@ class Spider(XMFCore):
                 if not _nm80:
                     return
                 try:
-                    _l80 = _bl80_search(_nm80, 6.0)
-                    for _c80, _u80 in _l80[:3]:
-                        _e80 = _bd_eps(_u80, 6.0)
+                    _l80 = _bl80_search(_nm80, 5.0)
+                    if not _l80:
+                        return
+                    # 先把线挂出来（百度不放行也有这条），再去补真实集数，绝不因为等百度而消失
+                    _c0 = _l80[0][0] or 0
+                    _box['muou2'] = ('八零·网盘·百度网盘' + ('·%d集待登录' % _c0 if _c0 else '·待登录'),
+                                     '暂无资源$hole:八零')
+                    for _c80, _u80 in _l80[:1]:
+                        _e80 = _bd_eps(_u80, 3.0)
                         if _e80:
                             _box['muou2'] = ('八零·网盘·百度网盘·%d集' % (_e80.count('#') or _c80), _e80)
                             return
-                    # 搜到分享但百度不放行列目录：线照样挂出来，点开给明确提示，不要凭空消失
-                    if _l80:
-                        _c0 = _l80[0][0]
-                        _nm2 = '八零·网盘·百度网盘' + ('·%d集待登录' % _c0 if _c0 else '·待登录')
-                        _box['muou2'] = (_nm2, '暂无资源$hole:八零')
                 except Exception:
                     pass
 
