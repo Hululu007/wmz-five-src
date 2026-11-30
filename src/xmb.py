@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.18'
+        CODE_VERSION = 'xmb-5.19'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -31289,6 +31289,22 @@ def _tx_play(page):
     except Exception:
         url = ''
     if url:
+        # 拿到清单立刻验第一段：分片 403/404 说明这集没授权，别把死链交给播放器
+        try:
+            _t9 = _rq.get(url, headers={'User-Agent': 'okhttp/4.12.0'},
+                          timeout=5).text or ''
+            _sg = [x.strip() for x in _t9.splitlines()
+                   if x.strip() and not x.strip().startswith('#')]
+            if _sg:
+                _r9 = _rq.get(_sg[0], headers={'User-Agent': 'okhttp/4.12.0'},
+                              timeout=6, stream=True)
+                _ct9 = (_r9.headers.get('content-type') or '')
+                _r9.close()
+                if _r9.status_code != 200:
+                    url = ''
+        except Exception:
+            pass
+    if url:
         _TX_OX_CACHE[page] = (time.time() + 1800, url)
         while len(_TX_OX_CACHE) > 300:
             _TX_OX_CACHE.pop(next(iter(_TX_OX_CACHE)), None)
@@ -35464,7 +35480,8 @@ class Spider(XMFCore):
             page = s.split(':', 1)[1]
             u = _tx_play(page)
             if u:
-                out = {'parse': 0, 'jx': 0, 'url': u, 'header': {'User-Agent': 'okhttp/4.12.0'}}
+                out = {'parse': 0, 'jx': 0, 'url': u,
+                       'header': {'User-Agent': 'okhttp/4.12.0', 'Referer': 'https://v.qq.com/'}}
                 _off = _dmx_attach('tx', page).get('danmaku') or []
                 _m3 = _DMX_META.get(page) or {}
                 _tp = []
