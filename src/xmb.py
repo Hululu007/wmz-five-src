@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.8'
+        CODE_VERSION = 'xmb-5.9'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32995,14 +32995,16 @@ def _bd_shares(name, budget=6.0):
 
 
 _KY_HOSTS = ('http://xsayang.fun', 'http://38.76.197.172:12521', 'http://103.205.254.65:15153')
+_MUO_HOSTS = ('http://www.muoua.top', 'https://666.666291.xyz',
+              'https://123.666291.xyz', 'https://333.333291.xyz')
 _KY_CACHE = {}
 
 
-def _ky_search(name, budget=8.0):
-    """快映（网盘分享站，苹果CMS）：走搜索页 HTML → 详情页 HTML，扒百度/夸克分享。
-    它的 /api.php/provide/vod 只回 closed，但 /index.php/vod/search.html 是正常的。"""
-    key = _bd_norm(name)
-    if not key:
+def _ky_search(name, budget=8.0, hosts=None, tag='ky'):
+    """快映/木偶这类 4K网盘分享站（苹果CMS）：走搜索页 HTML → 详情页 HTML，扒百度/夸克分享。
+    它们的 /api.php/provide/vod 只回 closed，但 /index.php/vod/search.html 是正常的。"""
+    key = tag + '|' + _bd_norm(name)
+    if not key.strip('|'):
         return []
     hit = _KY_CACHE.get(key)
     if hit and time.time() - hit[0] < 900:
@@ -33018,7 +33020,7 @@ def _ky_search(name, budget=8.0):
         _p_bd = re.compile(r'pan\.baidu\.com/s/[0-9A-Za-z_\-]+(?:\?pwd=\w+)?')
         _p_qk = re.compile(r'pan\.quark\.cn/s/[0-9A-Za-z_\-]+(?:\?pwd=\w+)?')
         H = {'User-Agent': 'okhttp/4.9.1'}
-        for host in _KY_HOSTS:
+        for host in (hosts or _KY_HOSTS):
             if time.time() > dl:
                 break
             ids = []
@@ -34744,7 +34746,34 @@ class Spider(XMFCore):
                 except Exception:
                     pass
 
+            def _job_mu():
+                """木偶｜4K臻享：与快映同协议的苹果CMS网盘站"""
+                _t5 = time.time()
+                while time.time() - _t5 < 4.0 and not _box.get('name'):
+                    time.sleep(0.2)
+                _nm5 = _box.get('name') or ''
+                if not _nm5:
+                    return
+                try:
+                    _lk5 = _ky_search(_nm5, 10.0, hosts=_MUO_HOSTS, tag='muo')
+                    if not _lk5:
+                        _box['muou4'] = ('木偶·网盘·百度网盘·无收录', '暂无资源$hole:木偶')
+                        return
+                    _bu5 = [u for _t6, u in _lk5 if _t6 == '百度']
+                    if not _bu5:
+                        _box['muou4'] = ('木偶·网盘·百度网盘·无百度链接', '暂无资源$hole:木偶')
+                        return
+                    for _u5 in _bu5[:3]:
+                        _e5 = _bd_eps(_u5, 12.0)
+                        if _e5:
+                            _box['muou4'] = ('木偶·网盘·百度网盘·%d集' % _e5.count('#'), _e5)
+                            return
+                    _box['muou4'] = ('木偶·网盘·百度网盘·分享不可用', '暂无资源$hole:木偶')
+                except Exception:
+                    pass
+
             _bl80_thread = _th.Thread(target=_job_ky)
+            _mu_thread = _th.Thread(target=_job_mu)
             _b80_thread = _th.Thread(target=_job_80)
             _qk_thread = _th.Thread(target=_job_qk)
             _bd_thread = _th.Thread(target=_job_bd)
@@ -34760,6 +34789,8 @@ class Spider(XMFCore):
             _muou_thread.start()
             _bl80_thread.daemon = True
             _bl80_thread.start()
+            _mu_thread.daemon = True
+            _mu_thread.start()
             _mg_thread.daemon = True
             _mg_thread.start()
             _tx_thread.daemon = True
@@ -34852,12 +34883,16 @@ class Spider(XMFCore):
             _mu = _box.get('muou')
             _mu2 = _box.get('muou2')
             _mu3 = _box.get('muou3')
+            _mu4 = _box.get('muou4')
             if _mu2 and not any(('双星' in x or '快映' in x or '百度网盘' in x) for x in ff):
                 ff.append(_mu2[0])
                 uu.append(_mu2[1])
             if _mu3 and not any('八零' in x for x in ff):
                 ff.append(_mu3[0])
                 uu.append(_mu3[1])
+            if _mu4 and not any(('木偶' in x or '百度网盘' in x) for x in ff):
+                ff.append(_mu4[0])
+                uu.append(_mu4[1])
             # 用户要求：觅盘、夸克两条线都撤掉，只留八零
             _mu = None
             _cached_bd = _BD_LINE_CACHE.get(_bd_norm(str(vod.get('vod_name') or '')))
