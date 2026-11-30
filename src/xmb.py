@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-1.1'
+        CODE_VERSION = 'xmb-1.2'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32690,6 +32690,42 @@ def _bd_cookie():
                 return hit
         except Exception:
             continue
+    # 1b) 配置中心也可能把登录态写进壳的 sqlite/数据库或 files 目录：直接按二进制扫一遍
+    _deep = []
+    for root in ('/data/user/0', '/data/data'):
+        try:
+            if not _os.path.isdir(root):
+                continue
+            for d in _os.listdir(root):
+                for sub in ('databases', 'files', 'app_webview', 'cache'):
+                    _deep.append(_os.path.join(root, d, sub))
+        except Exception:
+            pass
+    _deep += ['/sdcard/Android/data', '/storage/emulated/0/Android/data']
+    _n = 0
+    for d in _deep:
+        if not _os.path.isdir(d):
+            continue
+        for dp, _dn, fn in _os.walk(d):
+            if dp.count(_os.sep) - d.count(_os.sep) > 2:
+                continue
+            for f in fn:
+                fp = _os.path.join(dp, f)
+                try:
+                    if _os.path.getsize(fp) > 8 * 1024 * 1024:
+                        continue
+                except Exception:
+                    continue
+                _n += 1
+                if _n > 600:
+                    break
+                try:
+                    raw = open(fp, 'rb').read()
+                    hit = _from_text(raw.decode('utf-8', 'ignore'))
+                    if hit:
+                        return hit
+                except Exception:
+                    continue
 
     # 2) 本地包里手写的登录态（bd_cookie.txt / config.json 的 bd_cookie）
     roots = []
