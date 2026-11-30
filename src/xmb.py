@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.12'
+        CODE_VERSION = 'xmb-5.13'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -31206,6 +31206,11 @@ def _tx_eps(name, budget=10.0, max_eps=400):
         if sites and not [x for x in sites if x.get('enName') == 'qq']:
             continue   # 不是腾讯独播/自有的片，官方页解析不了
         got = re.sub(r'\s+', '', title)
+        # 「小城良方 时代背景解读」这类汇总/衍生专辑只有几支视频，会把腾讯线做成假6集
+        if any(_k in got for _k in ('解读', '预告', '花絮', '特辑', '精编', '幕后',
+                                    '周边', '看点', '解说', '速看', '彩蛋', '片段',
+                                    '混剪', '盘点', '专访', '发布会')):
+            continue
         if _bn(title) and _bn(title) == _bn(name):
             base = base or aid
         sc = 0 if got == re.sub(r'\s+', '', name) else (1 if (got in re.sub(r'\s+', '', name) or re.sub(r'\s+', '', name) in got) else 2)
@@ -34552,7 +34557,12 @@ class Spider(XMFCore):
                     _nm = _box.get('name') or ''
                     _e = _tx_eps(_nm, 10.0)
                     if not _e:
-                        _box['tx'] = []
+                        _qe = _iq_pages(_nm, 10.0)
+                        if _qe:
+                            _box['tx'] = [('奇艺官方·1080P·%d集' % len(_qe),
+                                           '#'.join('%s$iqweb:%s' % (lab, page) for lab, page in _qe))]
+                        else:
+                            _box['tx'] = []
                         return
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
