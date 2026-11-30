@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-4.6'
+        CODE_VERSION = 'xmb-4.8'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -30596,13 +30596,17 @@ class BaiduDrive:
                 pass
         if pwd and surl:
             try:
-                self.pub.post(self.BASE + "/share/verify",
+                _vr = self.pub.post(self.BASE + "/share/verify",
                             params={"surl": surl, "t": str(int(time.time() * 1000)),
                                     "channel": "chunlei", "web": "1",
                                     "app_id": "250528", "clienttype": "0"},
                             data={"pwd": pwd, "vcode": "", "vcode_str": ""}, timeout=15)
+                try:
+                    self.verr = int((_vr.json() or {}).get("errno") or 0)
+                except Exception:
+                    self.verr = 0
             except Exception:
-                pass
+                self.verr = 0
         return uk, sid, surl, pwd
 
     def _list(self, uk, sid, path="/", root=False):
@@ -32729,6 +32733,7 @@ def _gs_baidu_shares(name, budget=10.0):
 
 _BD_SITE_CACHE = {}
 _BD_EP_CACHE = {}
+_BD_DEAD = {}
 _BD_DEAD = {}       # 站点 → 关闭 JSON 接口的时间（10 分钟内不再去问，省掉白等）
 
 
@@ -32976,6 +32981,11 @@ def _bd_eps(share_url, budget=8.0):
             files = []
         if len(files) < 1:
             box["v"] = ""
+            try:
+                if int(getattr(d0, 'verr', 0) or 0) == 105:
+                    _BD_DEAD.setdefault(_bd_norm(share_url), 105)
+            except Exception:
+                pass
             return
         files.sort(key=lambda x: _dump(x.get("file_name")))
         eps = []
@@ -34490,7 +34500,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.6' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.8' % _got[0][0][0], _got[0][1])
                 except Exception:
                     pass
 
@@ -34519,11 +34529,17 @@ class Spider(XMFCore):
                     _c0 = _l80[0][0] or 0
                     _box['muou2'] = ('八零·网盘·百度网盘' + ('·%d集待登录' % _c0 if _c0 else '·待登录')
                                      + '(登录态内置)', '暂无资源$hole:八零')
+                    _dead = False
                     for _c80, _u80 in _l80[:2]:
-                        _e80 = _bd_eps(_u80, 10.0)
+                        _e80 = _bd_eps(_u80, 12.0)
                         if _e80:
                             _box['muou2'] = ('八零·网盘·百度网盘·%d集' % (_e80.count('#') or _c80), _e80)
                             return
+                        if _BD_DEAD.get(_bd_norm(_u80)):
+                            _dead = True
+                    if _dead:
+                        _box['muou2'] = ('八零·网盘·百度网盘%d集·分享已失效' % _c0
+                                         if _c0 else '八零·网盘·百度网盘·分享已失效', '暂无资源$hole:八零')
                 except Exception:
                     pass
 
@@ -34745,8 +34761,22 @@ class Spider(XMFCore):
                         if '$' in _it0 and _it0.split('$', 1)[1].split(':', 1)[0] in ('txhd', 'mgx4', 'iqweb'):
                             _c0 += 1
                     _offmax = max(_offmax, _c0)
+                # 页面「第N集完结 / 更新至N集 / 全集」最可信，优先用它；没有才看腾讯/芒果的集页数
+                try:
+                    _page_n = 0
+                    for _src in (str(vod.get('vod_remarks') or ''), str(vod.get('vod_name') or '')):
+                        _m9 = re.search(r'(?:第|更新至|全)\s*(\d+)\s*集', _src)
+                        if _m9:
+                            _page_n = int(_m9.group(1))
+                            break
+                    if not _page_n:
+                        _page_n = int(vod.get('vod_total') or 0)
+                    if _page_n:
+                        _offmax = _page_n
+                except Exception:
+                    pass
                 if not _offmax:
-                    # 腾讯/芒果都没上（或没出集页）时，退回页面集数：第N集完结 / 更新至N集 / vod_total
+                    # 页面没写集数时，退回页面集数：第N集完结 / 更新至N集 / vod_total
                     try:
                         for _src in (str(vod.get('vod_remarks') or ''), str(vod.get('vod_name') or '')):
                             _m9 = re.search(r'(?:第|更新至|全)\s*(\d+)\s*集', _src)
