@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-1.6'
+        CODE_VERSION = 'xmb-1.7'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34027,6 +34027,7 @@ class Spider(XMFCore):
             core = {'list': []}
         _sp_thread = None
         _bd_thread = None
+        _bl80_thread = None
         _mg_thread = None
         _tx_thread = None
         _iq_thread = None
@@ -34147,18 +34148,28 @@ class Spider(XMFCore):
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
                         _box['muou'] = ('觅盘·网盘·百度网盘·%d集' % _got[0][0][0], _got[0][1])
-                    # 第二条网盘线：八零（80 网盘）给的百度分享
-                    try:
-                        for _c80, _u80 in _bl80_search(_nm, 6.0)[:2]:
-                            _e80 = _bd_eps(_u80, 6.5)
-                            if _e80:
-                                _box['muou2'] = ('八零·网盘·百度网盘·%d集' % (_e80.count('#') or _c80), _e80)
-                                break
-                    except Exception:
-                        pass
+
                 except Exception:
                     pass
 
+            def _job_80():
+                """八零（80 网盘）：独立线程跑，别跟觅盘抢 20 秒预算"""
+                _t0 = time.time()
+                while time.time() - _t0 < 4.0 and not _box.get('name'):
+                    time.sleep(0.2)
+                _nm80 = _box.get('name') or ''
+                if not _nm80:
+                    return
+                try:
+                    for _c80, _u80 in _bl80_search(_nm80, 6.0)[:3]:
+                        _e80 = _bd_eps(_u80, 6.0)
+                        if _e80:
+                            _box['muou2'] = ('八零·网盘·百度网盘·%d集' % (_e80.count('#') or _c80), _e80)
+                            return
+                except Exception:
+                    pass
+
+            _bl80_thread = _th.Thread(target=_job_80)
             _bd_thread = _th.Thread(target=_job_bd)
             _muou_thread = _th.Thread(target=_job_muou)
             _mg_thread = _th.Thread(target=_job_mg)
@@ -34170,6 +34181,8 @@ class Spider(XMFCore):
             _bd_thread.start()
             _muou_thread.daemon = True
             _muou_thread.start()
+            _bl80_thread.daemon = True
+            _bl80_thread.start()
             _mg_thread.daemon = True
             _mg_thread.start()
             _tx_thread.daemon = True
@@ -34186,8 +34199,13 @@ class Spider(XMFCore):
         except Exception:
             pass
         try:
+            if _bl80_thread is not None:
+                _bl80_thread.join(13.0)
+        except Exception:
+            pass
+        try:
             if _muou_thread is not None:
-                _muou_thread.join(20.0)
+                _muou_thread.join(16.0)
         except Exception:
             pass
         try:
