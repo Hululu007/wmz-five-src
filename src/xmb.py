@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.17'
+        CODE_VERSION = 'xmb-5.18'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -31289,7 +31289,7 @@ def _tx_play(page):
     except Exception:
         url = ''
     if url:
-        _TX_OX_CACHE[page] = (time.time() + 90, url)
+        _TX_OX_CACHE[page] = (time.time() + 1800, url)
         while len(_TX_OX_CACHE) > 300:
             _TX_OX_CACHE.pop(next(iter(_TX_OX_CACHE)), None)
     return url
@@ -34590,8 +34590,23 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·3.9·v5',
-                                   '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
+                    _eb = _e[:4]
+
+                    def _warm_tx():
+                        for _lab9, _pg9 in _eb:
+                            try:
+                                _tx_play(_pg9)
+                            except Exception:
+                                pass
+
+                    _wt = _th.Thread(target=_warm_tx, daemon=True)
+                    _eb_all = '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e)
+                    try:
+                        _wt.daemon = True
+                        _wt.start()
+                    except Exception:
+                        pass
+                    _box['tx'] = [('腾讯官方线路·3.9·v5', _eb_all)]
                 except Exception:
                     _box['tx'] = []
 
