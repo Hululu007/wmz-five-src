@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.4'
+        CODE_VERSION = 'xmb-5.5'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32994,6 +32994,79 @@ def _bd_shares(name, budget=6.0):
     return v
 
 
+_KY_HOSTS = ('http://xsayang.fun', 'http://38.76.197.172:12521')
+_KY_PATHS = ('/api.php/provide/vod/', '/api.php/provide/vod/at/json',
+             '/index.php/ajax/data', '/api.php/provide/vod/from/json')
+_KY_CACHE = {}
+
+
+def _ky_search(name, budget=8.0):
+    """快映（网盘分享站）：搜片名 → 从返回 JSON 里扒百度/夸克分享"""
+    key = _bd_norm(name)
+    if not key:
+        return []
+    hit = _KY_CACHE.get(key)
+    if hit and time.time() - hit[0] < 900:
+        return hit[1]
+    box = {}
+
+    def _work():
+        import requests as _r5
+        out = []
+        dl = time.time() + budget
+        _bd = re.compile(r'https?://pan\.baidu\.com/s/[0-9A-Za-z_\-]+(?:\?pwd=\w+)?')
+        _qk = re.compile(r'https?://pan\.quark\.cn/s/[0-9A-Za-z_\-]+(?:\?pwd=\w+)?')
+        for host in _KY_HOSTS:
+            if time.time() > dl:
+                break
+            for pth in _KY_PATHS:
+                if time.time() > dl:
+                    break
+                try:
+                    r = _r5.get(host + pth, params={'ac': 'detail', 'wd': name},
+                                headers={'User-Agent': 'okhttp/4.9.1'}, timeout=8)
+                    js = r.json()
+                except Exception:
+                    continue
+                rows = (js or {}).get('list') or []
+                if isinstance(rows, dict):
+                    rows = rows.get('list') or []
+                raw = json.dumps(js, ensure_ascii=False)
+                if not rows and len(raw) < 20:
+                    continue
+                want = _bd_norm(name)
+                picked = []
+                for v in rows:
+                    if not isinstance(v, dict):
+                        continue
+                    t = _bd_norm(_dump(v.get('vod_name')))
+                    if t == want:
+                        picked.insert(0, v)
+                    elif t and (want in t or t in want):
+                        picked.append(v)
+                for v in (picked or rows):
+                    _all = json.dumps(v, ensure_ascii=False)
+                    for u in _bd.findall(_all):
+                        if u not in [x[1] for x in out]:
+                            out.append(('百度', u))
+                    for u in _qk.findall(_all):
+                        if u not in [x[1] for x in out]:
+                            out.append(('夸克', u))
+                if out:
+                    break
+            if out:
+                break
+        box['v'] = out
+
+    t = threading.Thread(target=_work, daemon=True)
+    t.start()
+    t.join(max(2.0, budget))
+    v = box.get('v') or []
+    if v:
+        _KY_CACHE[key] = (time.time(), v)
+    return v
+
+
 def _bd_eps(share_url, budget=8.0):
     """百度分享 → 集表令牌（第N集$bdpan|分享|路径|fs_id）"""
     if not share_url:
@@ -34531,7 +34604,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v5.4' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v5.5' % _got[0][0][0], _got[0][1])
                 except Exception:
                     pass
 
@@ -34628,7 +34701,34 @@ class Spider(XMFCore):
                 except Exception:
                     pass
 
-            _bl80_thread = _th.Thread(target=_job_sx)
+            def _job_ky():
+                """快映（网盘分享站）：双星/八零都撤掉后由它顶上"""
+                _t2 = time.time()
+                while time.time() - _t2 < 4.0 and not _box.get('name'):
+                    time.sleep(0.2)
+                _nmk = _box.get('name') or ''
+                if not _nmk:
+                    return
+                _box['muou2'] = ('快映·网盘·待登录', '暂无资源$hole:快映')
+                try:
+                    _lk = _ky_search(_nmk, 10.0)
+                    if not _lk:
+                        _box['muou2'] = ('快映·网盘·无收录', '暂无资源$hole:快映')
+                        return
+                    _bu = [u for _t3, u in _lk if _t3 == '百度']
+                    if not _bu:
+                        _box['muou2'] = ('快映·网盘·无百度链接', '暂无资源$hole:快映')
+                        return
+                    for _u4 in _bu[:3]:
+                        _e4 = _bd_eps(_u4, 12.0)
+                        if _e4:
+                            _box['muou2'] = ('快映·网盘·百度网盘·%d集' % _e4.count('#'), _e4)
+                            return
+                    _box['muou2'] = ('快映·网盘·百度网盘·分享不可用', '暂无资源$hole:快映')
+                except Exception:
+                    pass
+
+            _bl80_thread = _th.Thread(target=_job_ky)
             _b80_thread = _th.Thread(target=_job_80)
             _qk_thread = _th.Thread(target=_job_qk)
             _bd_thread = _th.Thread(target=_job_bd)
@@ -34644,8 +34744,6 @@ class Spider(XMFCore):
             _muou_thread.start()
             _bl80_thread.daemon = True
             _bl80_thread.start()
-            _b80_thread.daemon = True
-            _b80_thread.start()
             _mg_thread.daemon = True
             _mg_thread.start()
             _tx_thread.daemon = True
@@ -34738,7 +34836,7 @@ class Spider(XMFCore):
             _mu = _box.get('muou')
             _mu2 = _box.get('muou2')
             _mu3 = _box.get('muou3')
-            if _mu2 and not any(('双星' in x or '百度网盘' in x) for x in ff):
+            if _mu2 and not any(('双星' in x or '快映' in x or '百度网盘' in x) for x in ff):
                 ff.append(_mu2[0])
                 uu.append(_mu2[1])
             if _mu3 and not any('八零' in x for x in ff):
