@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.1'
+        CODE_VERSION = 'xmb-5.2'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34531,7 +34531,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v5.1' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v5.2' % _got[0][0][0], _got[0][1])
                 except Exception:
                     pass
 
@@ -34715,13 +34715,8 @@ class Spider(XMFCore):
                 # 第二条网盘线：八零（80 网盘）
                 ff.append(_mu2[0])
                 uu.append(_mu2[1])
-            _qk = _box.get('qk')
-            if _qk and not any('夸克' in x for x in ff):
-                ff.append(_qk[0])
-                uu.append(_qk[1])
-            if _mu and not any(('觅盘' in x or '木偶' in x) for x in ff):
-                ff.append(_mu[0])
-                uu.append(_mu[1])
+            # 用户要求：觅盘、夸克两条线都撤掉，只留八零
+            _mu = None
             _cached_bd = _BD_LINE_CACHE.get(_bd_norm(str(vod.get('vod_name') or '')))
             if _cached_bd and time.time() - _cached_bd[0] < 3600:
                 for _lf, _lu2 in _cached_bd[1]:
