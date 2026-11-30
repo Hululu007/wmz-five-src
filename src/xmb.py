@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-3.1'
+        CODE_VERSION = 'xmb-3.2'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32775,6 +32775,7 @@ def _bd_cookie():
     # 1) 壳的配置中心：登录态一般落在 shared_prefs / databases / files 里。
     #    必须在后台跑 + 限时，否则扫 600 个文件会把网盘列目录的 6 秒预算吃光（表现就是「未收录」）
     _SCAN_BOX = globals().setdefault('_BD_SCAN_BOX', {})
+    _STAT = globals().setdefault('_BD_SCAN_STAT', {'n': 0, 'bd': 0})
     _hit0 = _SCAN_BOX.get('v')
     if _hit0:
         return _hit0
@@ -32801,7 +32802,13 @@ def _bd_cookie():
             try:
                 if _os.path.getsize(f) > 2 * 1024 * 1024:
                     continue
-                h = _from_text(open(f, encoding='utf-8', errors='ignore').read())
+                _raw = open(f, encoding='utf-8', errors='ignore').read()
+                try:
+                    if 'BDUSS' in _raw:
+                        _STAT['bd'] = _STAT['bd'] + 1
+                except Exception:
+                    pass
+                h = _from_text(_raw)
                 if h:
                     _SCAN_BOX['v'] = h
                     return
@@ -34125,7 +34132,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·3.1',
+                    _box['tx'] = [('腾讯官方线路·3.2',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34199,7 +34206,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.1' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.2' % _got[0][0][0], _got[0][1])
 
                 except Exception:
                     pass
@@ -34227,7 +34234,9 @@ class Spider(XMFCore):
                         return
                     # 先把线挂出来（百度不放行也有这条），再去补真实集数，绝不因为等百度而消失
                     _c0 = _l80[0][0] or 0
-                    _box['muou2'] = ('八零·网盘·百度网盘' + ('·%d集待登录' % _c0 if _c0 else '·待登录'),
+                    _st = globals().get('_BD_SCAN_STAT') or {}
+                    _box['muou2'] = ('八零·网盘·百度网盘' + ('·%d集待登录' % _c0 if _c0 else '·待登录')
+                                     + '(扫%d/含BDUSS%d)' % (_st.get('n', 0), _st.get('bd', 0)),
                                      '暂无资源$hole:八零')
                     for _c80, _u80 in _l80[:1]:
                         _e80 = _bd_eps(_u80, 3.0)
