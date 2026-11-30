@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-4.3'
+        CODE_VERSION = 'xmb-4.4'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34471,7 +34471,6 @@ class Spider(XMFCore):
                 _nm = _box.get('name') or ''
                 if not _nm:
                     return
-                _box['qk'] = ('夸克·网盘·待登录', '')
                 _box['muou'] = ('觅盘·网盘·百度网盘·待登录', '暂无资源$hole:百度')
                 try:
                     # 用户要求：不用夸克，只用百度；觅盘给的百度分享依次全试（最多 3 条），取集数最多的
@@ -34491,26 +34490,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.3' % _got[0][0][0], _got[0][1])
-                    # 夸克线：单独一条，播放走夸克直链（cookie 是用户手机登录态，壳里跑才有效）
-                    try:
-                        for _q in _ql:
-                            _qf = _qk_list(_q[1], 400)
-                            if len(_qf) >= 1:
-                                _qeps = []
-                                for _i8, _it8 in enumerate(_qf):
-                                    _qeps.append('第%d集$qk:%s|%s|%s' % (
-                                        _i8 + 1, _it8['pwd_id'], _it8['fid'], _it8['ftok']))
-                                _box['qk'] = ('夸克·网盘·%d集' % len(_qeps), '#'.join(_qeps))
-                                _geps = []
-                                for _i9, _it9 in enumerate(_qf):
-                                    _geps.append('第%d集$qks:%s|%s|%s' % (
-                                        _i9 + 1, _it9['pwd_id'], _it9['fid'], _it9['ftok']))
-                                _box['qk2'] = ('夸克·秒播·%d集' % len(_geps), '#'.join(_geps))
-                                break
-                    except Exception as _qe:
-                        _box['qk'] = ('夸克·网盘·异常(%s)' % str(_qe)[:14], '')
-
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.4' % _got[0][0][0], _got[0][1])
                 except Exception:
                     pass
 
@@ -34658,14 +34638,6 @@ class Spider(XMFCore):
                 # 第二条网盘线：八零（80 网盘）
                 ff.append(_mu2[0])
                 uu.append(_mu2[1])
-            _qk = _box.get('qk')
-            if _qk and not any('夸克' in x for x in ff):
-                ff.append(_qk[0])
-                uu.append(_qk[1])
-            _qk2 = _box.get('qk2')
-            if _qk2 and not any('夸克·秒播' in x for x in ff):
-                ff.append(_qk2[0])
-                uu.append(_qk2[1])
             if _mu and not any(('觅盘' in x or '木偶' in x) for x in ff):
                 ff.append(_mu[0])
                 uu.append(_mu[1])
