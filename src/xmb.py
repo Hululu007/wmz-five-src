@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-1.5'
+        CODE_VERSION = 'xmb-1.6'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32044,6 +32044,64 @@ def _fix_platform_page(url):
     return ''
 
 
+# ---------------- 八零（80 网盘 / woog.nxog.eu.org）--------------------------------
+_BL80_HOSTS = ('https://woog.nxog.eu.org', 'https://woog.430520.xyz')
+_BL80_CACHE = {}
+_BL80_UA = 'okhttp/4.9.1'
+
+
+def _bl80_search(name, budget=6.0):
+    """八零站点搜索 → 百度分享 [(集数, 分享链接)]。它的 vod_down_url 里直接给网盘链接。"""
+    name = _dump(name)
+    if not name:
+        return []
+    hit = _BL80_CACHE.get(_bd_norm(name))
+    if hit and time.time() - hit[0] < 900:
+        return hit[1]
+    out = []
+    for host in _BL80_HOSTS:
+        try:
+            r = _rq.get(host + '/api.php/provide/vod/',
+                        params={'ac': 'detail', 'wd': name},
+                        headers={'User-Agent': _BL80_UA}, timeout=budget)
+            js = r.json() or {}
+        except Exception:
+            continue
+        rows = js.get('list') or []
+        want = _bd_norm(name)
+        best = None
+        for v in rows:
+            if not isinstance(v, dict):
+                continue
+            t = _bd_norm(_dump(v.get('vod_name')))
+            if t == want:
+                best = v
+                break
+            if best is None and t and (want in t or t in want):
+                best = v
+        if not best:
+            continue
+        down = str(best.get('vod_down_url') or '')
+        cnt = 0
+        for mm in re.finditer(r'全(\d+)集', str(best.get('vod_remarks') or '')):
+            cnt = max(cnt, int(mm.group(1)))
+        if not cnt:
+            try:
+                cnt = int(best.get('vod_total') or 0)
+            except Exception:
+                cnt = 0
+        for link in [x.strip() for x in down.split('$$$') if x.strip()]:
+            if 'pan.baidu.com' in link:
+                out.append((cnt, link))
+        if out:
+            break
+    if out:
+        _BL80_CACHE[_bd_norm(name)] = (time.time(), out)
+        while len(_BL80_CACHE) > 50:
+            _BL80_CACHE.pop(next(iter(_BL80_CACHE)), None)
+    return out
+
+
 # ---------------- 双星（双芯 / star2.cn）--------------------------------
 _SX_HOSTS = ('https://1.star2.cn', 'https://2.star2.cn', 'https://star2.cn')
 _SX_CACHE = {}
@@ -34089,9 +34147,15 @@ class Spider(XMFCore):
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
                         _box['muou'] = ('觅盘·网盘·百度网盘·%d集' % _got[0][0][0], _got[0][1])
-                    # 备用：双星源站挂掉时，第二份百度分享顶上第二条网盘线
-                    if len(_got) > 1:
-                        _box['muou2'] = ('双星·网盘·百度网盘·%d集' % _got[1][0][0], _got[1][1])
+                    # 第二条网盘线：八零（80 网盘）给的百度分享
+                    try:
+                        for _c80, _u80 in _bl80_search(_nm, 6.0)[:2]:
+                            _e80 = _bd_eps(_u80, 6.5)
+                            if _e80:
+                                _box['muou2'] = ('八零·网盘·百度网盘·%d集' % (_e80.count('#') or _c80), _e80)
+                                break
+                    except Exception:
+                        pass
                 except Exception:
                     pass
 
@@ -34192,8 +34256,8 @@ class Spider(XMFCore):
                 ff[_yk_line] = '优酷官方·1080P'
             _mu = _box.get('muou')
             _mu2 = _box.get('muou2')
-            if _mu2 and not any(('双星' in x) for x in ff):
-                # 双星（star2.cn）源站当前 upstream 503，第二份百度分享顶上这条线
+            if _mu2 and not any(('八零' in x) for x in ff):
+                # 第二条网盘线：八零（80 网盘）
                 ff.append(_mu2[0])
                 uu.append(_mu2[1])
             if _mu and not any('木偶' in x for x in ff):
@@ -34205,6 +34269,8 @@ class Spider(XMFCore):
                     if not any(self._nm(_lf) == self._nm(x) for x in ff):
                         lines.append((_lf, _lu2))
             for f, u in lines:
+                if '双星' in str(f):
+                    continue   # 用户要求：双星换成八零，双星线不再上
                 if any(k in f for k in self.XF_SKIP) and not ('百度' in f and '网盘' in f):
                     continue   # 稀饭那边只留 4K/云线，网盘一律不上；百度网盘单独加
                 if '优酷' in f and not str(u).startswith('暂不可用$hole:'):
