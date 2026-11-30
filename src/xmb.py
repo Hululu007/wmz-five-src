@@ -34465,11 +34465,7 @@ class Spider(XMFCore):
                     return {'parse': 0, 'jx': 0, 'url': _u8,
                             'header': {'User-Agent': 'okhttp/4.9.1',
                                        'Referer': 'https://qsy.wya6.cn/'}}
-                # 无意云没次数/只回广告片时，先按「无源播放」走：把官方播放页丢给壳的内置嗅探
-                if _pg:
-                    return {'parse': 1, 'jx': 1, 'url': _pg,
-                            'msg': ''}
-                # 腾讯页再用我们自己的官方直链兜底
+                # 无意云没次数/只回广告片时：腾讯页先走我们自己的官方直链，其它页走「无源播放」
                 if 'v.qq.com' in _pg:
                     try:
                         _fb = _tx_play(_pg)
@@ -34477,6 +34473,9 @@ class Spider(XMFCore):
                         _fb = ''
                     if _fb:
                         return {'parse': 0, 'jx': 0, 'url': _fb}
+                if _pg:
+                    # 无源播放：把官方播放页交给壳的内置嗅探（网页播放/WebView 抓流）
+                    return {'parse': 1, 'jx': 1, 'url': _pg, 'msg': ''}
                 return {'parse': 0, 'jx': 0, 'url': '',
                         'msg': '无意云次数不足（%s），在浮光App里签到后再试' % (_j.get('message') or '')}
             except Exception as _e:
