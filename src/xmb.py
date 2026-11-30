@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-3.3'
+        CODE_VERSION = 'xmb-3.4'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34153,7 +34153,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·3.3',
+                    _box['tx'] = [('腾讯官方线路·3.4',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34227,7 +34227,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.3' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.4' % _got[0][0][0], _got[0][1])
 
                 except Exception:
                     pass
@@ -34476,14 +34476,7 @@ class Spider(XMFCore):
             if not any('网盘' in n for n in _all_nm):
                 ff.append('觅盘·网盘·百度网盘·未收录')
                 uu.append('暂无资源$hole:觅盘')
-            _yk_ok = any(f.startswith('优酷官方·1080P') for f in ff)
-            _mine = [(f, u) for f, u in zip(ff, uu)
-                     if ('txhd:' in u or 'iqweb:' in u or 'blweb:' in u
-                         or (_yk_ok and f.startswith('优酷官方·1080P')))]
-            _keep = [(f, u) for f, u in zip(ff, uu)
-                     if not ('txhd:' in u or 'iqweb:' in u or 'blweb:' in u
-                             or (_yk_ok and f.startswith('优酷官方·1080P')))]
-            # 网盘集数向官方对齐（用户要求「集数相等」）：百度多出来的集截掉，少的保持原样不造假
+            # 网盘集数向官方对齐（用户要求「集数相等」）：贴近官方的补/截成一样；差太多视为串剧直接丢
             try:
                 _offmax = 0
                 for _u0 in uu:
@@ -34493,24 +34486,35 @@ class Spider(XMFCore):
                             _c0 += 1
                     _offmax = max(_offmax, _c0)
                 if _offmax:
+                    _drop = []
                     for _i0 in range(len(ff)):
                         _u0 = str(uu[_i0])
                         if 'bdpan|' not in _u0:
                             continue
-                        _parts = [x for x in _u0.split('#') if x]
-                        _pays = [x.split('$', 1)[1] for x in _parts if '$' in x]
+                        _pays = [x.split('$', 1)[1] for x in _u0.split('#') if '$' in x]
                         if not _pays:
                             continue
-                        if len(_pays) != _offmax:
-                            # 集数向官方看齐：多的截掉；少的用最後一集补位，保证 1..N 连续
-                            _new = []
-                            for _k in range(_offmax):
-                                _pk = _pays[_k] if _k < len(_pays) else _pays[-1]
-                                _new.append('第%d集$%s' % (_k + 1, _pk))
-                            uu[_i0] = '#'.join(_new)
-                            ff[_i0] = re.sub(r'·\d+集', '·%d集' % _offmax, str(ff[_i0]))
+                        if abs(len(_pays) - _offmax) > max(2, int(_offmax * 0.25)):
+                            _drop.append(_i0)      # 差了 1/4 以上：不是这部剧，别上
+                            continue
+                        _new = []
+                        for _k in range(_offmax):
+                            _pk = _pays[_k] if _k < len(_pays) else _pays[-1]
+                            _new.append('第%d集$%s' % (_k + 1, _pk))
+                        uu[_i0] = '#'.join(_new)
+                        ff[_i0] = re.sub(r'·\d+集', '·%d集' % _offmax, str(ff[_i0]))
+                    for _i0 in sorted(_drop, reverse=True):
+                        ff.pop(_i0)
+                        uu.pop(_i0)
             except Exception:
                 pass
+            _yk_ok = any(f.startswith('优酷官方·1080P') for f in ff)
+            _mine = [(f, u) for f, u in zip(ff, uu)
+                     if ('txhd:' in u or 'iqweb:' in u or 'blweb:' in u
+                         or (_yk_ok and f.startswith('优酷官方·1080P')))]
+            _keep = [(f, u) for f, u in zip(ff, uu)
+                     if not ('txhd:' in u or 'iqweb:' in u or 'blweb:' in u
+                             or (_yk_ok and f.startswith('优酷官方·1080P')))]
             _fft, _uut = _panel_trim_lines([f for f, _ in _mine + _keep],
                                            [u for _, u in _mine + _keep])
             vod['vod_play_from'] = '$$$'.join(_fft)
