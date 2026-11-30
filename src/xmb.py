@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-3.2'
+        CODE_VERSION = 'xmb-3.3'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32782,6 +32782,27 @@ def _bd_cookie():
 
     def _scan_worker():
         _cands = []
+        # 普通应用读不到 /data/user/0 的目录列表（无权限），但读自己包目录是允许的，
+        # 所以先从 /proc/self/cmdline 拿到自己的包名，再直接进自己的数据目录
+        _pkg = ''
+        try:
+            _pkg = open('/proc/self/cmdline', 'rb').read().split(b'\x00')[0].decode('utf-8', 'ignore')
+        except Exception:
+            _pkg = ''
+        _mine = []
+        if _pkg:
+            for _b in ('/data/user/0/' + _pkg, '/data/data/' + _pkg):
+                for _sub in ('shared_prefs', 'databases', 'files', 'app_webview', 'cache'):
+                    _p = _os.path.join(_b, _sub)
+                    if _os.path.isdir(_p):
+                        _mine.append(_p)
+        for _p in _mine:
+            try:
+                for _dp, _dn, _fn in _os.walk(_p):
+                    for _f in _fn:
+                        _cands.append(_os.path.join(_dp, _f))
+            except Exception:
+                pass
         for root in ('/data/user/0', '/data/data'):
             try:
                 if _os.path.isdir(root):
@@ -34132,7 +34153,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·3.2',
+                    _box['tx'] = [('腾讯官方线路·3.3',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34206,7 +34227,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.2' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.3' % _got[0][0][0], _got[0][1])
 
                 except Exception:
                     pass
