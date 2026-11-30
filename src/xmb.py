@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-2.4'
+        CODE_VERSION = 'xmb-2.5'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32045,9 +32045,9 @@ def _fix_platform_page(url):
 
 
 # ---------------- 八零（80 网盘 / woog.nxog.eu.org）--------------------------------
-_BL80_HOSTS = ('https://woog.430520.xyz', 'https://woog.nxog.eu.org',
-               'https://ogkk.nxog.eu.org', 'http://woog.430520.xyz',
-               'http://woog.nxog.eu.org')
+_BL80_HOSTS = ('http://woog.430520.xyz', 'http://woog.nxog.eu.org',
+               'https://woog.430520.xyz', 'https://woog.nxog.eu.org',
+               'https://ogkk.nxog.eu.org', 'http://ogkk.nxog.eu.org')
 _BL80_CACHE = {}
 _BL80_UA = 'okhttp/4.9.1'
 
@@ -32065,36 +32065,38 @@ def _bl80_search(name, budget=6.0):
         try:
             r = _rq.get(host + '/api.php/provide/vod/',
                         params={'ac': 'detail', 'wd': name},
-                        headers={'User-Agent': _BL80_UA}, timeout=min(4.0, budget))
+                        headers={'User-Agent': _BL80_UA}, timeout=min(9.0, budget))
             js = r.json() or {}
         except Exception:
             continue
         rows = js.get('list') or []
         want = _bd_norm(name)
-        best = None
+        cands = []
         for v in rows:
             if not isinstance(v, dict):
                 continue
             t = _bd_norm(_dump(v.get('vod_name')))
             if t == want:
-                best = v
+                cands.insert(0, v)          # 完全同名的优先
+            elif t and (want in t or t in want):
+                cands.append(v)
+        for best in cands:
+            down = str(best.get('vod_down_url') or '')
+            if 'pan.baidu.com' not in down:
+                continue                    # 这一行没有百度，换下一行
+            cnt = 0
+            for mm in re.finditer(r'全(\d+)集', str(best.get('vod_remarks') or '')):
+                cnt = max(cnt, int(mm.group(1)))
+            if not cnt:
+                try:
+                    cnt = int(best.get('vod_total') or 0)
+                except Exception:
+                    cnt = 0
+            for link in [x.strip() for x in down.split('$$$') if x.strip()]:
+                if 'pan.baidu.com' in link:
+                    out.append((cnt, link))
+            if out:
                 break
-            if best is None and t and (want in t or t in want):
-                best = v
-        if not best:
-            continue
-        down = str(best.get('vod_down_url') or '')
-        cnt = 0
-        for mm in re.finditer(r'全(\d+)集', str(best.get('vod_remarks') or '')):
-            cnt = max(cnt, int(mm.group(1)))
-        if not cnt:
-            try:
-                cnt = int(best.get('vod_total') or 0)
-            except Exception:
-                cnt = 0
-        for link in [x.strip() for x in down.split('$$$') if x.strip()]:
-            if 'pan.baidu.com' in link:
-                out.append((cnt, link))
         if out:
             break
     if out:
@@ -34075,7 +34077,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·2.4',
+                    _box['tx'] = [('腾讯官方线路·2.5',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34149,7 +34151,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v2.0' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v2.5' % _got[0][0][0], _got[0][1])
 
                 except Exception:
                     pass
@@ -34163,7 +34165,7 @@ class Spider(XMFCore):
                 if not _nm80:
                     return
                 try:
-                    _l80 = _bl80_search(_nm80, 6.5)
+                    _l80 = _bl80_search(_nm80, 9.0)
                     if not _l80:
                         # 别名兜底：去掉括号/年份/后缀再搜一次，新剧常见「百媚生(2026)」这种
                         _alt = re.sub(r'[（(][^）)]*[）)]', '', _nm80)
