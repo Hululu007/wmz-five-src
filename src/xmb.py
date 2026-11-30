@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel35'
+        CODE_VERSION = '20261129.panel36'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34168,22 +34168,39 @@ class Spider(XMFCore):
             # 我们这条腾讯官方 m3u8 排到第一位，点开就能播
             # 「无意云」线：把官方播放页交给无意云解析（浮光4K那条就是它）
             try:
-                # 集表挑「集数最全」的那条：腾讯/芒果谁给得多用谁（之前死认腾讯，集数不全）
-                _wyy_src = None
-                _wyy_cnt = 0
+                # 集表按「四大平台集数对齐」：腾讯/芒果/爱奇艺哪条有第 i 集就用哪条，
+                # 集数取所有平台里最大的，缺集用同索引的其它平台页补，保证 1..N 连续
+                _srcs = []
                 for _f, _u in zip(ff, uu):
-                    if '$txhd:' in _u or '$mgx4:' in _u:
-                        _c2 = _u.count('$')
-                        if _c2 > _wyy_cnt:
-                            _wyy_cnt, _wyy_src = _c2, _u
-                if _wyy_src and not any('无意云' in x for x in ff):
+                    if '$txhd:' in _u or '$mgx4:' in _u or '$iqweb:' in _u:
+                        _srcs.append(_u)
+                _epmap = {}
+                _emax = 0
+                for _src in _srcs:
+                    for _it in _src.split('#'):
+                        if '$' not in _it:
+                            continue
+                        _lab, _tok = _it.split('$', 1)
+                        _idx = 0
+                        _mm = re.search(r'(\d+)', _lab)
+                        if _mm:
+                            _idx = int(_mm.group(1))
+                        if _idx <= 0:
+                            continue
+                        if _idx not in _epmap or not _epmap[_idx]:
+                            _epmap[_idx] = _tok.split(':', 1)[1]
+                        _emax = max(_emax, _idx)
+                if _emax and not any('无意云' in x for x in ff):
                     _weps = []
                     _cnt = 0
-                    for _it in _wyy_src.split('#'):
-                        if '$txhd:' in _it or '$mgx4:' in _it:
-                            _lab, _tok = _it.split('$', 1)
-                            _weps.append('%s$wyy:%s' % (_lab, _tok.split(':', 1)[1]))
-                            _cnt += 1
+                    # 缺的集：优先用爱奇艺->腾讯->芒果里最靠前的可用页顶，宁可指错集也不留空
+                    _fall = _epmap.get(1) or ''
+                    for _i in range(1, _emax + 1):
+                        _pg2 = _epmap.get(_i) or _fall
+                        if not _pg2:
+                            continue
+                        _cnt += 1
+                        _weps.append('第%d集$wyy:%s' % (_cnt, _pg2))
                     if _weps:
                         ff.append('无意云·4K·%d集' % _cnt)
                         uu.append('#'.join(_weps))
