@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-1.4'
+        CODE_VERSION = 'xmb-1.5'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34217,6 +34217,8 @@ class Spider(XMFCore):
                 ff.append(f)
                 uu.append(u)
             # 我们这条腾讯官方 m3u8 排到第一位，点开就能播
+            # 用户要求：面板里所有「无意云」线删除（2026-11-30）。逻辑保留但不再生成
+            WYY_PANEL = False
             # 「无意云」线：把官方播放页交给无意云解析（浮光4K那条就是它）
             try:
                 # 集表按「四大平台集数对齐」：腾讯/芒果/爱奇艺哪条有第 i 集就用哪条，
@@ -34246,7 +34248,7 @@ class Spider(XMFCore):
                         if _idx not in _epmap or not _epmap[_idx]:
                             _epmap[_idx] = _tok.split(':', 1)[1]
                         _emax = max(_emax, _idx)
-                if _emax and not any('无意云' in x for x in ff):
+                if WYY_PANEL and _emax and not any('无意云' in x for x in ff):
                     _weps = []
                     _cnt = 0
                     # 缺的集：优先用爱奇艺->腾讯->芒果里最靠前的可用页顶，宁可指错集也不留空
@@ -34275,7 +34277,7 @@ class Spider(XMFCore):
                         if '$iqweb:' in _u:
                             _iqsrc = _u
                             break
-                if _iqsrc and not any('奇艺' in x and '无意云' in x for x in ff):
+                if WYY_PANEL and _iqsrc and not any('奇艺' in x and '无意云' in x for x in ff):
                     _qeps = []
                     for _it in _iqsrc.split('#'):
                         if '$iqweb:' in _it:
