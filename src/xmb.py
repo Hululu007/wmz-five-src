@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-1.2'
+        CODE_VERSION = 'xmb-1.3'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32662,70 +32662,82 @@ def _bd_cookie():
             return 'BDUSS=%s;STOKEN=%s' % (m.group(1), m.group(2))
         return ''
 
-    # 1) 壳的配置中心：登录态一般落在 shared_prefs 的 xml 里
-    _pkg_dirs = []
-    for root in ('/data/user/0', '/data/data'):
-        try:
-            if _os.path.isdir(root):
-                for d in _os.listdir(root):
-                    _pkg_dirs.append(_os.path.join(root, d))
-        except Exception:
-            pass
-    for base in (_os.getcwd(), _os.path.dirname(_os.getcwd())):
-        if base:
-            up = _os.path.dirname(base)
-            _pkg_dirs.append(up)
-            _pkg_dirs.append(_os.path.dirname(up))
-    _cands = []
-    for d in _pkg_dirs:
-        _cands += _glob.glob(_os.path.join(d, 'shared_prefs', '*.xml'))
-        _cands += _glob.glob(_os.path.join(d, 'files', '*.json'))
-        _cands += _glob.glob(_os.path.join(d, 'files', '*config*'))
-    for f in _cands[:200]:
-        try:
-            if _os.path.getsize(f) > 4 * 1024 * 1024:
-                continue
-            hit = _from_text(open(f, encoding='utf-8', errors='ignore').read())
-            if hit:
-                return hit
-        except Exception:
-            continue
-    # 1b) 配置中心也可能把登录态写进壳的 sqlite/数据库或 files 目录：直接按二进制扫一遍
-    _deep = []
-    for root in ('/data/user/0', '/data/data'):
-        try:
-            if not _os.path.isdir(root):
-                continue
-            for d in _os.listdir(root):
-                for sub in ('databases', 'files', 'app_webview', 'cache'):
-                    _deep.append(_os.path.join(root, d, sub))
-        except Exception:
-            pass
-    _deep += ['/sdcard/Android/data', '/storage/emulated/0/Android/data']
-    _n = 0
-    for d in _deep:
-        if not _os.path.isdir(d):
-            continue
-        for dp, _dn, fn in _os.walk(d):
-            if dp.count(_os.sep) - d.count(_os.sep) > 2:
-                continue
-            for f in fn:
-                fp = _os.path.join(dp, f)
-                try:
-                    if _os.path.getsize(fp) > 8 * 1024 * 1024:
-                        continue
-                except Exception:
+    # 1) 壳的配置中心：登录态一般落在 shared_prefs / databases / files 里。
+    #    必须在后台跑 + 限时，否则扫 600 个文件会把网盘列目录的 6 秒预算吃光（表现就是「未收录」）
+    _SCAN_BOX = globals().setdefault('_BD_SCAN_BOX', {})
+    _hit0 = _SCAN_BOX.get('v')
+    if _hit0:
+        return _hit0
+
+    def _scan_worker():
+        _cands = []
+        for root in ('/data/user/0', '/data/data'):
+            try:
+                if _os.path.isdir(root):
+                    for d in _os.listdir(root):
+                        _cands += _glob.glob(_os.path.join(root, d, 'shared_prefs', '*.xml'))
+                        _cands += _glob.glob(_os.path.join(root, d, 'files', '*.json'))
+            except Exception:
+                pass
+        for base in (_os.getcwd(), _os.path.dirname(_os.getcwd())):
+            if base:
+                up = _os.path.dirname(base)
+                _cands += _glob.glob(_os.path.join(up, 'shared_prefs', '*.xml'))
+        _n = 0
+        for f in _cands:
+            _n += 1
+            if _n > 60:
+                break
+            try:
+                if _os.path.getsize(f) > 2 * 1024 * 1024:
                     continue
-                _n += 1
-                if _n > 600:
-                    break
-                try:
-                    raw = open(fp, 'rb').read()
-                    hit = _from_text(raw.decode('utf-8', 'ignore'))
-                    if hit:
-                        return hit
-                except Exception:
+                h = _from_text(open(f, encoding='utf-8', errors='ignore').read())
+                if h:
+                    _SCAN_BOX['v'] = h
+                    return
+            except Exception:
+                continue
+        # 数据库/缓存再扫一小批
+        for root in ('/data/user/0', '/data/data'):
+            try:
+                if not _os.path.isdir(root):
                     continue
+                for d in _os.listdir(root)[:12]:
+                    for sub in ('databases', 'files'):
+                        p2 = _os.path.join(root, d, sub)
+                        if not _os.path.isdir(p2):
+                            continue
+                        for dp, _dn, fn in _os.walk(p2):
+                            for f in fn:
+                                if f.endswith(('-journal', '-wal', '-shm')):
+                                    continue
+                                fp = _os.path.join(dp, f)
+                                try:
+                                    if _os.path.getsize(fp) > 6 * 1024 * 1024:
+                                        continue
+                                except Exception:
+                                    continue
+                                _n += 1
+                                if _n > 140:
+                                    return
+                                try:
+                                    h = _from_text(open(fp, 'rb').read().decode('utf-8', 'ignore'))
+                                except Exception:
+                                    continue
+                                if h:
+                                    _SCAN_BOX['v'] = h
+                                    return
+            except Exception:
+                continue
+
+    if not _SCAN_BOX.get('done'):
+        import threading as _th2
+        _t2 = _th2.Thread(target=lambda: (_scan_worker(), _SCAN_BOX.setdefault('done', True)))
+        _t2.daemon = True
+        _t2.start()
+        _t2.join(2.5)
+    if _SCAN_BOX.get('v'):
+        return _SCAN_BOX['v']
 
     # 2) 本地包里手写的登录态（bd_cookie.txt / config.json 的 bd_cookie）
     roots = []
