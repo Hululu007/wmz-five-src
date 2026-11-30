@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel34'
+        CODE_VERSION = '20261129.panel35'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -31199,7 +31199,7 @@ def _tx_eps(name, budget=10.0, max_eps=400):
         return []
     import threading as _th
     fields, lock = {}, _th.Lock()
-    chunks = [vids[i:i + 20] for i in range(0, len(vids), 20)][:12]
+    chunks = [vids[i:i + 20] for i in range(0, len(vids), 20)][:40]
 
     def work(chunk):
         try:
@@ -34168,16 +34168,14 @@ class Spider(XMFCore):
             # 我们这条腾讯官方 m3u8 排到第一位，点开就能播
             # 「无意云」线：把官方播放页交给无意云解析（浮光4K那条就是它）
             try:
+                # 集表挑「集数最全」的那条：腾讯/芒果谁给得多用谁（之前死认腾讯，集数不全）
                 _wyy_src = None
+                _wyy_cnt = 0
                 for _f, _u in zip(ff, uu):
-                    if '$txhd:' in _u:
-                        _wyy_src = _u
-                        break
-                if _wyy_src is None:
-                    for _f, _u in zip(ff, uu):
-                        if '$mgx4:' in _u:
-                            _wyy_src = _u
-                            break
+                    if '$txhd:' in _u or '$mgx4:' in _u:
+                        _c2 = _u.count('$')
+                        if _c2 > _wyy_cnt:
+                            _wyy_cnt, _wyy_src = _c2, _u
                 if _wyy_src and not any('无意云' in x for x in ff):
                     _weps = []
                     _cnt = 0
