@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-2.3'
+        CODE_VERSION = 'xmb-2.4'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34075,7 +34075,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·2.3',
+                    _box['tx'] = [('腾讯官方线路·2.4',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34165,8 +34165,14 @@ class Spider(XMFCore):
                 try:
                     _l80 = _bl80_search(_nm80, 6.5)
                     if not _l80:
+                        # 别名兜底：去掉括号/年份/后缀再搜一次，新剧常见「百媚生(2026)」这种
+                        _alt = re.sub(r'[（(][^）)]*[）)]', '', _nm80)
+                        _alt = re.sub(r'\s*(第.季|全\d+集|\d{4})\s*$', '', _alt).strip()
+                        if _alt and _alt != _nm80:
+                            _l80 = _bl80_search(_alt, 5.0)
+                    if not _l80:
                         # 搜不到也挂一条，方便判断是「网络没通」还是「线被面板吃掉了」
-                        _box['muou2'] = ('八零·网盘·百度网盘·未搜到',
+                        _box['muou2'] = ('八零·网盘·百度网盘·无收录',
                                          '暂无资源$hole:八零')
                         return
                     # 先把线挂出来（百度不放行也有这条），再去补真实集数，绝不因为等百度而消失
