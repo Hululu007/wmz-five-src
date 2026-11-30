@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-1.7'
+        CODE_VERSION = 'xmb-1.8'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34161,11 +34161,17 @@ class Spider(XMFCore):
                 if not _nm80:
                     return
                 try:
-                    for _c80, _u80 in _bl80_search(_nm80, 6.0)[:3]:
+                    _l80 = _bl80_search(_nm80, 6.0)
+                    for _c80, _u80 in _l80[:3]:
                         _e80 = _bd_eps(_u80, 6.0)
                         if _e80:
                             _box['muou2'] = ('八零·网盘·百度网盘·%d集' % (_e80.count('#') or _c80), _e80)
                             return
+                    # 搜到分享但百度不放行列目录：线照样挂出来，点开给明确提示，不要凭空消失
+                    if _l80:
+                        _c0 = _l80[0][0]
+                        _nm2 = '八零·网盘·百度网盘' + ('·%d集待登录' % _c0 if _c0 else '·待登录')
+                        _box['muou2'] = (_nm2, '暂无资源$hole:八零')
                 except Exception:
                     pass
 
@@ -34602,8 +34608,12 @@ class Spider(XMFCore):
     def _pc(self, flag, id, vipFlags=None):
         s = str(id or '')
         if s.startswith('hole:'):
+            _nmh = s.split(':', 1)[-1]
+            if '八零' in _nmh:
+                return {'parse': 0, 'jx': 0, 'url': '',
+                        'msg': '八零给了百度分享，但要百度登录才能列目录；把 BDUSS/STOKEN 填进 bd_cookie.txt 后就能播'}
             return {'parse': 0, 'jx': 0, 'url': '',
-                    'msg': '%s 这次没搜到这部，换另一条网盘线或官方线' % s.split(':', 1)[-1]}
+                    'msg': '%s 这次没搜到这部，换另一条网盘线或官方线' % _nmh}
         if s.startswith('wyy:'):
             # 无意云解析：把腾讯/芒果的播放页丢给它，换回 m3u8
             _pg = s[4:]
