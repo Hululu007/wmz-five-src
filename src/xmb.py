@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-2.7'
+        CODE_VERSION = 'xmb-2.8'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32852,7 +32852,7 @@ def _bd_cookie():
         for up in (base, _os.path.dirname(base)):
             if up and up not in roots:
                 roots.append(up)
-    roots += ['/sdcard', '/sdcard/Download', '/storage/emulated/0',
+    roots += ['/sdcard/py', '/storage/emulated/0/py', '/sdcard', '/sdcard/Download', '/storage/emulated/0',
               '/storage/emulated/0/Download', '/data/local/tmp',
               '/home/user/Doubao/chats/38410585652941058']
     for d in roots:
@@ -34116,7 +34116,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·2.7',
+                    _box['tx'] = [('腾讯官方线路·2.8',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34190,7 +34190,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v2.7' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v2.8' % _got[0][0][0], _got[0][1])
 
                 except Exception:
                     pass
