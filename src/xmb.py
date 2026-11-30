@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.2'
+        CODE_VERSION = 'xmb-5.3'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34531,7 +34531,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v5.2' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v5.3' % _got[0][0][0], _got[0][1])
                 except Exception:
                     pass
 
@@ -34603,7 +34603,32 @@ class Spider(XMFCore):
                 except Exception:
                     pass
 
-            _bl80_thread = _th.Thread(target=_job_80)
+            def _job_sx():
+                """双星（star2.cn）：换掉八零，站点搜片名进详情页抓百度分享"""
+                _t1 = time.time()
+                while time.time() - _t1 < 4.0 and not _box.get('name'):
+                    time.sleep(0.2)
+                _nms = _box.get('name') or ''
+                if not _nms:
+                    return
+                _box['muou2'] = ('双星·网盘·百度网盘·待登录', '暂无资源$hole:双星')
+                try:
+                    _ls = _sx_baidu_shares(_nms, 10.0)
+                    if not _ls:
+                        _box['muou2'] = ('双星·网盘·百度网盘·无收录', '暂无资源$hole:双星')
+                        return
+                    _e0 = _ls[0][1] or 0
+                    _box['muou2'] = (('双星·网盘·百度网盘·%d集待登录' % _e0) if _e0
+                                     else '双星·网盘·百度网盘·待登录', '暂无资源$hole:双星')
+                    for _pp, _u1 in _ls[:3]:
+                        _e1 = _bd_eps(_u1, 12.0)
+                        if _e1:
+                            _box['muou2'] = ('双星·网盘·百度网盘·%d集' % _e1.count('#'), _e1)
+                            return
+                except Exception:
+                    pass
+
+            _bl80_thread = _th.Thread(target=_job_sx)
             _qk_thread = _th.Thread(target=_job_qk)
             _bd_thread = _th.Thread(target=_job_bd)
             _muou_thread = _th.Thread(target=_job_muou)
@@ -34618,8 +34643,6 @@ class Spider(XMFCore):
             _muou_thread.start()
             _bl80_thread.daemon = True
             _bl80_thread.start()
-            _qk_thread.daemon = True
-            _qk_thread.start()
             _mg_thread.daemon = True
             _mg_thread.start()
             _tx_thread.daemon = True
