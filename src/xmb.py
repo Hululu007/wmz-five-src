@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-1.0'
+        CODE_VERSION = 'xmb-1.1'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34208,11 +34208,20 @@ class Spider(XMFCore):
                         ff.append('无意云·4K·%d集' % _cnt)
                         uu.append('#'.join(_weps))
                 # 「奇艺·无意云」：爱奇艺集页交给无意云解析（奇艺官方直链现在出不了流）
+                # 直接取 _box['iq']：爱奇艺官方线已被面板过滤掉，从 ff 里扒不到
                 _iqsrc = ''
-                for _f, _u in zip(ff, uu):
-                    if '$iqweb:' in _u:
-                        _iqsrc = _u
-                        break
+                try:
+                    for _f2, _u2 in (_box.get('iq') or []):
+                        if '$iqweb:' in str(_u2):
+                            _iqsrc = _u2
+                            break
+                except Exception:
+                    _iqsrc = ''
+                if not _iqsrc:
+                    for _f, _u in zip(ff, uu):
+                        if '$iqweb:' in _u:
+                            _iqsrc = _u
+                            break
                 if _iqsrc and not any('奇艺' in x and '无意云' in x for x in ff):
                     _qeps = []
                     for _it in _iqsrc.split('#'):
