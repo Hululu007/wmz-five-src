@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.0'
+        CODE_VERSION = 'xmb-5.1'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32080,6 +32080,7 @@ _BL80_UA = 'okhttp/4.9.1'
 
 
 _BL80_DIAG = []
+_BL80_QK = {}
 
 
 def _bl80_search(name, budget=6.0):
@@ -32091,6 +32092,7 @@ def _bl80_search(name, budget=6.0):
     if hit and time.time() - hit[0] < 900:
         return hit[1]
     out = []
+    _qkbox = []
     reason = ''
     want = _bd_norm(name)
     try:
@@ -32154,10 +32156,17 @@ def _bl80_search(name, budget=6.0):
             for link in [x.strip() for x in down.split('$$$') if x.strip()]:
                 if 'pan.baidu.com' in link and link not in [y[1] for y in out]:
                     out.append((cnt, link))
+                elif 'pan.quark.cn/s/' in link:
+                    _qkbox.append(link)
         if len(out) >= 4:
             break
         if out:
             reason = '无百度'
+    try:
+        if _qkbox:
+            _BL80_QK[_bd_norm(name)] = (time.time(), _qkbox[:3])
+    except Exception:
+        pass
     if out:
         _BL80_CACHE[_bd_norm(name)] = (time.time(), out)
         while len(_BL80_CACHE) > 50:
@@ -34522,7 +34531,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v5.0' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v5.1' % _got[0][0][0], _got[0][1])
                 except Exception:
                     pass
 
@@ -34565,7 +34574,37 @@ class Spider(XMFCore):
                 except Exception:
                     pass
 
+            def _job_qk():
+                """夸克原画：八零接口给的夸克分享（多是 4K 原盘，单集 1GB+）"""
+                _t0 = time.time()
+                while time.time() - _t0 < 4.0 and not _box.get('name'):
+                    time.sleep(0.2)
+                _nmq = _box.get('name') or ''
+                if not _nmq:
+                    return
+                try:
+                    _hit = _BL80_QK.get(_bd_norm(_nmq))
+                    _qls = (_hit[1] if _hit else [])
+                    if not _qls:
+                        _bl80_search(_nmq, 8.0)
+                        _hit = _BL80_QK.get(_bd_norm(_nmq))
+                        _qls = (_hit[1] if _hit else [])
+                    _qls = list(dict.fromkeys(_qls))
+                    for _q in _qls:
+                        _qf = _qk_list(_q, 400)
+                        if not _qf:
+                            continue
+                        _eps = []
+                        for _i, _it in enumerate(_qf):
+                            _eps.append('第%d集$qk:%s|%s|%s' % (
+                                _i + 1, _it['pwd_id'], _it['fid'], _it['ftok']))
+                        _box['qk'] = ('夸克原画·4K·%d集' % len(_eps), '#'.join(_eps))
+                        return
+                except Exception:
+                    pass
+
             _bl80_thread = _th.Thread(target=_job_80)
+            _qk_thread = _th.Thread(target=_job_qk)
             _bd_thread = _th.Thread(target=_job_bd)
             _muou_thread = _th.Thread(target=_job_muou)
             _mg_thread = _th.Thread(target=_job_mg)
@@ -34579,6 +34618,8 @@ class Spider(XMFCore):
             _muou_thread.start()
             _bl80_thread.daemon = True
             _bl80_thread.start()
+            _qk_thread.daemon = True
+            _qk_thread.start()
             _mg_thread.daemon = True
             _mg_thread.start()
             _tx_thread.daemon = True
@@ -34674,6 +34715,10 @@ class Spider(XMFCore):
                 # 第二条网盘线：八零（80 网盘）
                 ff.append(_mu2[0])
                 uu.append(_mu2[1])
+            _qk = _box.get('qk')
+            if _qk and not any('夸克' in x for x in ff):
+                ff.append(_qk[0])
+                uu.append(_qk[1])
             if _mu and not any(('觅盘' in x or '木偶' in x) for x in ff):
                 ff.append(_mu[0])
                 uu.append(_mu[1])
