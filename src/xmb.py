@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.10'
+        CODE_VERSION = 'xmb-5.11'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34740,7 +34740,7 @@ class Spider(XMFCore):
                     for _u4 in _bu[:3]:
                         _e4 = _bd_eps(_u4, 12.0)
                         if _e4:
-                            _box['muou2'] = ('快映·网盘·百度网盘·%d集' % _e4.count('#'), _e4)
+                            _box['muou2'] = ('快映·网盘·百度网盘·%d集·v5' % _e4.count('#'), _e4)
                             return
                     _box['muou2'] = ('快映·网盘·百度网盘·分享不可用', '暂无资源$hole:快映')
                 except Exception:
@@ -34766,7 +34766,7 @@ class Spider(XMFCore):
                     for _u5 in _bu5[:3]:
                         _e5 = _bd_eps(_u5, 12.0)
                         if _e5:
-                            _box['muou4'] = ('木偶·网盘·百度网盘·%d集' % _e5.count('#'), _e5)
+                            _box['muou4'] = ('木偶·网盘·百度网盘·%d集·v5' % _e5.count('#'), _e5)
                             return
                     _box['muou4'] = ('木偶·网盘·百度网盘·分享不可用', '暂无资源$hole:木偶')
                 except Exception:
