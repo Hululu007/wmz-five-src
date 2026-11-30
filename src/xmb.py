@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.3'
+        CODE_VERSION = 'xmb-5.4'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34531,7 +34531,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v5.3' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v5.4' % _got[0][0][0], _got[0][1])
                 except Exception:
                     pass
 
@@ -34553,23 +34553,23 @@ class Spider(XMFCore):
                             _l80 = _bl80_search(_alt, 5.0)
                     if not _l80:
                         # 搜不到也挂一条，方便判断是「网络没通」还是「线被面板吃掉了」
-                        _box['muou2'] = ('八零·网盘·百度网盘·无收录(' + (str(_BL80_DIAG[0]) if _BL80_DIAG else '空') + ')',
+                        _box['muou3'] = ('八零·网盘·百度网盘·无收录(' + (str(_BL80_DIAG[0]) if _BL80_DIAG else '空') + ')',
                                          '暂无资源$hole:八零')
                         return
                     # 先把线挂出来（百度不放行也有这条），再去补真实集数，绝不因为等百度而消失
                     _c0 = _l80[0][0] or 0
-                    _box['muou2'] = ('八零·网盘·百度网盘' + ('·%d集待登录' % _c0 if _c0 else '·待登录')
+                    _box['muou3'] = ('八零·网盘·百度网盘' + ('·%d集待登录' % _c0 if _c0 else '·待登录')
                                      + '(登录态内置)', '暂无资源$hole:八零')
                     _dead = False
                     for _c80, _u80 in _l80[:4]:
                         _e80 = _bd_eps(_u80, 9.0)
                         if _e80:
-                            _box['muou2'] = ('八零·网盘·百度网盘·%d集' % (_e80.count('#') or _c80), _e80)
+                            _box['muou3'] = ('八零·网盘·百度网盘·%d集' % (_e80.count('#') or _c80), _e80)
                             return
                         if _BD_DEAD.get(_bd_norm(_u80)):
                             _dead = True
                     if _dead:
-                        _box['muou2'] = ('八零·网盘·百度网盘%d集·分享已失效' % _c0
+                        _box['muou3'] = ('八零·网盘·百度网盘%d集·分享已失效' % _c0
                                          if _c0 else '八零·网盘·百度网盘·分享已失效', '暂无资源$hole:八零')
                 except Exception:
                     pass
@@ -34629,6 +34629,7 @@ class Spider(XMFCore):
                     pass
 
             _bl80_thread = _th.Thread(target=_job_sx)
+            _b80_thread = _th.Thread(target=_job_80)
             _qk_thread = _th.Thread(target=_job_qk)
             _bd_thread = _th.Thread(target=_job_bd)
             _muou_thread = _th.Thread(target=_job_muou)
@@ -34643,6 +34644,8 @@ class Spider(XMFCore):
             _muou_thread.start()
             _bl80_thread.daemon = True
             _bl80_thread.start()
+            _b80_thread.daemon = True
+            _b80_thread.start()
             _mg_thread.daemon = True
             _mg_thread.start()
             _tx_thread.daemon = True
@@ -34734,10 +34737,13 @@ class Spider(XMFCore):
                 ff[_yk_line] = '优酷官方·1080P'
             _mu = _box.get('muou')
             _mu2 = _box.get('muou2')
-            if _mu2 and not any(('八零' in x) for x in ff):
-                # 第二条网盘线：八零（80 网盘）
+            _mu3 = _box.get('muou3')
+            if _mu2 and not any(('双星' in x or '百度网盘' in x) for x in ff):
                 ff.append(_mu2[0])
                 uu.append(_mu2[1])
+            if _mu3 and not any('八零' in x for x in ff):
+                ff.append(_mu3[0])
+                uu.append(_mu3[1])
             # 用户要求：觅盘、夸克两条线都撤掉，只留八零
             _mu = None
             _cached_bd = _BD_LINE_CACHE.get(_bd_norm(str(vod.get('vod_name') or '')))
