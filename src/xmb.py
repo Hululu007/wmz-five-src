@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = '20261129.panel36'
+        CODE_VERSION = '20261129.panel37'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34160,7 +34160,10 @@ class Spider(XMFCore):
                 if any(k in f for k in self.XF_SKIP) and not ('百度' in f and '网盘' in f):
                     continue   # 稀饭那边只留 4K/云线，网盘一律不上；百度网盘单独加
                 if '优酷' in f and not str(u).startswith('暂不可用$hole:'):
-                    continue   # 影探侧带出来的「影探·优酷·1080P」同样摘掉；占位线放行
+                    # 用户要求：优酷改成嗅探播放，线保留（重命名后进面板）
+                    ff.append('优酷官方·嗅探')
+                    uu.append(u)
+                    continue
                 if any(self._nm(f) == self._nm(x) for x in ff):
                     continue
                 ff.append(f)
@@ -34514,6 +34517,9 @@ class Spider(XMFCore):
                     if _e3:
                         out.update(_e3)
                 return out
+            if page:
+                # 无源嗅探：芒果页 m3u8 不加密，交给壳的网页嗅探抓流
+                return {'parse': 1, 'jx': 1, 'url': page, 'msg': ''}
             return {'parse': 0, 'jx': 0, 'url': '', 'msg': '芒果这集没解析出流，换条线路试试'}
         if s.startswith('txhd:'):
             page = s.split(':', 1)[1]
@@ -34625,6 +34631,10 @@ class Spider(XMFCore):
             # 影探/网页类线路常常只回一个“平台播放页”，播放器拿到网页必黑屏：
             # 这里按域名就地换成真流（爱奇艺走官方集页+本地清单，腾讯走 oxapi，芒果走 oxapi）
             u0 = _dump((got or {}).get('url') if isinstance(got, dict) else '')
+            # 优酷页：web 端 m3u8 不加密，直接交给壳嗅探（oxapi 常回 9090 死链）
+            for _pgy in (u0, _tok_page(s)):
+                if _pgy and 'youku.com' in _pgy:
+                    return {'parse': 1, 'jx': 1, 'url': _pgy, 'msg': ''}
             fixed = _fix_platform_page(u0)
             if not fixed:
                 # 影探接口抖/挂时它连页面都不回，这时从 token 里直接抠平台页自救
