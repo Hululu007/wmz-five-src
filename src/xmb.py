@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-3.0'
+        CODE_VERSION = 'xmb-3.1'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32757,10 +32757,19 @@ def _bd_cookie():
     if 'BDUSS=' in ck:
         return ck
 
+    _pat_bd = re.compile(r'BDUSS\s*[=:]\s*["\']?([A-Za-z0-9_\-~+/=]{20,})')
+    _pat_st = re.compile(r'STOKEN\s*[=:]\s*["\']?([0-9a-fA-F]{16,})')
+
     def _from_text(t):
-        m = _pat.search(t or '')
+        t = t or ''
+        m = _pat.search(t)
         if m:
             return 'BDUSS=%s;STOKEN=%s' % (m.group(1), m.group(2))
+        # 壳可能把它存成 JSON / URL 参数 / sqlite 里的字段，BDUSS 与 STOKEN 不挨着
+        m1 = _pat_bd.search(t)
+        m2 = _pat_st.search(t)
+        if m1 and m2:
+            return 'BDUSS=%s;STOKEN=%s' % (m1.group(1).rstrip('='), m2.group(1))
         return ''
 
     # 1) 壳的配置中心：登录态一般落在 shared_prefs / databases / files 里。
@@ -32787,7 +32796,7 @@ def _bd_cookie():
         _n = 0
         for f in _cands:
             _n += 1
-            if _n > 60:
+            if _n > 400:
                 break
             try:
                 if _os.path.getsize(f) > 2 * 1024 * 1024:
@@ -32803,7 +32812,7 @@ def _bd_cookie():
             try:
                 if not _os.path.isdir(root):
                     continue
-                for d in _os.listdir(root)[:12]:
+                for d in _os.listdir(root):
                     for sub in ('databases', 'files'):
                         p2 = _os.path.join(root, d, sub)
                         if not _os.path.isdir(p2):
@@ -32819,7 +32828,7 @@ def _bd_cookie():
                                 except Exception:
                                     continue
                                 _n += 1
-                                if _n > 140:
+                                if _n > 400:
                                     return
                                 try:
                                     h = _from_text(open(fp, 'rb').read().decode('utf-8', 'ignore'))
@@ -32836,7 +32845,7 @@ def _bd_cookie():
         _t2 = _th2.Thread(target=lambda: (_scan_worker(), _SCAN_BOX.setdefault('done', True)))
         _t2.daemon = True
         _t2.start()
-        _t2.join(2.5)
+        _t2.join(5.0)
     if _SCAN_BOX.get('v'):
         return _SCAN_BOX['v']
 
@@ -34116,7 +34125,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·3.0',
+                    _box['tx'] = [('腾讯官方线路·3.1',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34190,7 +34199,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.0' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.1' % _got[0][0][0], _got[0][1])
 
                 except Exception:
                     pass
