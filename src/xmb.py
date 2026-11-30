@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.5'
+        CODE_VERSION = 'xmb-5.8'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32994,14 +32994,13 @@ def _bd_shares(name, budget=6.0):
     return v
 
 
-_KY_HOSTS = ('http://xsayang.fun', 'http://38.76.197.172:12521')
-_KY_PATHS = ('/api.php/provide/vod/', '/api.php/provide/vod/at/json',
-             '/index.php/ajax/data', '/api.php/provide/vod/from/json')
+_KY_HOSTS = ('http://xsayang.fun', 'http://38.76.197.172:12521', 'http://103.205.254.65:15153')
 _KY_CACHE = {}
 
 
 def _ky_search(name, budget=8.0):
-    """快映（网盘分享站）：搜片名 → 从返回 JSON 里扒百度/夸克分享"""
+    """快映（网盘分享站，苹果CMS）：走搜索页 HTML → 详情页 HTML，扒百度/夸克分享。
+    它的 /api.php/provide/vod 只回 closed，但 /index.php/vod/search.html 是正常的。"""
     key = _bd_norm(name)
     if not key:
         return []
@@ -33011,47 +33010,46 @@ def _ky_search(name, budget=8.0):
     box = {}
 
     def _work():
-        import requests as _r5
+        import requests as _r6
+        from urllib.parse import quote as _q6
         out = []
         dl = time.time() + budget
-        _bd = re.compile(r'https?://pan\.baidu\.com/s/[0-9A-Za-z_\-]+(?:\?pwd=\w+)?')
-        _qk = re.compile(r'https?://pan\.quark\.cn/s/[0-9A-Za-z_\-]+(?:\?pwd=\w+)?')
+        _p1 = re.compile(r'/index\.php/vod/detail/id/(\d+)\.html')
+        _p_bd = re.compile(r'pan\.baidu\.com/s/[0-9A-Za-z_\-]+(?:\?pwd=\w+)?')
+        _p_qk = re.compile(r'pan\.quark\.cn/s/[0-9A-Za-z_\-]+(?:\?pwd=\w+)?')
+        H = {'User-Agent': 'okhttp/4.9.1'}
         for host in _KY_HOSTS:
             if time.time() > dl:
                 break
-            for pth in _KY_PATHS:
+            ids = []
+            for su, pr in ((host + '/index.php/vod/search.html', {'wd': name}),
+                           (host + '/index.php/vod/search/wd/' + _q6(name) + '.html', None)):
                 if time.time() > dl:
                     break
                 try:
-                    r = _r5.get(host + pth, params={'ac': 'detail', 'wd': name},
-                                headers={'User-Agent': 'okhttp/4.9.1'}, timeout=8)
-                    js = r.json()
+                    r = _r6.get(su, params=pr, headers=H, timeout=8, allow_redirects=True)
+                    ids = _p1.findall(r.text or '')[:5]
                 except Exception:
                     continue
-                rows = (js or {}).get('list') or []
-                if isinstance(rows, dict):
-                    rows = rows.get('list') or []
-                raw = json.dumps(js, ensure_ascii=False)
-                if not rows and len(raw) < 20:
+                if ids:
+                    break
+            for did in ids[:4]:
+                if time.time() > dl:
+                    break
+                try:
+                    r2 = _r6.get(host + '/index.php/vod/detail/id/' + did + '.html',
+                                 headers=H, timeout=8, allow_redirects=True)
+                    t = r2.text or ''
+                except Exception:
                     continue
-                want = _bd_norm(name)
-                picked = []
-                for v in rows:
-                    if not isinstance(v, dict):
-                        continue
-                    t = _bd_norm(_dump(v.get('vod_name')))
-                    if t == want:
-                        picked.insert(0, v)
-                    elif t and (want in t or t in want):
-                        picked.append(v)
-                for v in (picked or rows):
-                    _all = json.dumps(v, ensure_ascii=False)
-                    for u in _bd.findall(_all):
-                        if u not in [x[1] for x in out]:
-                            out.append(('百度', u))
-                    for u in _qk.findall(_all):
-                        if u not in [x[1] for x in out]:
-                            out.append(('夸克', u))
+                for u in _p_bd.findall(t):
+                    u = 'https://' + u if not u.startswith('http') else u
+                    if u not in [x[1] for x in out]:
+                        out.append(('百度', u))
+                for u in _p_qk.findall(t):
+                    u = 'https://' + u if not u.startswith('http') else u
+                    if u not in [x[1] for x in out]:
+                        out.append(('夸克', u))
                 if out:
                     break
             if out:
@@ -33092,6 +33090,24 @@ def _bd_eps(share_url, budget=8.0):
                 pass
             return
         files.sort(key=lambda x: _dump(x.get("file_name")))
+
+        def _hq(_f):
+            _s6 = ((_dump(_f.get("path")) or "") + _dump(_f.get("file_name"))).lower()
+            return 2 if ("4k" in _s6 or "hdr" in _s6) else 0
+
+        _pool = {}
+        for _f in files:
+            _s7 = _dump(_f.get("file_name"))
+            _m7 = re.search(r"[Ss](\d{1,2})\s*[Ee](\d{1,4})", _s7)
+            if _m7:
+                _kk = (int(_m7.group(1)), int(_m7.group(2)))
+            else:
+                _m8 = re.search(r"(\d{1,4})", _s7)
+                _kk = (9, 9999 + int(_m8.group(1))) if _m8 else (9, 9999 + len(_pool))
+            _cur = _pool.get(_kk)
+            if _cur is None or _hq(_f) > _hq(_cur):
+                _pool[_kk] = _f
+        files = [_pool[_k6] for _k6 in sorted(_pool)]
         eps = []
         for i, f in enumerate(files):
             eps.append("第%d集$bdpan|%s|%s|%s" % (i + 1, share_url,
