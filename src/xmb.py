@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-3.4'
+        CODE_VERSION = 'xmb-3.5'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -30514,7 +30514,7 @@ WYY_PARSE = 'https://qsy.wya6.cn/unified_parse.php'
 WYY_KEY = 'ozZZQ'
 _WYY_CACHE = {}
 
-BD_COOKIE = 'BDUSS=hTd0sxblBmY3hZZjd1MTVtN0dVenJVb1llZ2N6NEhzUlpSOURtdG5uQnhoeUpwSVFBQUFBJCQAAAAAAAAAAAEAAAAcq2wzZ2FvMjMzNDUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHH6-mhx-vpoTm;STOKEN=f39e38007dc616d08439a9700fa4bb1e165d7e1eba9bee5f6cc759874e3453e3'
+BD_COOKIE = 'BDUSS=hTd0sxblBmY3hZZjd1MTVtN0dVenJVb1llZ2N6NEhzUlpSOURtdG5uQnhoeUpwSVFBQUFBJCQAAAAAAAAAAAEAAAAcq2wzZ2FvMjMzNDUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHH6-mhx-vpoTm;STOKEN=f39e38007dc616d08439a9700fa4bb1e2a41402d76fd5d555f7b186fe4039807'
 BD_TRANSFER_FID = {}
 BD_TRANSFER_CACHE = {}
 _BD_BDS_TOKEN = {"v": ""}
@@ -34153,7 +34153,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·3.4',
+                    _box['tx'] = [('腾讯官方线路·3.5',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34227,7 +34227,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.4' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.5' % _got[0][0][0], _got[0][1])
 
                 except Exception:
                     pass
