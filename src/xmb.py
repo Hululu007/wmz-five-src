@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-4.8'
+        CODE_VERSION = 'xmb-4.9'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -30614,12 +30614,33 @@ class BaiduDrive:
                   "showempty": "0", "web": "1", "page": "1", "num": "200",
                   "dir": path}
         params["root"] = "1" if root else "0"
+        j = {}
+        _surl = getattr(self, '_surl', '') or ''
+        if _surl:
+            for _ord in ('name', 'time'):
+                try:
+                    _u2 = (self.BASE + "/share/list?web=5&app_id=250528&desc=1&showempty=0"
+                           "&page=%d&num=200&order=%s&shorturl=%s" % (int(params.get('page') or 1), _ord, _surl))
+                    if str(path or '/') not in ('/', ''):
+                        _u2 += '&dir=' + quote(str(path))
+                    _j2 = self.pub.get(_u2, timeout=15).json() or {}
+                    if _j2.get('errno') in (0, None) and (_j2.get('list') or []):
+                        for _it in _j2.get('list') or []:
+                            if not _it.get('path'):
+                                _it['path'] = (str(path).rstrip('/') + '/' +
+                                               str(_it.get('server_filename') or '')).replace('//', '/')
+                        return _j2
+                    if _j2.get('errno') == 0 and not j:
+                        j = _j2
+                except Exception:
+                    pass
         try:
-            j = self.pub.get(self.BASE + "/share/list", params=params, timeout=15).json() or {}
-            if (j.get("list") or (j.get("errno") in (0, None))) and j.get("errno") in (0, None):
-                return j
+            _j1 = self.pub.get(self.BASE + "/share/list", params=params, timeout=15).json() or {}
+            if _j1.get("list") or _j1.get("errno") in (0, None):
+                return _j1
+            j = _j1 or j
         except Exception:
-            j = {}
+            pass
         # 兜底：微信通道 wxlist（/share/list 被风控时常常还能用）
         try:
             w = self.pub.get(self.BASE + "/share/wxlist",
@@ -34500,7 +34521,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.8' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.9' % _got[0][0][0], _got[0][1])
                 except Exception:
                     pass
 
