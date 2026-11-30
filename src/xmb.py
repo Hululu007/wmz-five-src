@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.13'
+        CODE_VERSION = 'xmb-5.14'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -31443,6 +31443,20 @@ def _iq_stream(page, force=False):
             return hit[1]
     import requests as _rq
     url = ''
+    # 首选 oxapi（实测爱奇艺 v_ 页能直接给 mp4 直链，#EXTM3U 之外的形态也认）
+    try:
+        r0 = _rq.get(MG_OX_API + urllib.parse.quote(page, safe=''),
+                     headers={'User-Agent': 'okhttp/4.12.0',
+                              'Referer': 'https://www.iqiyi.com/'}, timeout=9)
+        t0 = r0.text or ''
+        m0 = re.search(r'"url"\s*:\s*"([^"]+)"', t0)
+        if m0 and '解析失败' not in t0[:200]:
+            _u0 = m0.group(1).replace('\\/', '/')
+            if _u0.startswith('http'):
+                _IQ_PAGE_CACHE[page] = (time.time() + 600, _u0)
+                return _u0
+    except Exception:
+        pass
     ids = [x for x in (IQ_WEB_IDS + ((5, 3, 1, 2) if force else ())) if _pid_ok(x)]
     deadline = time.time() + 16.0     # 解析站逐个白等的总预算（借影探4K版的 16s）
     _hosts = IQ_WEB_HOSTS if not force else (IQ_WEB_HOSTS + IQ_WEB_HOSTS)
@@ -31551,6 +31565,15 @@ def _iq_local_play(page):
     for _try in (True, False, True):
         url = _iq_stream(page, _try)
         if not url:
+            continue
+        if not str(url).split('?')[0].lower().endswith('.m3u8'):
+            # mp4 直链（oxapi 这条口径给的就是 590MB 的 mp4，支持 Range）
+            try:
+                h = _rq.head(url, headers={'User-Agent': 'okhttp/4.12.0'}, timeout=6)
+                if h.status_code == 200 and 'video' in (h.headers.get('content-type') or ''):
+                    return url
+            except Exception:
+                pass
             continue
         try:
             r = _rq.get(url, headers={'User-Agent': 'Mozilla/5.0', 'Accept-Encoding': 'identity'}, timeout=6)
