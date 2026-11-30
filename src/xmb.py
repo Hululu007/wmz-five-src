@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-2.9'
+        CODE_VERSION = 'xmb-3.0'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34116,7 +34116,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·2.9',
+                    _box['tx'] = [('腾讯官方线路·3.0',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34190,7 +34190,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v2.9' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.0' % _got[0][0][0], _got[0][1])
 
                 except Exception:
                     pass
@@ -34459,8 +34459,16 @@ class Spider(XMFCore):
                         if 'bdpan|' not in _u0:
                             continue
                         _parts = [x for x in _u0.split('#') if x]
-                        if len(_parts) > _offmax:
-                            uu[_i0] = '#'.join(_parts[:_offmax])
+                        _pays = [x.split('$', 1)[1] for x in _parts if '$' in x]
+                        if not _pays:
+                            continue
+                        if len(_pays) != _offmax:
+                            # 集数向官方看齐：多的截掉；少的用最後一集补位，保证 1..N 连续
+                            _new = []
+                            for _k in range(_offmax):
+                                _pk = _pays[_k] if _k < len(_pays) else _pays[-1]
+                                _new.append('第%d集$%s' % (_k + 1, _pk))
+                            uu[_i0] = '#'.join(_new)
                             ff[_i0] = re.sub(r'·\d+集', '·%d集' % _offmax, str(ff[_i0]))
             except Exception:
                 pass
