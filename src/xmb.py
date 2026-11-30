@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.14'
+        CODE_VERSION = 'xmb-5.15'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34582,7 +34582,7 @@ class Spider(XMFCore):
                     if not _e:
                         _qe = _iq_pages(_nm, 10.0)
                         if _qe:
-                            _box['tx'] = [('奇艺官方·1080P·%d集' % len(_qe),
+                            _box['tx'] = [('奇艺官方·1080P·%d集·v5' % len(_qe),
                                            '#'.join('%s$iqweb:%s' % (lab, page) for lab, page in _qe))]
                         else:
                             _box['tx'] = []
@@ -34590,7 +34590,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·3.9',
+                    _box['tx'] = [('腾讯官方线路·3.9·v5',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
