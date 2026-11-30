@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.9'
+        CODE_VERSION = 'xmb-5.10'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34884,13 +34884,13 @@ class Spider(XMFCore):
             _mu2 = _box.get('muou2')
             _mu3 = _box.get('muou3')
             _mu4 = _box.get('muou4')
-            if _mu2 and not any(('双星' in x or '快映' in x or '百度网盘' in x) for x in ff):
+            if _mu2 and not any(('双星' in x or '快映' in x or '木偶' in x) for x in ff):
                 ff.append(_mu2[0])
                 uu.append(_mu2[1])
             if _mu3 and not any('八零' in x for x in ff):
                 ff.append(_mu3[0])
                 uu.append(_mu3[1])
-            if _mu4 and not any(('木偶' in x or '百度网盘' in x) for x in ff):
+            if _mu4 and not any('木偶' in x for x in ff):
                 ff.append(_mu4[0])
                 uu.append(_mu4[1])
             # 用户要求：觅盘、夸克两条线都撤掉，只留八零
