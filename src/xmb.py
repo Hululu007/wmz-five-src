@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-3.8'
+        CODE_VERSION = 'xmb-3.9'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32145,6 +32145,110 @@ def _bl80_search(name, budget=6.0):
     return out
 
 
+# ---------------- 夸克网盘（用户给的登录态）--------------------
+_QUARK_CK = ('ctoken=po002-z9iZiBjYwp-rfccRRY; grey-id=4f3f39bb-9c8b-9cf0-05fd-e90ce792282e; grey-id.sig=f7_X_0GxURFjHDfOShqayuv8XEZ2kYFYJPBpQTc0VBM; isQuark=true; isQuark.sig=hUgqObykqFom5Y09bll94T1sS9abT1X-4Df_lzgl8nM; _c_WBKFRo=oVWCH7btZVmsini9gu5Z2MzN9o3JOaoprpJZms5C; _nb_ioWEgULi=; web-grey-id=0d88779a-8124-4b7a-8731-82deea08db3b; web-grey-id.sig=pIf81DTv-DQCBw-PMPw2PtaHFEkbzA3BvVAcUxmcAE8; b-user-id=730ba762-bbcb-207d-b527-f03459cbeb88; __wpkreporterwid_=f4a2e6d3-867c-43de-b928-c9288c05301e; _UP_A4A_11_=wba32136b3e84409bc039472e57475e8; _UP_335_2B_=1; _UP_30C_6A_=sta336201eead9xd7niy19jsqkc3ki6f; _UP_TS_=sg1dbd6c6feda8b20323f956a013c55f6ed; _UP_E37_B7_=sg1dbd6c6feda8b20323f956a013c55f6ed; _UP_TG_=sta336201eead9xd7niy19jsqkc3ki6f; __pus=07a456e003e3bf395cc7ede600eeb5f4AAQAQgRC4yFYyu4/Ou5oV8qWpo+rMe0SyASmxIjgN1OIHOyasV+PbLUiz/DGpLd+gtgUSkORzes4j/P8NpyksBIq; __kp=0bb591c0-e85c-11f1-935e-33a8063b0794; __kps=AAT5/5iuGlL4P3Balf2aNFmM; __ktd=9Zs3sBgMlDtUjgJMigEFGw==; __uid=AAT5/5iuGlL4P3Balf2aNFmM; __sdid=AAS5kpqaydKjKAGoLWIpn43U6KQeifFJhy6AOhVze2bwz+t8tA3K5Aev7semtaTjC1Q=; _UP_BT_=html5; _UP_D_=mobile; __puus=6a66f40e363d40f3ca2d1a1ef432a6d5AASjyMJURV+V0WqOSZ1lw8dG/8PWXpE1CMPyshr8gMPSLpHERqb6nudp7FsfrcqTOjQyZl+8tiwR0BwH9YYJ24SV6+kbQ3DUe0uqqcQYjsERlWLR1ddLBF0pOh1BBAVhpNA0k040SGNNI/1e44gd5bIHb/mfBnoj8AFixF3fLTtbdm4QfaDSObq9ZVvl1tJprwUdsjaVLTUmEe6omn5d1qxx; xlly_s=1')
+_QK_API = 'https://drive-pc.quark.cn/1/clouddrive'
+_QK_CACHE = {}
+
+
+def _qk_sess():
+    import requests as _r4
+    ss = _r4.Session()
+    ss.headers.update({'User-Agent': pn_PC_UA, 'Referer': 'https://pan.quark.cn'})
+    try:
+        ss.headers['Cookie'] = _QUARK_CK
+    except Exception:
+        pass
+    return ss
+
+
+def _qk_token(ss, pwd_id, passcode=''):
+    try:
+        body = {'pwd_id': pwd_id, 'passcode': passcode or ''}
+        r = ss.post(_QK_API + '/share/sharepage/token?__t=%d' % int(time.time() * 1000),
+                    json=body, timeout=9)
+        d = r.json() or {}
+        return str((d.get('data') or {}).get('stoken') or '')
+    except Exception:
+        return ''
+
+
+def _qk_walk(ss, pwd_id, stoken, pdir='0', out=None, depth=0, limit=400):
+    out = out if out is not None else []
+    if depth > 8 or len(out) >= limit:
+        return out
+    page = 1
+    while page <= 6 and len(out) < limit:
+        try:
+            u = (_QK_API + '/share/sharepage/detail?pr=ucpro&fr=pc&pwd_id=%s&stoken=%s'
+                 '&pdir_fid=%s&force=0&_page=%d&_size=50&_sort=file_type:asc,file_name:asc'
+                 % (pwd_id, quote(stoken), pdir, page))
+            d = (ss.get(u, timeout=9).json() or {})
+        except Exception:
+            break
+        items = (d.get('data') or {}).get('list') or []
+        if not items:
+            break
+        for it in items:
+            if it.get('dir'):
+                _qk_walk(ss, pwd_id, stoken, it.get('fid') or '0', out, depth + 1, limit)
+            elif it.get('file') and it.get('category') in (1, 2):
+                out.append({'fid': it.get('fid') or '', 'name': it.get('file_name') or '',
+                            'size': int(it.get('size') or 0),
+                            'ftok': it.get('share_fid_token') or '', 'pwd_id': pwd_id,
+                            'stoken': stoken})
+            if len(out) >= limit:
+                return out
+        if len(items) < 50:
+            break
+        page += 1
+    return out
+
+
+def _qk_list(share_url, limit=400):
+    """夸克分享 → [文件]（带 stoken / share_fid_token）"""
+    m = re.search(r'pan\.quark\.cn/s/([0-9A-Za-z]+)(?:\?pwd=(\w+))?', share_url or '')
+    if not m:
+        return []
+    pwd_id, pwd = m.group(1), (m.group(2) or '')
+    hit = _QK_CACHE.get(pwd_id)
+    if hit and time.time() - hit[0] < 1800:
+        return hit[1]
+    ss = _qk_sess()
+    stoken = _qk_token(ss, pwd_id, pwd)
+    if not stoken:
+        return []
+    files = _qk_walk(ss, pwd_id, stoken, '0', None, 0, limit)
+    if files:
+        _QK_CACHE[pwd_id] = (time.time(), files)
+    return files
+
+
+def _qk_dlink(pwd_id, fid, ftok):
+    """夸克直链 + 拉流需要的 cookie 头"""
+    ss = _qk_sess()
+    hit = _QK_CACHE.get(pwd_id)
+    stoken = ''
+    if hit:
+        for f in hit[1]:
+            if f['fid'] == fid:
+                stoken = f.get('stoken') or ''
+                break
+    if not stoken:
+        stoken = _qk_token(ss, pwd_id)
+    try:
+        r = ss.post(_QK_API + '/file/download?pr=pc&fr=pc',
+                    json={'fids': [fid], 'fids_token': [ftok], 'pwd_id': pwd_id, 'stoken': stoken},
+                    headers={'Content-Type': 'application/json; charset=utf-8'}, timeout=12)
+        d = r.json() or {}
+        arr = d.get('data') or []
+        if arr:
+            return str(arr[0].get('download_url') or ''), int(arr[0].get('size') or 0)
+    except Exception:
+        pass
+    return '', 0
+
+
 # ---------------- 双星（双芯 / star2.cn）--------------------------------
 _SX_HOSTS = ('https://1.star2.cn', 'https://2.star2.cn', 'https://star2.cn')
 _SX_CACHE = {}
@@ -34159,7 +34263,7 @@ class Spider(XMFCore):
                     if not _tx_play(_e[0][1]):
                         _box['tx'] = []
                         return
-                    _box['tx'] = [('腾讯官方线路·3.8',
+                    _box['tx'] = [('腾讯官方线路·3.9',
                                    '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e))]
                 except Exception:
                     _box['tx'] = []
@@ -34223,7 +34327,9 @@ class Spider(XMFCore):
                     return
                 try:
                     # 用户要求：不用夸克，只用百度；觅盘给的百度分享依次全试（最多 3 条），取集数最多的
-                    _links = [x for x in _mipan_search(_nm, 7.0) if x[0] == 'baidu'][:3]
+                    _all_pan = _mipan_search(_nm, 9.0)
+                    _links = [x for x in _all_pan if x[0] == 'baidu'][:3]
+                    _ql = [x for x in _all_pan if x[0] == 'quark'][:2]
                     _got = []
                     for _typ, _u, _note in _links:
                         _e = _bd_eps(_u, 9.0)
@@ -34233,7 +34339,20 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.8' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v3.9' % _got[0][0][0], _got[0][1])
+                    # 夸克线：单独一条，播放走夸克直链（cookie 是用户手机登录态，壳里跑才有效）
+                    try:
+                        for _q in _ql:
+                            _qf = _qk_list(_q[1], 400)
+                            if len(_qf) >= 1:
+                                _qeps = []
+                                for _i8, _it8 in enumerate(_qf):
+                                    _qeps.append('第%d集$qk:%s|%s|%s' % (
+                                        _i8 + 1, _it8['pwd_id'], _it8['fid'], _it8['ftok']))
+                                _box['qk'] = ('夸克·网盘·%d集' % len(_qeps), '#'.join(_qeps))
+                                break
+                    except Exception:
+                        pass
 
                 except Exception:
                     pass
@@ -34382,6 +34501,10 @@ class Spider(XMFCore):
                 # 第二条网盘线：八零（80 网盘）
                 ff.append(_mu2[0])
                 uu.append(_mu2[1])
+            _qk = _box.get('qk')
+            if _qk and not any('夸克' in x for x in ff):
+                ff.append(_qk[0])
+                uu.append(_qk[1])
             if _mu and not any('木偶' in x for x in ff):
                 ff.append(_mu[0])
                 uu.append(_mu[1])
@@ -34744,6 +34867,18 @@ class Spider(XMFCore):
                         'msg': '八零给了百度分享，但要百度登录才能列目录；把 BDUSS/STOKEN 填进 bd_cookie.txt 后就能播'}
             return {'parse': 0, 'jx': 0, 'url': '',
                     'msg': '%s 这次没搜到这部，换另一条网盘线或官方线' % _nmh}
+        if s.startswith('qk:'):
+            try:
+                _p8 = s[3:].split('|')
+                _pid, _fid, _ft = _p8[0], _p8[1], (_p8[2] if len(_p8) > 2 else '')
+                _u8, _sz8 = _qk_dlink(_pid, _fid, _ft)
+                if _u8:
+                    return {'parse': 0, 'url': _u8,
+                            'header': {'User-Agent': pn_PC_UA, 'Referer': 'https://pan.quark.cn',
+                                       'Cookie': _QUARK_CK, 'Accept-Encoding': 'identity'}}
+                return {'parse': 0, 'url': '', 'msg': '夸克直链获取失败，重进一次或换一集'}
+            except Exception:
+                return {'parse': 0, 'url': '', 'msg': '夸克解析异常'}
         if s.startswith('wyy:'):
             # 无意云解析：把腾讯/芒果的播放页丢给它，换回 m3u8
             _pg = s[4:]
