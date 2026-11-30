@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-4.9'
+        CODE_VERSION = 'xmb-5.0'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32070,7 +32070,9 @@ def _fix_platform_page(url):
 
 
 # ---------------- 八零（80 网盘 / woog.nxog.eu.org）--------------------------------
-_BL80_HOSTS = ('http://woog.430520.xyz', 'http://woog.nxog.eu.org',
+_BL80_HOSTS = ('https://wogg.xxooo.cf', 'http://www.wogg.live', 'https://www.wogg.net',
+               'https://woggpan.xxooo.cf',
+               'http://woog.430520.xyz', 'http://woog.nxog.eu.org',
                'https://woog.430520.xyz', 'https://woog.nxog.eu.org',
                'https://ogkk.nxog.eu.org', 'http://ogkk.nxog.eu.org')
 _BL80_CACHE = {}
@@ -32150,13 +32152,12 @@ def _bl80_search(name, budget=6.0):
                 except Exception:
                     cnt = 0
             for link in [x.strip() for x in down.split('$$$') if x.strip()]:
-                if 'pan.baidu.com' in link:
+                if 'pan.baidu.com' in link and link not in [y[1] for y in out]:
                     out.append((cnt, link))
-            if out:
-                break
-        if out:
+        if len(out) >= 4:
             break
-        reason = '无百度'
+        if out:
+            reason = '无百度'
     if out:
         _BL80_CACHE[_bd_norm(name)] = (time.time(), out)
         while len(_BL80_CACHE) > 50:
@@ -34521,7 +34522,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.9' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v5.0' % _got[0][0][0], _got[0][1])
                 except Exception:
                     pass
 
@@ -34551,8 +34552,8 @@ class Spider(XMFCore):
                     _box['muou2'] = ('八零·网盘·百度网盘' + ('·%d集待登录' % _c0 if _c0 else '·待登录')
                                      + '(登录态内置)', '暂无资源$hole:八零')
                     _dead = False
-                    for _c80, _u80 in _l80[:2]:
-                        _e80 = _bd_eps(_u80, 12.0)
+                    for _c80, _u80 in _l80[:4]:
+                        _e80 = _bd_eps(_u80, 9.0)
                         if _e80:
                             _box['muou2'] = ('八零·网盘·百度网盘·%d集' % (_e80.count('#') or _c80), _e80)
                             return
