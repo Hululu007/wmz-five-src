@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-4.1'
+        CODE_VERSION = 'xmb-4.2'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32148,6 +32148,10 @@ def _bl80_search(name, budget=6.0):
 # ---------------- 夸克网盘（用户给的登录态）--------------------
 _QUARK_CK = ('ctoken=po002-z9iZiBjYwp-rfccRRY; grey-id=4f3f39bb-9c8b-9cf0-05fd-e90ce792282e; grey-id.sig=f7_X_0GxURFjHDfOShqayuv8XEZ2kYFYJPBpQTc0VBM; isQuark=true; isQuark.sig=hUgqObykqFom5Y09bll94T1sS9abT1X-4Df_lzgl8nM; _c_WBKFRo=oVWCH7btZVmsini9gu5Z2MzN9o3JOaoprpJZms5C; _nb_ioWEgULi=; web-grey-id=0d88779a-8124-4b7a-8731-82deea08db3b; web-grey-id.sig=pIf81DTv-DQCBw-PMPw2PtaHFEkbzA3BvVAcUxmcAE8; b-user-id=730ba762-bbcb-207d-b527-f03459cbeb88; __wpkreporterwid_=f4a2e6d3-867c-43de-b928-c9288c05301e; _UP_A4A_11_=wba32136b3e84409bc039472e57475e8; _UP_335_2B_=1; _UP_30C_6A_=sta336201eead9xd7niy19jsqkc3ki6f; _UP_TS_=sg1dbd6c6feda8b20323f956a013c55f6ed; _UP_E37_B7_=sg1dbd6c6feda8b20323f956a013c55f6ed; _UP_TG_=sta336201eead9xd7niy19jsqkc3ki6f; __pus=07a456e003e3bf395cc7ede600eeb5f4AAQAQgRC4yFYyu4/Ou5oV8qWpo+rMe0SyASmxIjgN1OIHOyasV+PbLUiz/DGpLd+gtgUSkORzes4j/P8NpyksBIq; __kp=0bb591c0-e85c-11f1-935e-33a8063b0794; __kps=AAT5/5iuGlL4P3Balf2aNFmM; __ktd=9Zs3sBgMlDtUjgJMigEFGw==; __uid=AAT5/5iuGlL4P3Balf2aNFmM; __sdid=AAS5kpqaydKjKAGoLWIpn43U6KQeifFJhy6AOhVze2bwz+t8tA3K5Aev7semtaTjC1Q=; _UP_BT_=html5; _UP_D_=mobile; __puus=6a66f40e363d40f3ca2d1a1ef432a6d5AASjyMJURV+V0WqOSZ1lw8dG/8PWXpE1CMPyshr8gMPSLpHERqb6nudp7FsfrcqTOjQyZl+8tiwR0BwH9YYJ24SV6+kbQ3DUe0uqqcQYjsERlWLR1ddLBF0pOh1BBAVhpNA0k040SGNNI/1e44gd5bIHb/mfBnoj8AFixF3fLTtbdm4QfaDSObq9ZVvl1tJprwUdsjaVLTUmEe6omn5d1qxx; xlly_s=1')
 _QK_API = 'https://drive-pc.quark.cn/1/clouddrive'
+# 夸克客户端 UA：用网页 UA 会被判免费号「下载超限」(23018)，客户端 UA 直接给原片直链
+_QK_CUA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+           ' (KHTML, like Gecko) quark-cloud-drive/2.5.35 Chrome/112.0.5615.165'
+           ' Electron/24.1.3.8 Safari/537.36')
 _QK_CACHE = {}
 
 
@@ -32333,7 +32337,7 @@ def _qk_play(fid):
 
 
 def _qk_dlink(pwd_id, fid, ftok):
-    """夸克：转存到自己的临时目录 → 取播放 m3u8"""
+    """夸克：先按客户端取原片直链（能出 4K 原文件），不行再转存走播放"""
     ss = _qk_sess()
     stoken = ''
     hit = _QK_CACHE.get(pwd_id)
@@ -32344,6 +32348,18 @@ def _qk_dlink(pwd_id, fid, ftok):
                 break
     if not stoken:
         stoken = _qk_token(ss, pwd_id)
+    try:
+        r = ss.post(_QK_API + '/file/download?pr=ucpro&fr=pc',
+                    json={'fids': [fid], 'fids_token': [ftok],
+                          'pwd_id': pwd_id, 'stoken': stoken},
+                    headers={'User-Agent': _QK_CUA, 'x-pan-client-version': '2.5.35',
+                             'x-pan-client-id': 'pc',
+                             'Content-Type': 'application/json; charset=utf-8'}, timeout=12)
+        arr = (r.json() or {}).get('data') or []
+        if arr and arr[0].get('download_url'):
+            return str(arr[0]['download_url']), int(arr[0].get('size') or 0)
+    except Exception:
+        pass
     own = _qk_save(ss, pwd_id, stoken, fid, ftok)
     if own:
         u = _qk_play(own)
@@ -34457,7 +34473,7 @@ class Spider(XMFCore):
                         _got.append((_sc, _e))
                     _got.sort(key=lambda x: x[0], reverse=True)
                     if _got:
-                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.1' % _got[0][0][0], _got[0][1])
+                        _box['muou'] = ('觅盘·网盘·百度网盘·%d集·v4.2' % _got[0][0][0], _got[0][1])
                     # 夸克线：单独一条，播放走夸克直链（cookie 是用户手机登录态，壳里跑才有效）
                     try:
                         for _q in _ql:
@@ -34992,8 +35008,9 @@ class Spider(XMFCore):
                 _u8, _sz8 = _qk_dlink(_pid, _fid, _ft)
                 if _u8:
                     return {'parse': 0, 'url': _u8,
-                            'header': {'User-Agent': pn_PC_UA, 'Referer': 'https://pan.quark.cn',
-                                       'Cookie': _QUARK_CK, 'Accept-Encoding': 'identity'}}
+                            'header': {'User-Agent': _QK_CUA, 'Referer': 'https://pan.quark.cn/',
+                                       'Cookie': _QUARK_CK, 'x-pan-client-version': '2.5.35',
+                                       'x-pan-client-id': 'pc', 'Accept-Encoding': 'identity'}}
                 return {'parse': 0, 'url': '', 'msg': '夸克直链获取失败，重进一次或换一集'}
             except Exception:
                 return {'parse': 0, 'url': '', 'msg': '夸克解析异常'}
