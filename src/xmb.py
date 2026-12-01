@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.21'
+        CODE_VERSION = 'xmb-5.22'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34255,7 +34255,6 @@ def _panel_trim_lines(ff, uu):
             seen_src.add(src)
             sel4.append((f, u))
             break
-        four = []
         # 运营商云：移动云/天翼云/联通云 合计只优选 1 条（带 4K 字样的优先）
         def _cloud_score(f):
             nm = str(f)
@@ -34272,7 +34271,7 @@ def _panel_trim_lines(ff, uu):
                 _cand.append((f, u))
                 break
         _cand.sort(key=lambda t: _cloud_score(t[0]))
-        selcloud = []      # 用户要求：运营商云线一律不上（影探/移动云这类站点线删掉）
+        selcloud = _cand[:1]   # 运营商云保留一条（移动/天翼/联通…里 4K 优先）
         # 网盘：条数必须与官方线路相等（官方几条，网盘就几条）；百度优先，其余网盘补位，
         # 抓不够的用 ·失效 占位补齐，保证数量一条不差
         def _pan_score(t):
