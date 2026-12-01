@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.40'
+        CODE_VERSION = 'xmb-5.42'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34233,6 +34233,42 @@ def _cy_lines(name):
                     '#'.join('%s$ykweb:%s' % (lab, pg) for lab, pg in got['youku'])))
     return res
 
+
+# ---------------- 咕噜·平台线（腾讯/爱奇艺/优酷 官方页 → 咕噜那套解析口取流） ----------------
+_GLP_PARSERS = (
+    ('橘汁TOS4K', 'https://jzjxbf.hzhcbkj.cn/imgurl.php?url=', 6.0),
+    ('橘汁口子', 'http://jzjxnb.hzhcbkj.cn/KZNBJX.php?url=', 6.0),
+    ('咕噜金牌', 'http://111.170.58.215:4470/api.php?id=', 0.0),
+)
+_GLP_POOL = {'橘汁TOS4K': 'https://jzjxbf.hzhcbkj.cn/imgurl.php?url=',
+             '橘汁口子': 'http://jzjxnb.hzhcbkj.cn/KZNBJX.php?url=',
+             '花旗官解': 'https://api.huaqi.pro/api?key=3e7fb9be17a154b&url='}
+_GLP_CACHE = {}
+
+
+def _glp_parse(page, budget=6.0):
+    """官方页 → m3u8：先试咕噜的 url 解析口，全败再回落我们自己的链"""
+    import requests as _rq
+    hit = _GLP_CACHE.get(page)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    for _nm, _base in (('橘汁TOS4K', _GLP_POOL['橘汁TOS4K']), ('花旗官解', _GLP_POOL['花旗官解'])):
+        try:
+            r = _rq.get(_base + __import__('urllib.parse').parse.quote(page, safe=''),
+                        timeout=budget, headers={'User-Agent': 'okhttp/4.12.0'})
+            if r.status_code == 200:
+                try:
+                    j = r.json()
+                    u = str(j.get('url') or '')
+                except Exception:
+                    u = r.text.strip() if r.text.strip().startswith('http') else ''
+                if u.startswith('http') and 'jxdb.mp4' not in u:
+                    _GLP_CACHE[page] = (time.time(), u)
+                    return u
+        except Exception:
+            continue
+    return ''
+
 _GL_PICK_LABELS = ('新咕噜4K', '咕噜4K', '咕噜4K-2', '玫瑰4K', '咖啡4K超清', '咖啡4K', '鲸宝4K')
 _GL_PREF = ('新咕噜4K', '咕噜4K-2', '咕噜4K', '玫瑰4K', '咖啡4K超清', '咖啡4K', '鲸宝4K')
 
@@ -36040,6 +36076,18 @@ def _panel_trim_lines(ff, uu):
                 continue
             _seen_nm.add(_fg)
             _clean.append((_fg, _ug))
+        # 有「咕噜·平台」线就把同平台的旧官方线撤掉，面板不重复（用户要的就是咕噜这套名字）
+        _glp_plat = set()
+        for _fg, _ug in _glu:
+            if '爱奇艺' in str(_fg):
+                _glp_plat.add('奇艺')
+            for _k10 in ('腾讯', '优酷'):
+                if _k10 in str(_fg):
+                    _glp_plat.add(_k10)
+        if _glp_plat:
+            _clean = [(_f10, _u10) for _f10, _u10 in _clean
+                      if not (str(_f10).startswith(('奇艺官方', '腾讯官方', '优酷官方'))
+                              and any(_k10 in str(_f10) for _k10 in _glp_plat))]
         # 其余 1080/杂线不再显示：面板只留 网盘 + 云 + 官方 + 4K
         return ([x[0] for x in _clean], [x[1] for x in _clean])
     except Exception:
@@ -36627,6 +36675,43 @@ class Spider(XMFCore):
                 except Exception:
                     _box['cm'] = []
 
+            def _job_glp():
+                """咕噜·腾讯 / 咕噜·爱奇艺 / 咕噜·优酷：官方页 + 咕噜解析口"""
+                _t6 = time.time()
+                _box['glp'] = []
+                while time.time() - _t6 < 2.0 and not _box.get('name'):
+                    time.sleep(0.2)
+                _nm6 = _box.get('name') or ''
+                if not _nm6:
+                    return
+                _out6 = []
+                import base64 as _b64x
+                try:
+                    _tx6 = _tx_eps(_nm6, 8.0)
+                except Exception:
+                    _tx6 = []
+                try:
+                    _iq6 = _iq_pages(_nm6, 8.0)
+                except Exception:
+                    _iq6 = []
+                try:
+                    _yk6 = (_cy_pick(_nm6) or {}).get('youku') or []
+                except Exception:
+                    _yk6 = []
+                if len(_tx6) >= 8:
+                    _out6.append(('咕噜·腾讯·%d集·v5' % len(_tx6),
+                                  '#'.join('%s$glp:tx|%s' % (a, _b64x.b64encode(b.encode()).decode().rstrip('='))
+                                           for a, b in _tx6)))
+                if len(_iq6) >= 8:
+                    _out6.append(('咕噜·爱奇艺·%d集·v5' % len(_iq6),
+                                  '#'.join('%s$glp:iq|%s' % (a, _b64x.b64encode(b.encode()).decode().rstrip('='))
+                                           for a, b in _iq6)))
+                if len(_yk6) >= 8:
+                    _out6.append(('咕噜·优酷·%d集·v5' % len(_yk6),
+                                  '#'.join('%s$glp:yk|%s' % (a, _b64x.b64encode(b.encode()).decode().rstrip('='))
+                                           for a, b in _yk6)))
+                _box['glp'] = _out6
+
             def _job_gl():
                 """咕噜 4K（咕噜4K / 咖啡4K超清 / 玫瑰4K，ffprobe 实测 3840 宽）"""
                 _t9 = time.time()
@@ -36739,12 +36824,15 @@ class Spider(XMFCore):
             _pd_thread = _th.Thread(target=_job_pd)
             _gl_thread = _th.Thread(target=_job_gl)
             _cm_thread = _th.Thread(target=_job_cm)
+            _glp_thread = _th.Thread(target=_job_glp)
             _bl_thread = _th.Thread(target=_job_bl)
             # 网盘优先：百度/夸克这两个任务先起跑，别的线路慢半拍也没关系
             _gl_thread.daemon = True
             _gl_thread.start()
             _cm_thread.daemon = False
-            # 用户 12-01 明确要求：不要影探的线，这里不起跑   # 咕噜 4K：走缓存，冷启动只在后台解析
+            # 用户 12-01 明确要求：不要影探的线，这里不起跑
+            _glp_thread.daemon = True
+            _glp_thread.start()   # 咕噜·腾讯/爱奇艺/优酷（咕噜解析口优先）   # 咕噜 4K：走缓存，冷启动只在后台解析
             _bd_thread.daemon = True
             _bd_thread.start()
             _muou_thread.daemon = True
@@ -36820,6 +36908,7 @@ class Spider(XMFCore):
                  + list(_box.get('pd4') or [])
                  + list(_box.get('yf') or [])
                  + list(_box.get('gl') or [])
+                 + list(_box.get('glp') or [])
 
                  + list(_box.get('iq') or []) + list(_box.get('bl') or [])
                  + list(_box.get('bd') or []))
@@ -37496,6 +37585,25 @@ class Spider(XMFCore):
                     'header': json.dumps({'User-Agent': 'Dart/3.10 (dart:io)',
                                           'Referer': 'http://103.45.132.22:19987/'})}
 
+        if s.startswith('glp:'):
+            try:
+                _raw20 = s[4:]
+                _kind20, _sep, _b6420 = _raw20.partition('|')
+                import base64 as _b64y
+                _pg20 = _b64y.b64decode(_b6420 + '=' * (-len(_b6420) % 4)).decode('utf-8')
+                _u20 = _glp_parse(_pg20, 6.0)
+                if not _u20 and _kind20 == 'tx':
+                    _u20 = _tx_play(_pg20) or ''
+                if not _u20 and _kind20 == 'iq':
+                    _u20 = _iq_stream(_pg20) or ''
+                if _u20:
+                    return {'parse': 0, 'jx': 0, 'url': _u20,
+                            'header': {'User-Agent': 'okhttp/4.12.0'}}
+                if _pg20:
+                    return {'parse': 1, 'jx': 1, 'url': _pg20}   # 交给壳嗅探/网页播放
+                return {'parse': 0, 'jx': 0, 'url': ''}
+            except Exception:
+                return {'parse': 0, 'jx': 0, 'url': ''}
         if s.startswith('pdx:'):
             # 片帝·专享4K：token@@线路ID 交给片帝自己的解析（m3u8 直链）
             raw = s.split(':', 1)[1]
