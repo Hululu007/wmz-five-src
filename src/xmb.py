@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.26'
+        CODE_VERSION = 'xmb-5.27'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33380,7 +33380,7 @@ def _yf_line(name, budget=10.0):
         return None
     items = []
     for i, (lab, ji) in enumerate(eps):
-        items.append('%s$yfx:%s|%d|%s' % (lab, x['id'], i, ji))
+        items.append('%s$yfx:%s_%d_%s' % (lab, x['id'], i, ji))
     return ('云帧享·4K·%d集·v5' % len(eps), '#'.join(items), x)
 # ==================== 云帧享 END ====================
 
@@ -35191,7 +35191,7 @@ class Spider(XMFCore):
                     _box['yf'] = [(_ln8[0], _ln8[1])]
                     # 后台预热第 1 集（站点 playurl 冷启动要 3s）
                     _it8 = _ln8[1].split('#')[0].split('$')[-1]
-                    _p8 = _it8.split('|')
+                    _p8 = _it8.split('_')
 
                     def _warm8():
                         try:
@@ -35975,9 +35975,9 @@ class Spider(XMFCore):
                                              'Chrome/120 Safari/537.36'}}
         if s.startswith('yfx:'):
             # 云帧享：token = sid|集序号|ji，站点自建 API（设备注册+广告解锁后直出 m3u8）
-            _raw9 = s.split(':', 1)[1]
+            _raw9 = s.split(':', 1)[1].replace('%7C', '|').replace('|', '_')
             try:
-                _p10 = _raw9.split('|')
+                _p10 = _raw9.split('_')
                 _u10 = _yf_play(_p10[0], int(_p10[1]), _p10[2] if len(_p10) > 2 else '')
                 if _u10:
                     _h10 = {'User-Agent': 'okhttp/4.12.0', 'Referer': _YF_HOST + '/'}
