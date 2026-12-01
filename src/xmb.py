@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.22'
+        CODE_VERSION = 'xmb-5.24'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34192,8 +34192,8 @@ def _panel_trim_lines(ff, uu):
     运营商云（移动/联通/天翼/电信/华为）每家留一条、「其他 4K」优选出 2 条（必须 4K），
     1080 最多 3 条。返回裁剪后的 (ff, uu)。"""
     try:
-        OFF_N = ('腾讯官方', '芒果TV', '无意云', '奇艺·无意云', '奇艺官方', '爱奇艺官方')
-        OFF_U = ('txhd:', 'mgx4:', 'iqweb:')
+        OFF_N = ('腾讯官方', '芒果TV', '无意云', '奇艺·无意云', '奇艺官方', '爱奇艺官方', '片帝·专享4K', '片帝·尊享4K', '片帝·')
+        OFF_U = ('txhd:', 'mgx4:', 'iqweb:', 'pdx:')
         CLOUD = ('移动云', '联通云', '天翼云', '电信云', '华为云')
         PAN = ('网盘', '百度', '夸克', '迅雷', '115', '阿里云盘')
         # 实测/长期验证的真 4K 线（名字里就能认出来的那批）
@@ -34245,16 +34245,9 @@ def _panel_trim_lines(ff, uu):
                 pan.append((f, u))
             else:
                 rest.append((f, u))
-        # 其他 4K：用户要求全部删掉（小山/咕噜这类站点 4K 线不再上，之后自己重加）
+        # 其他 4K：站点 4K 线（小山/咕噜/橘汁…）全部删掉，用户只要片帝「专享4K」这一条 4K
+        # 片帝线走 off 白名单（OFF_N/OFF_U 里的「片帝·」「pdx:」），所以这里恒空
         sel4 = []
-        seen_src = set()
-        for f, u in sorted(four, key=lambda t: (_4k_score(t[0]), t[0])):
-            src = f.split('·')[0] if '·' in f else f
-            if src in seen_src:
-                continue
-            seen_src.add(src)
-            sel4.append((f, u))
-            break
         # 运营商云：移动云/天翼云/联通云 合计只优选 1 条（带 4K 字样的优先）
         def _cloud_score(f):
             nm = str(f)
@@ -34852,6 +34845,58 @@ class Spider(XMFCore):
                 except Exception:
                     pass
 
+            def _job_pd():
+                """片帝·专享4K：用户指定要这条 4K 线（站点其他 4K 全删，只留片帝专享4K）"""
+                _t7 = time.time()
+                while time.time() - _t7 < 4.0 and not _box.get('name'):
+                    time.sleep(0.2)
+                _nm7 = _box.get('name') or ''
+                if not _nm7:
+                    return
+                _box['pd4'] = []
+                try:
+                    _pf7 = PDSpider()
+                    _pf7.init('')
+                    _r7 = _pf7.searchContent(_nm7, False)
+                    _l7 = _r7.get('list') or []
+                    _pk7 = None
+                    for _x7 in _l7:
+                        if str(_x7.get('vod_name') or '').strip() == _nm7:
+                            _pk7 = _x7
+                            break
+                    _pk7 = _pk7 or (_l7[0] if _l7 else None)
+                    if not _pk7:
+                        return
+                    _d7 = _pf7.detailContent([_pk7['vod_id']])['list'][0]
+                    _fr7 = str(_d7.get('vod_play_from') or '').split('$$$')
+                    _ur7 = str(_d7.get('vod_play_url') or '').split('$$$')
+                    _ix7 = None
+                    for _i7, _f7 in enumerate(_fr7):
+                        if '专享4K' in _f7 or '尊享4K' in _f7:
+                            _ix7 = _i7
+                            break
+                    if _ix7 is None:
+                        for _i7, _f7 in enumerate(_fr7):
+                            if '4K' in _f7.upper():
+                                _ix7 = _i7
+                                break
+                    if _ix7 is None or _ix7 >= len(_ur7):
+                        return
+                    _eps7 = []
+                    for _it7 in str(_ur7[_ix7]).split('#'):
+                        if '$' not in _it7:
+                            continue
+                        _lb7, _tk7 = _it7.split('$', 1)
+                        _eps7.append('%s$pdx:%s' % (_lb7, _tk7))
+                    if not _eps7:
+                        return
+                    _nmA = str(_fr7[_ix7]).replace('4K-', '4K·').strip()
+                    if not _nmA.startswith('专享') and not _nmA.startswith('尊享'):
+                        _nmA = _nmA
+                    _box['pd4'] = [('片帝·%s·%d集·v5' % (_nmA, len(_eps7)), '#'.join(_eps7))]
+                except Exception:
+                    _box['pd4'] = []
+
             _bl80_thread = _th.Thread(target=_job_ky)
             _mu_thread = _th.Thread(target=_job_mu)
             _b80_thread = _th.Thread(target=_job_80)
@@ -34861,6 +34906,7 @@ class Spider(XMFCore):
             _mg_thread = _th.Thread(target=_job_mg)
             _tx_thread = _th.Thread(target=_job_tx)
             _iq_thread = _th.Thread(target=_job_iq)
+            _pd_thread = _th.Thread(target=_job_pd)
             _bl_thread = _th.Thread(target=_job_bl)
             # 网盘优先：百度/夸克这两个任务先起跑，别的线路慢半拍也没关系
             _bd_thread.daemon = True
@@ -34871,6 +34917,8 @@ class Spider(XMFCore):
             _bl80_thread.start()
             _mu_thread.daemon = True
             _mu_thread.start()
+            _pd_thread.daemon = True
+            _pd_thread.start()
             _mg_thread.daemon = True
             _mg_thread.start()
             _tx_thread.daemon = True
@@ -34912,11 +34960,12 @@ class Spider(XMFCore):
         except Exception:
             pass
         try:
-            if _bl_thread is not None:
-                _bl_thread.join(10.0)
+            if _pd_thread is not None:
+                _pd_thread.join(10.0)
         except Exception:
             pass
         lines = (list(_box.get('xf') or []) + list(_box.get('mg') or []) + list(_box.get('tx') or [])
+                 + list(_box.get('pd4') or [])
                  + list(_box.get('iq') or []) + list(_box.get('bl') or [])
                  + list(_box.get('bd') or []))
         # 官方线只留 腾讯 + 芒果TV
@@ -35285,6 +35334,8 @@ class Spider(XMFCore):
             tok = u.split('#')[0].split('$')[-1]
             if tok.startswith('bdpan|') or not u:
                 continue   # 百度要转存，太慢，不量
+            if tok.startswith('pdx:'):
+                continue   # 片帝 CDN 只对手机网络放行，服务端测一律 503，测了会误标「失效」
             t = _th.Thread(target=one, args=(i, tok), daemon=True)
             t.start()
             ts.append(t)
@@ -35528,6 +35579,20 @@ class Spider(XMFCore):
             return {'parse': 1, 'jx': 1, 'url': page,
                     'header': {'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
                                              'Chrome/120 Safari/537.36'}}
+        if s.startswith('pdx:'):
+            # 片帝·专享4K：token@@线路ID 交给片帝自己的解析（m3u8 直链）
+            raw = s.split(':', 1)[1]
+            try:
+                _pp9 = PDSpider()
+                _pp9.init('')
+                _r9 = _pp9.playerContent(flag, raw, vipFlags)
+                _u9 = str(_r9.get('url') or '')
+                if _u9:
+                    return {'parse': 0, 'jx': 0, 'url': _u9,
+                            'header': _r9.get('header') or {'User-Agent': _pp9.UA}}
+            except Exception:
+                pass
+            return {'parse': 0, 'jx': 0, 'url': '', 'msg': '片帝解析失败，换一条线'}
         if s.startswith('blweb:'):
             page = s.split(':', 1)[1]
             u = _bl_play(page)
