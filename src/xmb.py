@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.39'
+        CODE_VERSION = 'xmb-5.40'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34285,9 +34285,10 @@ def _gl_pick2(name):
         cand = []
         for j, lab in enumerate(fv):
             lab = lab.strip()
-            if _gl_4k_name(lab) and j < len(uv) and uv[j].strip():
+            if j < len(uv) and uv[j].strip() and 'VIP' not in lab:
                 cand.append((lab, uv[j]))
-        cand.sort(key=lambda t: (_GL_PREF.index(t[0]) if t[0] in _GL_PREF else 99, t[0]))
+        cand.sort(key=lambda t: (0 if '4K' in t[0].upper() else 1,
+                                 _GL_PREF.index(t[0]) if t[0] in _GL_PREF else 99, t[0]))
         # 并发探活第 1 集，6.5 秒内出结果的算有效（咕噜单线探活要 5s+，串行会把详情拖死）
         _res = {}
 
@@ -34303,7 +34304,7 @@ def _gl_pick2(name):
                 pass
 
         _ts = []
-        for lab, u in cand[:3]:
+        for lab, u in cand[:4]:
             if lab in _res:
                 continue
             _t = threading.Thread(target=_probe, args=(lab, u))
@@ -34315,9 +34316,9 @@ def _gl_pick2(name):
             _t.join(max(0.0, _dl - time.time()))
         hits = []
         for lab, u in cand:
-            if lab in _res and len([e for e in str(u).split('#') if '$' in e]) >= 10:
+            if lab in _res and len([e for e in str(u).split('#') if '$' in e]) >= 8:
                 hits.append(('咕噜·%s' % lab, u))
-            if len(hits) >= 3:
+            if len(hits) >= 4:
                 break
         if hits:
             return hits
@@ -36031,6 +36032,14 @@ def _panel_trim_lines(ff, uu):
         for _k10 in ('腾讯', '奇艺', '优酷'):
             if _k10 in _plat:
                 _clean.append(_plat[_k10][1])
+        # 咕噜自己的线路（咕噜·新咕噜4K / 咕噜·菲乐4K / 咕噜·天堂 …），最多 4 条
+        _glu = [(f, u) for f, u in zip(ff, uu)
+                if str(f).startswith('咕噜·') and '·v5' in str(f) and f not in _seen_nm]
+        for _fg, _ug in _glu[:4]:
+            if _fg in _seen_nm:
+                continue
+            _seen_nm.add(_fg)
+            _clean.append((_fg, _ug))
         # 其余 1080/杂线不再显示：面板只留 网盘 + 云 + 官方 + 4K
         return ([x[0] for x in _clean], [x[1] for x in _clean])
     except Exception:
@@ -36734,8 +36743,8 @@ class Spider(XMFCore):
             # 网盘优先：百度/夸克这两个任务先起跑，别的线路慢半拍也没关系
             _gl_thread.daemon = True
             _gl_thread.start()
-            _cm_thread.daemon = True
-            _cm_thread.start()   # 咕噜 4K：走缓存，冷启动只在后台解析
+            _cm_thread.daemon = False
+            # 用户 12-01 明确要求：不要影探的线，这里不起跑   # 咕噜 4K：走缓存，冷启动只在后台解析
             _bd_thread.daemon = True
             _bd_thread.start()
             _muou_thread.daemon = True
@@ -36811,7 +36820,7 @@ class Spider(XMFCore):
                  + list(_box.get('pd4') or [])
                  + list(_box.get('yf') or [])
                  + list(_box.get('gl') or [])
-                 + list(_box.get('cm') or [])
+
                  + list(_box.get('iq') or []) + list(_box.get('bl') or [])
                  + list(_box.get('bd') or []))
         # 官方线只留 腾讯 + 芒果TV
