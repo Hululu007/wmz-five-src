@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.60'
+        CODE_VERSION = 'xmb-5.61'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -36148,6 +36148,13 @@ def _panel_trim_lines(ff, uu):
         _yc = [i for i, f in enumerate(ff)
                if any(_k in str(f) for _k in ('移动云', '天翼云', '联通云'))]
         for _i0 in reversed(_yc):
+            ff.pop(_i0)
+            uu.pop(_i0)
+    except Exception:
+        pass
+    try:      # 用户 12-02 追加：小腾4K（小山·小腾4K）也删掉
+        _xt = [i for i, f in enumerate(ff) if '小腾' in str(f)]
+        for _i0 in reversed(_xt):
             ff.pop(_i0)
             uu.pop(_i0)
     except Exception:
