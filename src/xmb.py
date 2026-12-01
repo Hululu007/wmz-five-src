@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.56'
+        CODE_VERSION = 'xmb-5.57'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -36274,8 +36274,11 @@ def _panel_trim_lines(ff, uu):
             if _k10 in _plat:
                 _clean.append(_plat[_k10][1])
         # 咕噜自己的线路（咕噜·新咕噜4K / 咕噜·菲乐4K / 咕噜·天堂 …），最多 4 条
+        # 用户 12-01 要求：咕噜线路只留「咕噜4K」「旋风VIP」两条，其余全删
+        _GL_KEEP = ('咕噜4K', '旋风VIP')
         _glu = [(f, u) for f, u in zip(ff, uu)
-                if str(f).startswith('咕噜·') and '·v5' in str(f) and f not in _seen_nm]
+                if str(f).startswith('咕噜·') and '·v5' in str(f) and f not in _seen_nm
+                and any(_k in str(f) for _k in _GL_KEEP)]
 
         def _glu_rank(t):
             nm = str(t[0])
@@ -37460,6 +37463,14 @@ class Spider(XMFCore):
                 try:
                     _ff0 = str(vod.get('vod_play_from') or '').split('$$$')
                     _uu0 = str(vod.get('vod_play_url') or '').split('$$$')
+                    # 只留咕噜4K/旋风VIP，其它咕噜线一律不显示
+                    _ff0 = [x for x in _ff0
+                            if not (str(x).startswith('咕噜·')
+                                    and not any(k in str(x) for k in ('咕噜4K', '旋风VIP')))]
+                    # 重新对齐剧集串
+                    _uu0 = [u for f, u in zip(str(vod.get('vod_play_from') or '').split('$$$'),
+                                              str(vod.get('vod_play_url') or '').split('$$$'))
+                            if f in _ff0]
                     _plats0 = set()
                     for _f0 in _ff0:
                         if not str(_f0).startswith('咕噜·'):
@@ -37469,12 +37480,12 @@ class Spider(XMFCore):
                         for _k0 in ('腾讯', '优酷'):
                             if _k0 in _f0:
                                 _plats0.add(_k0)
-                    if _plats0:
-                        _pair0 = [(f, u) for f, u in zip(_ff0, _uu0)
-                                  if not (str(f).startswith(('奇艺官方', '腾讯官方', '优酷官方'))
-                                          and any(_k0 in str(f) for _k0 in _plats0))]
-                        vod['vod_play_from'] = '$$$'.join(x[0] for x in _pair0)
-                        vod['vod_play_url'] = '$$$'.join(x[1] for x in _pair0)
+                    _pair0 = [(f, u) for f, u in zip(_ff0, _uu0)
+                              if not (_plats0
+                                      and str(f).startswith(('奇艺官方', '腾讯官方', '优酷官方'))
+                                      and any(_k0 in str(f) for _k0 in _plats0))]
+                    vod['vod_play_from'] = '$$$'.join(x[0] for x in _pair0)
+                    vod['vod_play_url'] = '$$$'.join(x[1] for x in _pair0)
                 except Exception:
                     pass
                 try:
