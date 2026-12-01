@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.58'
+        CODE_VERSION = 'xmb-5.59'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34472,13 +34472,23 @@ def _gl_pick2(name):
         return []
     cl = _gl_client2()
     cards = (cl.searchContent(name, False) or {}).get('list') or []
+    _k0 = name.replace(' ', '')
     cands = []
     for c in cards[:20]:
         nm = str(c.get('vod_name') or '').replace(' ', '')
-        if nm == name.replace(' ', ''):
-            cands.insert(0, c)
-        elif name.replace(' ', '') in nm and len(cands) < 3:
-            cands.append(c)
+        if nm == _k0:
+            cands.insert(0, c)          # 完全同名最优先
+        elif nm.startswith(_k0) and len(nm) - len(_k0) <= 3 and len(cands) < 3:
+            cands.append(c)             # 「繁花」→「繁花(2023)」这类可以认
+        elif _k0 in nm and len(nm) - len(_k0) <= 1 and len(cands) < 3:
+            cands.append(c)             # 只容忍多一个字，避免「繁花似锦」这种别的剧顶上来
+    cands = cands[:3]
+    if not cands:                      # 严格匹配一个都没有，才退回原来的模糊命中，别让咕噜整块消失
+        for c in cards[:20]:
+            nm = str(c.get('vod_name') or '').replace(' ', '')
+            if _k0 and _k0 in nm and len(cands) < 2:
+                cands.append(c)
+        cands = cands[:2]
     for c in cands[:3]:
         try:
             d = cl.detailContent([c.get('vod_id')]) or {}
@@ -36282,10 +36292,13 @@ def _panel_trim_lines(ff, uu):
                 _clean.append(_plat[_k10][1])
         # 咕噜自己的线路（咕噜·新咕噜4K / 咕噜·菲乐4K / 咕噜·天堂 …），最多 4 条
         # 用户 12-01 要求：咕噜线路只留「咕噜4K」「旋风VIP」两条，其余全删
+        # 但如果这部剧咕噜侧没有这两条（多数新剧只有 玫瑰4K/鲸宝4K/平台线），
+        # 就退回「咕噜最多 2 条」的兜底，别让面板里整块咕噜消失（用户 12-02 反馈）
         _GL_KEEP = ('咕噜4K', '旋风VIP')
-        _glu = [(f, u) for f, u in zip(ff, uu)
-                if str(f).startswith('咕噜·') and '·v5' in str(f) and f not in _seen_nm
-                and any(_k in str(f) for _k in _GL_KEEP)]
+        _gl_all = [(f, u) for f, u in zip(ff, uu)
+                   if str(f).startswith('咕噜·') and '·v5' in str(f) and f not in _seen_nm]
+        _glu = [(f, u) for f, u in _gl_all
+                if any(_k in str(f) for _k in _GL_KEEP)]
 
         def _glu_rank(t):
             nm = str(t[0])
@@ -36294,6 +36307,8 @@ def _panel_trim_lines(ff, uu):
             if any(k in nm for k in ('优酷', '爱奇艺', '腾讯')):
                 return (1, '优酷' not in nm, nm)
             return (2, nm)
+        if not _glu:
+            _glu = sorted(_gl_all, key=_glu_rank)[:2]
         _glu.sort(key=_glu_rank)
         for _fg, _ug in _glu[:12]:
             if _fg in _seen_nm:
