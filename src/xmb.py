@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.20'
+        CODE_VERSION = 'xmb-5.21'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34245,7 +34245,7 @@ def _panel_trim_lines(ff, uu):
                 pan.append((f, u))
             else:
                 rest.append((f, u))
-        # 其他 4K：只优选 1 条（真 4K 优先、同源只留一条）
+        # 其他 4K：用户要求全部删掉（小山/咕噜这类站点 4K 线不再上，之后自己重加）
         sel4 = []
         seen_src = set()
         for f, u in sorted(four, key=lambda t: (_4k_score(t[0]), t[0])):
@@ -34255,6 +34255,7 @@ def _panel_trim_lines(ff, uu):
             seen_src.add(src)
             sel4.append((f, u))
             break
+        four = []
         # 运营商云：移动云/天翼云/联通云 合计只优选 1 条（带 4K 字样的优先）
         def _cloud_score(f):
             nm = str(f)
@@ -34271,7 +34272,7 @@ def _panel_trim_lines(ff, uu):
                 _cand.append((f, u))
                 break
         _cand.sort(key=lambda t: _cloud_score(t[0]))
-        selcloud = _cand[:1]
+        selcloud = []      # 用户要求：运营商云线一律不上（影探/移动云这类站点线删掉）
         # 网盘：条数必须与官方线路相等（官方几条，网盘就几条）；百度优先，其余网盘补位，
         # 抓不够的用 ·失效 占位补齐，保证数量一条不差
         def _pan_score(t):
@@ -34290,7 +34291,7 @@ def _panel_trim_lines(ff, uu):
                 continue
             _seen_pan.add(nmw)
             selpan.append((f, u))
-            if len(selpan) >= max(3, len(off)):
+            if len(selpan) >= max(2, len(off)):
                 break
         out = selpan + selcloud + off + sel4
         # 其余 1080/杂线不再显示：面板只留 网盘 + 云 + 腾讯/芒果 + 一条 4K
