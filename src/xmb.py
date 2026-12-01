@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.28'
+        CODE_VERSION = 'xmb-5.33'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34543,7 +34543,7 @@ def _panel_trim_lines(ff, uu):
     1080 最多 3 条。返回裁剪后的 (ff, uu)。"""
     try:
         OFF_N = ('腾讯官方', '芒果TV', '无意云', '奇艺·无意云', '奇艺官方', '爱奇艺官方',
-                 '片帝·专享4K', '片帝·尊享4K', '片帝·', '云帧享')
+                 '片帝·专享4K', '片帝·尊享4K', '片帝·', '云帧享', '小腾4K')
         OFF_U = ('txhd:', 'mgx4:', 'iqweb:', 'pdx:', 'yfx:')
         CLOUD = ('移动云', '联通云', '天翼云', '电信云', '华为云')
         PAN = ('网盘', '百度', '夸克', '迅雷', '115', '阿里云盘')
@@ -34596,9 +34596,13 @@ def _panel_trim_lines(ff, uu):
                 pan.append((f, u))
             else:
                 rest.append((f, u))
-        # 其他 4K：站点 4K 线（小山/咕噜/橘汁…）全部删掉，用户只要片帝「专享4K」这一条 4K
-        # 片帝线走 off 白名单（OFF_N/OFF_U 里的「片帝·」「pdx:」），所以这里恒空
+        # 其他 4K：站点 4K 线基本都删（小山/咕噜/橘汁…），只放用户点名的「小腾4K」一条
+        # 片帝「专享4K」走 off 白名单（OFF_N/OFF_U 里的「片帝·」「pdx:」）
         sel4 = []
+        for _f4, _u4 in sorted(four, key=lambda t: (_4k_score(t[0]), t[0])):
+            if '小腾' in str(_f4):
+                sel4 = [(_f4, _u4)]
+                break
         # 运营商云：移动云/天翼云/联通云 合计只优选 1 条（带 4K 字样的优先）
         def _cloud_score(f):
             nm = str(f)
@@ -34654,7 +34658,7 @@ def _panel_trim_lines(ff, uu):
 
 
 class Spider(XMFCore):
-    XF_BUDGET = 7.0          # 稀饭线路最多等这么久，超时只上小蜜蜂自己的线
+    XF_BUDGET = 6.0          # 稀饭线路最多等这么久（冷启动实测 5.1s），超时后面再补一次
     BD_BUDGET = 12.0          # 百度网盘线（快映/木偶）最多等这么久
     XF_SKIP = ('快映', '玩偶', '剧透')   # 这些线不往小蜜蜂面板里塞；网盘/木偶要留（用户要求网盘必须显示）
 
@@ -34907,6 +34911,14 @@ class Spider(XMFCore):
             core = XMFCore.detailContent(self, ids)
         except Exception:
             core = {'list': []}
+        try:
+            # 小蜜蜂（稀饭聚合）偶发空响应：只补一轮（两轮会把详情拖到 40s）
+            if not ((core or {}).get('list') or []):
+                _c2 = XMFCore.detailContent(self, ids)
+                if (_c2 or {}).get('list'):
+                    core = _c2
+        except Exception:
+            pass
         _sp_thread = None
         _bd_thread = None
         _bl80_thread = None
@@ -35312,6 +35324,7 @@ class Spider(XMFCore):
             _pd_thread.start()
             _yf_thread.daemon = True
             _yf_thread.start()
+            _DL = time.time() + 10.0   # 详情总等待上限：10s 后不再干等慢任务（详情别拖到 40s+）
             _mg_thread.daemon = True
             _mg_thread.start()
             _tx_thread.daemon = True
@@ -35323,43 +35336,51 @@ class Spider(XMFCore):
             _bd_thread = None
         _t.join(self.XF_BUDGET)
         try:
+            # 小蜜蜂（稀饭）冷启动要 5s 上下，join 到点还没回来就自己补一次（缓存已热，约 0.1s）
+            if not (_box.get('xf') or []) and _box.get('name') and time.time() < _DL + 6.0:
+                _xf2 = self._xf_detail(_box.get('name'))
+                if _xf2:
+                    _box['xf'] = _xf2
+        except Exception:
+            pass
+        try:
             if _bd_thread is not None:
-                _bd_thread.join(self.BD_BUDGET)
+                _bd_thread.join(max(0.3, min(self.BD_BUDGET, _DL - time.time())))
         except Exception:
             pass
         try:
             if _bl80_thread is not None:
-                _bl80_thread.join(15.0)
+                _bl80_thread.join(max(0.3, min(15.0, _DL - time.time())))
         except Exception:
             pass
         try:
             if _muou_thread is not None:
-                _muou_thread.join(16.0)
+                _muou_thread.join(max(0.3, min(16.0, _DL - time.time())))
         except Exception:
             pass
         try:
             if _mg_thread is not None:
-                _mg_thread.join(8.0)
+                _mg_thread.join(max(0.3, min(8.0, _DL - time.time())))
         except Exception:
             pass
         try:
             if _tx_thread is not None:
-                _tx_thread.join(9.0)
+                _tx_thread.join(max(0.3, min(9.0, _DL - time.time())))
         except Exception:
             pass
         try:
             if _iq_thread is not None:
-                _iq_thread.join(10.0)
+                _iq_thread.join(max(0.3, min(10.0, _DL - time.time())))
         except Exception:
             pass
         try:
             if _pd_thread is not None:
-                _pd_thread.join(10.0)
+                _pd_thread.join(max(0.3, min(10.0, _DL - time.time())))
         except Exception:
             pass
         try:
             if _yf_thread is not None:
-                _yf_thread.join(12.0)
+                _yf_thread.join(max(0.3, min(12.0, _DL - time.time())))
         except Exception:
             pass
         lines = (list(_box.get('xf') or []) + list(_box.get('mg') or []) + list(_box.get('tx') or [])
