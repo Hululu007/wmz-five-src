@@ -37,6 +37,17 @@
       "filterable": 0,
       "changeable": 1,
       "timeout": 60
+    },
+    {
+      "key": "hg",
+      "name": "🍎红果｜短剧",
+      "type": 3,
+      "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/hg.py?f=hg.py&r=626&k=626b",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "changeable": 1,
+      "timeout": 90
     }
   ],
   "lives": [
