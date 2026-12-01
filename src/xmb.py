@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.38'
+        CODE_VERSION = 'xmb-5.39'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34161,6 +34161,78 @@ class GuluSpider:
 
 # ---------------- 咕噜接入（本文件内挂载：只挂 ffprobe 实测的 3 条真 4K） ----------------
 # 4K 白名单：名字里带 4K（排除 2K/VIP 等），且第 1 集实测能取到链才算
+
+# ---------------- 影探 CMS 官方线（cms.lyyytv.cn：腾讯/爱奇艺/优酷 页面 + 4K 直链） ----------------
+_CY_CMS = 'http://cms.lyyytv.cn/api.php/app/'
+_CY_CACHE = {}
+
+
+def _cy_json(path, params, timeout=8):
+    import requests as _rq
+    r = _rq.get(_CY_CMS + path, params=params,
+                headers={'User-Agent': 'okhttp/4.12.0'}, timeout=timeout)
+    return r.json() if r.status_code == 200 else {}
+
+
+def _cy_pick(name):
+    """返回 {'qiyi': [(集名, 页)], 'qq': [...], 'youku': [...]}，以及 4K 直链"""
+    key = _bd_norm(str(name or ''))
+    hit = _CY_CACHE.get(key)
+    if hit and time.time() - hit[0] < 1800:
+        return hit[1]
+    out = {}
+    try:
+        data = _cy_json('search', {'text': name, 'pg': '1'}, 8)
+        lst = [x for x in (data.get('list') or []) if _bd_norm(str(x.get('vod_name') or '')) == key]
+        if not lst:
+            lst = list(data.get('list') or [])[:1]
+        if not lst:
+            _CY_CACHE[key] = (time.time(), {})
+            return {}
+        vid = lst[0].get('vod_id')
+        d = (_cy_json('video_detail', {'id': vid}, 8) or {}).get('data') or {}
+        froms = str(d.get('vod_play_from') or '').split('$$$')
+        urls = str(d.get('vod_play_url') or '').split('$$$')
+        for f, u in zip(froms, urls):
+            f = f.strip()
+            eps = []
+            for e in str(u).split('#'):
+                if '$' not in e:
+                    continue
+                lab, pg = e.split('$', 1)
+                pg = pg.strip()
+                if pg.startswith('http'):
+                    eps.append((lab.strip(), pg))
+            if not eps:
+                continue
+            low = f.lower()
+            for k, names in (('qiyi', ('qiyi', 'iqiyi', '爱奇艺')),
+                             ('qq', ('qq', '腾讯')),
+                             ('youku', ('youku', '优酷'))):
+                if any(n in low for n in names) and 'k4' not in low:
+                    if k not in out or len(eps) > len(out[k]):
+                        out[k] = eps
+    except Exception:
+        pass
+    _CY_CACHE[key] = (time.time(), out)
+    return out
+
+
+def _cy_lines(name):
+    """转成面板线路：奇艺/腾讯/优酷 全部走我们自己的解析链"""
+    got = _cy_pick(name)
+    res = []
+    if got.get('qiyi') and len(got['qiyi']) >= 4:
+        res.append(('奇艺官方·1080P·%d集·v5' % len(got['qiyi']),
+                    '#'.join('%s$iqweb:%s' % (lab, pg) for lab, pg in got['qiyi'])))
+    if got.get('qq') and len(got['qq']) >= 4:
+        res.append(('腾讯官方·1080P·%d集·v5' % len(got['qq']),
+                    '#'.join('%s$txhd:%s' % (lab, pg) for lab, pg in got['qq'])))
+    if got.get('youku') and len(got['youku']) >= 4:
+        res.append(('优酷官方·1080P·嗅探·%d集·v5' % len(got['youku']),
+                    '#'.join('%s$ykweb:%s' % (lab, pg) for lab, pg in got['youku'])))
+    return res
+
 _GL_PICK_LABELS = ('新咕噜4K', '咕噜4K', '咕噜4K-2', '玫瑰4K', '咖啡4K超清', '咖啡4K', '鲸宝4K')
 _GL_PREF = ('新咕噜4K', '咕噜4K-2', '咕噜4K', '玫瑰4K', '咖啡4K超清', '咖啡4K', '鲸宝4K')
 
@@ -35934,16 +36006,31 @@ def _panel_trim_lines(ff, uu):
         # 去重 + 只留我们自己接的片帝/咕噜（站点原生的同名裸线全部剔掉，避免面板出现两条同名）
         _clean = []
         _seen_nm = set()
+        _plat = {}
         for _f10, _u10 in out:
             _nm10 = str(_f10 or '')
             if '片帝' in _nm10 and '·v5' not in _nm10:
                 continue
             if '咕噜' in _nm10 and '·v5' not in _nm10:
                 continue
+            # 同一平台只留集数最多的一条（影探 CMS 的官方页线通常集数最全）
+            _pk10 = ''
+            for _k10 in ('腾讯', '奇艺', '优酷'):
+                if _k10 in _nm10:
+                    _pk10 = _k10
+                    break
+            if _pk10:
+                _n10 = len([e for e in str(_u10).split('#') if '$' in e])
+                if _pk10 not in _plat or _n10 > _plat[_pk10][0]:
+                    _plat[_pk10] = (_n10, (_f10, _u10))
+                continue
             if _nm10 in _seen_nm:
                 continue
             _seen_nm.add(_nm10)
             _clean.append((_f10, _u10))
+        for _k10 in ('腾讯', '奇艺', '优酷'):
+            if _k10 in _plat:
+                _clean.append(_plat[_k10][1])
         # 其余 1080/杂线不再显示：面板只留 网盘 + 云 + 官方 + 4K
         return ([x[0] for x in _clean], [x[1] for x in _clean])
     except Exception:
@@ -36275,6 +36362,9 @@ class Spider(XMFCore):
                                 pass
 
                     _wt = _th.Thread(target=_warm_tx, daemon=True)
+                    if len(_e) < 8:
+                        _box['tx'] = []      # 只有几集的专辑（预告/花絮），不挂成整条线
+                        return
                     _eb_all = '#'.join('%s$txhd:%s' % (lab, page) for lab, page in _e)
                     try:
                         _wt.daemon = True
@@ -36514,6 +36604,20 @@ class Spider(XMFCore):
                 except Exception:
                     _box['yf'] = []
 
+            def _job_cm():
+                """影探 CMS 的官方页线：腾讯/爱奇艺/优酷（我们自己的解析链取流）"""
+                _t7 = time.time()
+                _box['cm'] = []
+                while time.time() - _t7 < 2.0 and not _box.get('name'):
+                    time.sleep(0.2)
+                _nm7 = _box.get('name') or ''
+                if not _nm7:
+                    return
+                try:
+                    _box['cm'] = _cy_lines(_nm7)
+                except Exception:
+                    _box['cm'] = []
+
             def _job_gl():
                 """咕噜 4K（咕噜4K / 咖啡4K超清 / 玫瑰4K，ffprobe 实测 3840 宽）"""
                 _t9 = time.time()
@@ -36625,10 +36729,13 @@ class Spider(XMFCore):
             _yf_thread = _th.Thread(target=_job_yf)
             _pd_thread = _th.Thread(target=_job_pd)
             _gl_thread = _th.Thread(target=_job_gl)
+            _cm_thread = _th.Thread(target=_job_cm)
             _bl_thread = _th.Thread(target=_job_bl)
             # 网盘优先：百度/夸克这两个任务先起跑，别的线路慢半拍也没关系
             _gl_thread.daemon = True
-            _gl_thread.start()   # 咕噜 4K：走缓存，冷启动只在后台解析
+            _gl_thread.start()
+            _cm_thread.daemon = True
+            _cm_thread.start()   # 咕噜 4K：走缓存，冷启动只在后台解析
             _bd_thread.daemon = True
             _bd_thread.start()
             _muou_thread.daemon = True
@@ -36704,6 +36811,7 @@ class Spider(XMFCore):
                  + list(_box.get('pd4') or [])
                  + list(_box.get('yf') or [])
                  + list(_box.get('gl') or [])
+                 + list(_box.get('cm') or [])
                  + list(_box.get('iq') or []) + list(_box.get('bl') or [])
                  + list(_box.get('bd') or []))
         # 官方线只留 腾讯 + 芒果TV
@@ -37111,6 +37219,8 @@ class Spider(XMFCore):
                 continue   # 片帝 CDN 只对手机网络放行，服务端测一律 503，测了会误标「失效」
             if tok.startswith('glk:') or tok.startswith('yfx:'):
                 continue   # 咕噜/云帧享取流要握手+设备信息，服务端测不准，跳过不标失效
+            if tok.startswith(('iqweb:', 'txhd:', 'ykweb:', 'mgx4:')):
+                continue   # 官方页线取流要会员态/签名，服务端测不准，跳过不标失效
             t = _th.Thread(target=one, args=(i, tok), daemon=True)
             t.start()
             ts.append(t)
