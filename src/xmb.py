@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.57'
+        CODE_VERSION = 'xmb-5.58'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -36127,6 +36127,13 @@ def _panel_trim_lines(ff, uu):
     """面板线路收敛（用户要求）：官方线全留、网盘全留、芒果TV4K 必留、
     运营商云（移动/联通/天翼/电信/华为）每家留一条、「其他 4K」优选出 2 条（必须 4K），
     1080 最多 3 条。返回裁剪后的 (ff, uu)。"""
+    try:      # 用户要求：快映（含快映·网盘/快映网盘）整条撤掉，不留任何残留
+        _qy = [i for i, f in enumerate(ff) if '快映' in str(f)]
+        for _i0 in reversed(_qy):
+            ff.pop(_i0)
+            uu.pop(_i0)
+    except Exception:
+        pass
     try:
         OFF_N = ('腾讯官方', '芒果TV', '无意云', '奇艺·无意云', '奇艺官方', '爱奇艺官方',
                  '片帝·专享4K', '片帝·尊享4K', '片帝·', '云帧享', '小腾4K', '优酷官方', '奇艺官方')
@@ -36836,31 +36843,9 @@ class Spider(XMFCore):
                     pass
 
             def _job_ky():
-                """快映（网盘分享站）：双星/八零都撤掉后由它顶上"""
-                _t2 = time.time()
-                while time.time() - _t2 < 4.0 and not _box.get('name'):
-                    time.sleep(0.2)
-                _nmk = _box.get('name') or ''
-                if not _nmk:
-                    return
-                _box['muou2'] = ('快映·网盘·待登录', '暂无资源$hole:快映')
-                try:
-                    _lk = _ky_search(_nmk, 10.0)
-                    if not _lk:
-                        _box['muou2'] = ('快映·网盘·无收录', '暂无资源$hole:快映')
-                        return
-                    _bu = [u for _t3, u in _lk if _t3 == '百度']
-                    if not _bu:
-                        _box['muou2'] = ('快映·网盘·无百度链接', '暂无资源$hole:快映')
-                        return
-                    for _u4 in _bu[:3]:
-                        _e4 = _bd_eps(_u4, 12.0)
-                        if _e4:
-                            _box['muou2'] = ('快映·网盘·百度网盘·%d集·v5' % _e4.count('#'), _e4)
-                            return
-                    _box['muou2'] = ('快映·网盘·百度网盘·分享不可用', '暂无资源$hole:快映')
-                except Exception:
-                    pass
+                """快映（网盘分享站）：用户已要求撤掉，任务空转，不再抓取"""
+                _box['muou2'] = None
+                return
 
             def _job_yf():
                 """云帧享·4K（js.trgfd.cn 自建站）：站点单线路，29 集整"""
