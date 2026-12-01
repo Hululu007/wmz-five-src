@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.25'
+        CODE_VERSION = 'xmb-5.26'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33039,6 +33039,351 @@ def _bd_shares(name, budget=6.0):
 
 
 _KY_HOSTS = ('http://xsayang.fun', 'http://38.76.197.172:12521', 'http://103.205.254.65:15153')
+
+# ==================== 云帧享（新云帧享 js.trgfd.cn）BEGIN ====================
+# 自建 API 站：列表/搜索明文，详情/设备/播放 AES-256-GCM 加密（CTR 只解密不验 tag）
+_YF_HOST = 'https://js.trgfd.cn'
+_YF_PKG = 'com.baiyunvideo.app'
+_YF_VER = '3.4.0'
+_YF_CH = 'fenxiang'
+_YF_MODEL = 'Redmi Note 12'
+_YF_VUK_KEY = 'uiju6talkolp98lll7VH7yuDxih7ujh'
+_YF_KEYS = ('JPT5fjptd0qi1TZZxu53cA7XI2TvQkol',
+            'qvn1u7FCfu8uao9oi80i8uVHVS8Dxih7',
+            '8uiju6talkolp98lll7VH7yuDxih7ujh')
+_YF_UA = {'User-Agent': 'okhttp/4.12.0',
+          'Accept': 'application/json, text/plain, */*'}
+_YF_CACHE = {}
+_YF_DEV = {'b': '', 'uid': 0, 'ndev': '', 'dc': '', 'at': 0}
+
+
+def _yf_gmul(a, b):
+    p = 0
+    for _ in range(8):
+        if b & 1:
+            p ^= a
+        hi = a & 0x80
+        a = ((a << 1) & 0xFF) ^ (0x1B if hi else 0)
+        b >>= 1
+    return p
+
+
+def _yf_sbox():
+    box = []
+    for i in range(256):
+        inv = 0
+        if i:
+            for j in range(1, 256):
+                if _yf_gmul(i, j) == 1:
+                    inv = j
+                    break
+        v = inv
+        s_ = v ^ (((v << 1) | (v >> 7)) & 0xFF)
+        s_ ^= (((v << 2) | (v >> 6)) & 0xFF)
+        s_ ^= (((v << 3) | (v >> 5)) & 0xFF)
+        s_ ^= (((v << 4) | (v >> 4)) & 0xFF)
+        s_ ^= 0x63
+        box.append(s_ & 0xFF)
+    return box
+
+
+_YF_SBOX = None
+
+
+class _YFAES256(object):
+    """AES-256 ECB 单块（只为 CTR 服务）"""
+
+    def __init__(self, key):
+        self.rk = self._expand(key)
+
+    def _expand(self, key):
+        nk, nr = 8, 14
+        w = [list(key[4 * i:4 * i + 4]) for i in range(nk)]
+        rcon = 1
+        for i in range(nk, 4 * (nr + 1)):
+            t = list(w[i - 1])
+            if i % nk == 0:
+                t = t[1:] + t[:1]
+                t = [_YF_SBOX[x] for x in t]
+                t[0] ^= rcon
+                rcon = ((rcon << 1) ^ 0x1B) & 0xFF if rcon & 0x80 else (rcon << 1) & 0xFF
+            elif i % nk == 4:
+                t = [_YF_SBOX[x] for x in t]
+            w.append([w[i - nk][j] ^ t[j] for j in range(4)])
+        return w
+
+    def enc(self, block):
+        s = [[block[r + 4 * c] for c in range(4)] for r in range(4)]
+        self._ark(s, 0)
+        for rnd in range(1, 14):
+            self._sub(s) 
+            self._shift(s)
+            self._mix(s)
+            self._ark(s, rnd)
+        self._sub(s)
+        self._shift(s)
+        self._ark(s, 14)
+        return bytes(s[r][c] for c in range(4) for r in range(4))
+
+    def _ark(self, s, rnd):
+        for c in range(4):
+            w = self.rk[rnd * 4 + c]
+            for r in range(4):
+                s[r][c] ^= w[r]
+
+    def _sub(self, s):
+        for r in range(4):
+            for c in range(4):
+                s[r][c] = _YF_SBOX[s[r][c]]
+
+    def _shift(self, s):
+        for r in range(1, 4):
+            s[r] = s[r][r:] + s[r][:r]
+
+    def _mix(self, s):
+        for c in range(4):
+            a = [s[r][c] for r in range(4)]
+            s[0][c] = _yf_gmul(a[0], 2) ^ _yf_gmul(a[1], 3) ^ a[2] ^ a[3]
+            s[1][c] = a[0] ^ _yf_gmul(a[1], 2) ^ _yf_gmul(a[2], 3) ^ a[3]
+            s[2][c] = a[0] ^ a[1] ^ _yf_gmul(a[2], 2) ^ _yf_gmul(a[3], 3)
+            s[3][c] = _yf_gmul(a[0], 3) ^ a[1] ^ a[2] ^ _yf_gmul(a[3], 2)
+
+
+def _yf_ctr(key, iv, ct):
+    aes = _YFAES256(key)
+    out = bytearray()
+    ctr = (int.from_bytes(iv, 'big') << 32) | 0x00000002
+    for off in range(0, len(ct), 16):
+        ks = aes.enc(ctr.to_bytes(16, 'big'))
+        out.extend(bytes(x ^ y for x, y in zip(ct[off:off + 16], ks)))
+        ctr += 1
+    return bytes(out)
+
+
+def _yf_dec(txt):
+    """站点的加密体：plain JSON 直接回，密文走 AES-256-GCM 的 CTR 段"""
+    global _YF_SBOX
+    t = str(txt or '').strip()
+    if not t:
+        return ''
+    if t[0] in '{[':
+        return t
+    if _YF_SBOX is None:
+        _YF_SBOX = _yf_sbox()
+    try:
+        import base64 as _b64
+        raw = _b64.b64decode(t + '=' * (-len(t) % 4))
+    except Exception:
+        return ''
+    if len(raw) < 29:
+        return ''
+    iv, ct = raw[:12], raw[12:-16]
+    for k in _YF_KEYS:
+        try:
+            p = _yf_ctr(k.encode(), iv, ct).decode('utf-8', 'replace')
+        except Exception:
+            continue
+        if p.lstrip()[:1] in ('{', '['):
+            return p
+    return ''
+
+
+def _yf_req(path, headers=None, post=None, timeout=9.0):
+    import requests
+    h = dict(_YF_UA)
+    if headers:
+        h.update(headers)
+    url = path if path.startswith('http') else _YF_HOST + path
+    try:
+        if post is None:
+            r = requests.get(url, headers=h, timeout=timeout, verify=False)
+        else:
+            import json as _js
+            _h = dict(h)
+            _h['Content-Type'] = 'application/json; charset=utf-8'
+            r = requests.post(url, data=_js.dumps(post).encode(), headers=_h,
+                              timeout=timeout, verify=False)
+        return r.text
+    except Exception:
+        return ''
+
+
+def _yf_dev(force=False):
+    """设备注册：拿 b / uid / newDeviceCode（不注册播不了）"""
+    now = time.time()
+    if not force and _YF_DEV.get('b') and now - _YF_DEV.get('at', 0) < 3600:
+        return _YF_DEV
+    import hashlib as _hl
+    dc = _YF_DEV.get('dc') or _hl.md5(
+        ('trgfd|' + _YF_PKG + '|fixed-device').encode()).hexdigest()[:16]
+    txt = _yf_req('/vc/api/device/isnew', post={
+        'packageName': _YF_PKG, 'baoming': _YF_PKG, 'version': _YF_VER,
+        'channel': _YF_CH, 'uid': 0, 'modelName': _YF_MODEL, 'isOld000': 0,
+        'deviceCode': dc, 'newDeviceCode': ''})
+    j = {}
+    try:
+        j = json.loads(_yf_dec(txt) or '{}')
+    except Exception:
+        j = {}
+    d = j.get('data') or {}
+    if d.get('b'):
+        _YF_DEV.update({'b': str(d['b']), 'uid': d.get('uid') or 0,
+                        'ndev': str(d.get('newDeviceCode') or ''), 'dc': dc,
+                        'at': now})
+    return _YF_DEV
+
+
+def _yf_unlock():
+    """广告解锁：不做这一步 playurl 只回片头广告（hao.trgfd.cn/66.m3u8）"""
+    dev = _yf_dev()
+    if not dev.get('b'):
+        return False
+    if dev.get('unlock_at') and time.time() - dev['unlock_at'] < 3600:
+        return True
+    base = {'baoming': _YF_PKG, 'packageName': _YF_PKG, 'version': _YF_VER,
+            'channel': _YF_CH, 'uid': dev.get('uid') or 0,
+            'deviceCode': dev.get('dc', ''), 'newDeviceCode': dev.get('ndev', ''),
+            'b': dev.get('b', ''), 'androidId': dev.get('dc', ''),
+            'modelName': _YF_MODEL}
+    try:
+        _yf_req('/vc/api/getadjson', post=base)
+        for _w in ('show', 'clicked', 'closed'):
+            _bb = dict(base)
+            _bb['dongzhuo'] = _w
+            _yf_req('/vc/api/addadian', post=_bb)
+        for _s in (0, 1):
+            _yf_req('/vc/api/tongjiguanggao', post={
+                'uid': dev.get('uid') or 0, 'androidId': dev.get('dc', ''),
+                'newDeviceCode': dev.get('ndev', ''), 'b': dev.get('b', ''),
+                'leixing': 1, 'baoming': _YF_PKG, 'channel': _YF_CH,
+                'version': _YF_VER, 'shiji': _s})
+        dev['unlock_at'] = time.time()
+        return True
+    except Exception:
+        return False
+
+
+def _yf_is_ad(u):
+    """广告/片头 CDN 判死"""
+    s = str(u or '')
+    return any(k in s for k in ('hao.trgfd.cn', '/66.m3u8', 'static.shihuocdn.cn',
+                                'advert', '/ad/', 'piantou'))
+
+
+def _yf_search(name, budget=9.0):
+    t = time.time()
+    key = 's|' + str(name)
+    hit = _YF_CACHE.get(key)
+    if hit and time.time() - hit[0] < 900:
+        return hit[1]
+    txt = _yf_req('/vc/api/search/%s/1.json' % quote(str(name)), timeout=budget)
+    out = []
+    try:
+        for x in (json.loads(_yf_dec(txt) or '[]') or []):
+            if not isinstance(x, dict):
+                continue
+            out.append({'id': str(x.get('videoId') or ''),
+                        'name': str(x.get('videoName') or ''),
+                        'pic': str(x.get('fengmiantu') or '')})
+    except Exception:
+        out = []
+    _YF_CACHE[key] = (time.time(), out)
+    return out
+
+
+def _yf_pick(name):
+    lst = _yf_search(name)
+    for x in lst:
+        if x['name'].strip() == str(name).strip():
+            return x
+    return lst[0] if lst else None
+
+
+def _yf_eps(sid):
+    """详情 → [(集名, ji)]"""
+    key = 'd|' + str(sid)
+    hit = _YF_CACHE.get(key)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    txt = _yf_req('/cache/videos/%d/%s.json?version=%s&baoming=&channel=%s'
+                  % (int(sid) // 1000, sid, _YF_VER, _YF_CH))
+    eps = []
+    try:
+        j = json.loads(_yf_dec(txt) or '{}')
+        pl = j.get('playUrlList') or []
+        for i, e in enumerate(pl):
+            if not isinstance(e, dict):
+                continue
+            nm = str(e.get('name') or '').strip() or str(i + 1)
+            if nm.isdigit():
+                nm = '第%s集' % nm
+            eps.append((nm, e.get('ji', '')))
+    except Exception:
+        eps = []
+    _YF_CACHE[key] = (time.time(), eps)
+    return eps
+
+
+def _yf_play(sid, idx, ji, retry=False):
+    """取直链：vuk 头 + 设备态，t/y/isjiid 四组参数降级"""
+    import hashlib as _hl
+    dev = _yf_dev()
+    if not dev.get('b'):
+        return ''
+    key = 'p|%s|%s|%s' % (sid, idx, ji)
+    hit = _YF_CACHE.get(key)
+    if hit and time.time() - hit[0] < 1500:
+        return hit[1]
+    _yf_unlock()
+    vuk = _hl.md5(('%s8%s' % (sid, _YF_VUK_KEY)).encode()).hexdigest()
+    combos = ((0, 0, 1), (2, 0, 1), (0, 1, 1), (0, 0, 0))
+    for t_, y_, isj in combos:
+        q = ('/vc/api/video/playurl?sid=%s&ji=%s&jiIndex=%s&t=%d&y=%d&isjiid=%d'
+             '&androidId=%s&modelName=%s&newDeviceCode=%s&b=%s&version=%s&baoming=%s&channel=%s'
+             % (sid, quote(str(ji if ji not in ('', None) else idx)), idx, t_, y_, isj,
+                dev.get('dc', ''), quote(_YF_MODEL), quote(dev.get('ndev', '')),
+                quote(dev.get('b', '')), _YF_VER, _YF_PKG, _YF_CH))
+        txt = _yf_req(q, headers={'vuk': vuk}, timeout=10.0)
+        try:
+            j = json.loads(_yf_dec(txt) or '{}')
+        except Exception:
+            j = {}
+        d = j.get('data') or {}
+        cand = []
+        arr = d.get('urlarr')
+        if isinstance(arr, list):
+            cand += [str(x) for x in arr if x]
+        for k2 in ('url', 'm3u8', 'playUrl'):
+            if d.get(k2):
+                cand.append(str(d[k2]))
+        https = [u for u in cand if u.lower().startswith('https://') and not _yf_is_ad(u)]
+        http = [u for u in cand if u.lower().startswith('http://') and not _yf_is_ad(u)]
+        for u in https + http:
+            _YF_CACHE[key] = (time.time(), u)
+            return u
+    if not retry:
+        _yf_dev(force=True)
+        return _yf_play(sid, idx, ji, retry=True)
+    return ''
+
+
+def _yf_line(name, budget=10.0):
+    """剧名 → 一条 云帧享·4K 线（29 集整）"""
+    nm = str(name or '').strip()
+    if not nm:
+        return None
+    x = _yf_pick(nm)
+    if not x:
+        return None
+    eps = _yf_eps(x['id'])
+    if not eps:
+        return None
+    items = []
+    for i, (lab, ji) in enumerate(eps):
+        items.append('%s$yfx:%s|%d|%s' % (lab, x['id'], i, ji))
+    return ('云帧享·4K·%d集·v5' % len(eps), '#'.join(items), x)
+# ==================== 云帧享 END ====================
+
 _MUO_HOSTS = ('http://www.muoua.top', 'https://666.666291.xyz',
               'https://123.666291.xyz', 'https://333.333291.xyz')
 _KY_CACHE = {}
@@ -34192,8 +34537,9 @@ def _panel_trim_lines(ff, uu):
     运营商云（移动/联通/天翼/电信/华为）每家留一条、「其他 4K」优选出 2 条（必须 4K），
     1080 最多 3 条。返回裁剪后的 (ff, uu)。"""
     try:
-        OFF_N = ('腾讯官方', '芒果TV', '无意云', '奇艺·无意云', '奇艺官方', '爱奇艺官方', '片帝·专享4K', '片帝·尊享4K', '片帝·')
-        OFF_U = ('txhd:', 'mgx4:', 'iqweb:', 'pdx:')
+        OFF_N = ('腾讯官方', '芒果TV', '无意云', '奇艺·无意云', '奇艺官方', '爱奇艺官方',
+                 '片帝·专享4K', '片帝·尊享4K', '片帝·', '云帧享')
+        OFF_U = ('txhd:', 'mgx4:', 'iqweb:', 'pdx:', 'yfx:')
         CLOUD = ('移动云', '联通云', '天翼云', '电信云', '华为云')
         PAN = ('网盘', '百度', '夸克', '迅雷', '115', '阿里云盘')
         # 实测/长期验证的真 4K 线（名字里就能认出来的那批）
@@ -34829,6 +35175,35 @@ class Spider(XMFCore):
                 except Exception:
                     pass
 
+            def _job_yf():
+                """云帧享·4K（js.trgfd.cn 自建站）：站点单线路，29 集整"""
+                _t8 = time.time()
+                while time.time() - _t8 < 4.0 and not _box.get('name'):
+                    time.sleep(0.2)
+                _nm8 = _box.get('name') or ''
+                if not _nm8:
+                    return
+                _box['yf'] = []
+                try:
+                    _ln8 = _yf_line(_nm8, 10.0)
+                    if not _ln8:
+                        return
+                    _box['yf'] = [(_ln8[0], _ln8[1])]
+                    # 后台预热第 1 集（站点 playurl 冷启动要 3s）
+                    _it8 = _ln8[1].split('#')[0].split('$')[-1]
+                    _p8 = _it8.split('|')
+
+                    def _warm8():
+                        try:
+                            _yf_play(_p8[0], int(_p8[1]), _p8[2])
+                        except Exception:
+                            pass
+
+                    _wt8 = _th.Thread(target=_warm8, daemon=True)
+                    _wt8.start()
+                except Exception:
+                    _box['yf'] = []
+
             def _job_mu():
                 """木偶｜4K臻享：与快映同协议的苹果CMS网盘站"""
                 _t5 = time.time()
@@ -34916,6 +35291,7 @@ class Spider(XMFCore):
             _mg_thread = _th.Thread(target=_job_mg)
             _tx_thread = _th.Thread(target=_job_tx)
             _iq_thread = _th.Thread(target=_job_iq)
+            _yf_thread = _th.Thread(target=_job_yf)
             _pd_thread = _th.Thread(target=_job_pd)
             _bl_thread = _th.Thread(target=_job_bl)
             # 网盘优先：百度/夸克这两个任务先起跑，别的线路慢半拍也没关系
@@ -34929,6 +35305,8 @@ class Spider(XMFCore):
             _mu_thread.start()
             _pd_thread.daemon = True
             _pd_thread.start()
+            _yf_thread.daemon = True
+            _yf_thread.start()
             _mg_thread.daemon = True
             _mg_thread.start()
             _tx_thread.daemon = True
@@ -34974,8 +35352,14 @@ class Spider(XMFCore):
                 _pd_thread.join(10.0)
         except Exception:
             pass
+        try:
+            if _yf_thread is not None:
+                _yf_thread.join(12.0)
+        except Exception:
+            pass
         lines = (list(_box.get('xf') or []) + list(_box.get('mg') or []) + list(_box.get('tx') or [])
                  + list(_box.get('pd4') or [])
+                 + list(_box.get('yf') or [])
                  + list(_box.get('iq') or []) + list(_box.get('bl') or [])
                  + list(_box.get('bd') or []))
         # 官方线只留 腾讯 + 芒果TV
@@ -35589,6 +35973,18 @@ class Spider(XMFCore):
             return {'parse': 1, 'jx': 1, 'url': page,
                     'header': {'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
                                              'Chrome/120 Safari/537.36'}}
+        if s.startswith('yfx:'):
+            # 云帧享：token = sid|集序号|ji，站点自建 API（设备注册+广告解锁后直出 m3u8）
+            _raw9 = s.split(':', 1)[1]
+            try:
+                _p10 = _raw9.split('|')
+                _u10 = _yf_play(_p10[0], int(_p10[1]), _p10[2] if len(_p10) > 2 else '')
+                if _u10:
+                    _h10 = {'User-Agent': 'okhttp/4.12.0', 'Referer': _YF_HOST + '/'}
+                    return {'parse': 0, 'jx': 0, 'url': _u10, 'header': _h10}
+            except Exception:
+                pass
+            return {'parse': 0, 'jx': 0, 'url': '', 'msg': '云帧享直链暂取不到，重进一次或换线'}
         if s.startswith('pdx:'):
             # 片帝·专享4K：token@@线路ID 交给片帝自己的解析（m3u8 直链）
             raw = s.split(':', 1)[1]
