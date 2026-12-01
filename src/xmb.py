@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.27'
+        CODE_VERSION = 'xmb-5.28'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -33214,8 +33214,13 @@ def _yf_dev(force=False):
     if not force and _YF_DEV.get('b') and now - _YF_DEV.get('at', 0) < 3600:
         return _YF_DEV
     import hashlib as _hl
-    dc = _YF_DEV.get('dc') or _hl.md5(
-        ('trgfd|' + _YF_PKG + '|fixed-device').encode()).hexdigest()[:16]
+    import os as _os
+    # 设备指纹：不再用固定值（固定指纹被站点判成「看广告」后整台设备只回广告片，
+    # 就是用户遇到的「放不了」）。每次注册（含失败重试）换一个随机指纹。
+    if force or not _YF_DEV.get('dc'):
+        dc = _hl.md5(_os.urandom(16)).hexdigest()[:16]
+    else:
+        dc = _YF_DEV['dc']
     txt = _yf_req('/vc/api/device/isnew', post={
         'packageName': _YF_PKG, 'baoming': _YF_PKG, 'version': _YF_VER,
         'channel': _YF_CH, 'uid': 0, 'modelName': _YF_MODEL, 'isOld000': 0,
