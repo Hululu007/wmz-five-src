@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.74'
+        CODE_VERSION = 'xmb-5.75'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32536,22 +32536,63 @@ def _qk_dlink(pwd_id, fid, ftok):
 
 
 # ---------------- 双星（双芯 / star2.cn）--------------------------------
-_SX_HOSTS = ('https://1.star2.cn', 'https://2.star2.cn', 'https://star2.cn')
+_SX_HOSTS = ('https://1.star2.cn', 'https://star2.cn', 'https://3.star2.cn')
 _SX_CACHE = {}
 _SX_UA = ('Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36')
 
 
-def _sx_get(url, budget=4.0):
-    import requests as _rq
+def _sx_get_http10(url, budget=4.0):
+    """双星前置的 CDN 对 HTTP/1.1 间歇回 503，用裸 socket 走 HTTP/1.0 最稳。"""
+    import socket as _sk, ssl as _ssl
     try:
-        r = _rq.get(url, headers={'User-Agent': _SX_UA, 'Referer': url.split('/search')[0]},
-                    timeout=max(1.5, budget))
-        if r.status_code == 200 and len(r.content) > 200:
-            return r.text or ''
+        u = urllib.parse.urlsplit(url)
+        host = u.hostname or ''
+        port = u.port or 443
+        path = (u.path or '/') + (('?' + u.query) if u.query else '')
+        ip = _sk.gethostbyname(host)
+        s = _sk.create_connection((ip, port), timeout=max(2.0, budget))
+        ctx = _ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = _ssl.CERT_NONE
+        ss = ctx.wrap_socket(s, server_hostname=host)
+        req = ('GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: %s\r\n'
+               'Referer: https://%s/\r\nConnection: close\r\n\r\n') % (path, host, _SX_UA, host)
+        ss.sendall(req.encode('utf-8'))
+        buf = []
+        while True:
+            b = ss.recv(16384)
+            if not b:
+                break
+            buf.append(b)
+        raw = b''.join(buf)
+        head, _, body = raw.partition(b'\r\n\r\n')
+        if b'200' not in head.split(b'\r\n')[0]:
+            return ''
+        if b'chunked' in head.lower():
+            out = []
+            while True:
+                i = body.find(b'\r\n')
+                if i < 0:
+                    break
+                try:
+                    n = int(body[:i].split(b';')[0], 16)
+                except Exception:
+                    break
+                if n == 0:
+                    break
+                out.append(body[i + 2:i + 2 + n])
+                body = body[i + 2 + n + 2:]
+            body = b''.join(out)
+        txt = body.decode('utf-8', 'ignore')
+        return txt if len(txt) > 200 else ''
     except Exception:
-        pass
-    return ''
+        return ''
+
+
+def _sx_get(url, budget=4.0):
+    """双星直接用 HTTP/1.0 裸连接（requests 的 1.1 会被其 CDN 间歇 503）。"""
+    return _sx_get_http10(url, min(5.0, max(2.5, budget)))
 
 
 def _sx_pan_links(txt):
@@ -32623,6 +32664,31 @@ def _sx_detail(url, budget=5.0):
     return ttl, _sx_eps(ttl), _sx_pan_links(body)
 
 
+def _sx_variants(name):
+    """片名收敛成几个能搜到的写法：庆余年第二季 → 庆余年2 / 庆余年"""
+    out = []
+    base = str(name or '').strip()
+    base = re.sub(r'[《》<>]', '', base)
+    if not base:
+        return out
+    cands = [base,
+             re.sub(r'(第[一二三四五六七八九十\d]+季|Season\s*\d+|第[一二三四五六七八九十\d]+部)', '', base).strip(),
+             re.sub(r'(特别版|特别篇|番外|完整版|未删减|国语|粤语|中字|高清|4K)', '', base).strip(),
+             re.sub(r'[（(].*?[）)]', '', base).strip()]
+    for c in cands:
+        c = c.strip()
+        if c and c not in out:
+            out.append(c)
+    # 再加前 4 / 3 个字兜底（“庆余年”这种短名）
+    k = re.sub(r'[\s·:：\-—_、,，.。!！?？]', '', base)
+    for n in (6, 4, 3):
+        if len(k) > n:
+            v = k[:n]
+            if v not in out:
+                out.append(v)
+    return out[:6]
+
+
 def _sx_baidu_shares(name, budget=7.0):
     """双星（star2.cn）搜片名 → 进详情页抓百度分享。返回 [(标签, 链接)]"""
     key = _bd_norm(name)
@@ -32636,11 +32702,19 @@ def _sx_baidu_shares(name, budget=7.0):
     def _work():
         res = []
         dl = time.time() + budget
+        _vars = _sx_variants(name)
         for host in _SX_HOSTS:
             if time.time() > dl:
                 break
-            q = host + '/search/?keyword=' + urllib.parse.quote(name)
-            txt = _sx_get(q, min(5.0, dl - time.time()))
+            txt = ''
+            for _qy in _vars:
+                if time.time() > dl:
+                    break
+                q = host + '/search/?keyword=' + urllib.parse.quote(_qy)
+                txt = _sx_get(q, min(4.0, dl - time.time()))
+                if txt and re.search(r'href="[^"]*\.html"', txt):
+                    break
+                txt = ''
             if not txt:
                 continue
             # 详情页地址形如 /rh/8644.html、/dm/1824.html
@@ -37141,15 +37215,9 @@ class Spider(XMFCore):
                 _nms = _box.get('name') or ''
                 if not _nms:
                     return
-                _box['muou2'] = ('双星·网盘·百度网盘·待登录', '暂无资源$hole:双星')
+                _box['muou2'] = None
                 try:
-                    _ls = _sx_baidu_shares(_nms, 10.0)
-                    if not _ls:
-                        _box['muou2'] = ('双星·网盘·百度网盘·无收录', '暂无资源$hole:双星')
-                        return
-                    _e0 = _ls[0][1] or 0
-                    _box['muou2'] = (('双星·网盘·百度网盘·%d集待登录' % _e0) if _e0
-                                     else '双星·网盘·百度网盘·待登录', '暂无资源$hole:双星')
+                    _ls = _sx_baidu_shares(_nms, 8.0)
                     for _pp, _u1 in _ls[:3]:
                         _e1 = _bd_eps(_u1, 12.0)
                         if _e1:
@@ -37366,6 +37434,7 @@ class Spider(XMFCore):
             _b80_thread = _th.Thread(target=_job_80)
             _qk_thread = _th.Thread(target=_job_qk)
             _bd_thread = _th.Thread(target=_job_bd)
+            _sx_thread = _th.Thread(target=_job_sx)
             _muou_thread = _th.Thread(target=_job_muou)
             _mg_thread = _th.Thread(target=_job_mg)
             _tx_thread = _th.Thread(target=_job_tx)
@@ -37388,6 +37457,8 @@ class Spider(XMFCore):
             # 咕噜 v2 自己就带 优酷/爱奇艺/腾讯视频 线路，这条外部页线不再起跑（避免同名重复）   # 咕噜 4K：走缓存，冷启动只在后台解析
             _bd_thread.daemon = True
             _bd_thread.start()
+            _sx_thread.daemon = True
+            _sx_thread.start()
             _muou_thread.daemon = True
             _muou_thread.start()
             _bl80_thread.daemon = True
@@ -37420,6 +37491,11 @@ class Spider(XMFCore):
         try:
             if _bd_thread is not None:
                 _bd_thread.join(max(0.3, min(self.BD_BUDGET, _DL - time.time())))
+        except Exception:
+            pass
+        try:      # 双星网盘（用户 12-03 要求加回）：等它把百度分享解析成集数
+            if '_sx_thread' in dir() and _sx_thread is not None:
+                _sx_thread.join(max(0.3, min(5.0, _DL + 4.0 - time.time())))
         except Exception:
             pass
         try:
@@ -37538,7 +37614,7 @@ class Spider(XMFCore):
             _mu2 = _box.get('muou2')
             _mu3 = _box.get('muou3')
             _mu4 = _box.get('muou4')
-            if _mu2 and not any(('双星' in x or '快映' in x or '木偶' in x) for x in ff):
+            if _mu2 and not any('双星' in x for x in ff):
                 ff.append(_mu2[0])
                 uu.append(_mu2[1])
             if _mu3 and not any('八零' in x for x in ff):
@@ -37555,8 +37631,8 @@ class Spider(XMFCore):
                     if not any(self._nm(_lf) == self._nm(x) for x in ff):
                         lines.append((_lf, _lu2))
             for f, u in lines:
-                if '双星' in str(f):
-                    continue   # 用户要求：双星换成八零，双星线不再上
+                if False:
+                    pass  # 用户 12-03 要求把双星网盘加回来，这里不再拦
                 if any(k in f for k in self.XF_SKIP) and not ('百度' in f and '网盘' in f):
                     continue   # 稀饭那边只留 4K/云线，网盘一律不上；百度网盘单独加
                 if '爱奇艺' in str(f) and '奇艺' not in str(f) and \
