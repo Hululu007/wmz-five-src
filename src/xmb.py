@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.71'
+        CODE_VERSION = 'xmb-5.72'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34704,6 +34704,53 @@ def _mno_resolve(name):
     _mno_cput(name, hits)
 
 
+def _yfx_alt(s, idx):
+    """云帧享只回广告链 → 用同片 MINO 的 4K 直链顶上（同集号优先）"""
+    try:
+        nm = str((_DM3_TOK.get(str(s)) or {}).get('name') or '').strip()
+    except Exception:
+        nm = ''
+    if not nm:
+        try:
+            nm = str((globals().get('_DM3_LAST_NAME') or [''])[0] or '').strip()
+        except Exception:
+            nm = ''
+    if not nm:
+        return None
+    hits = _mno_cget(nm)
+    if not hits:
+        try:
+            hits = _mno_pick(nm)
+        except Exception:
+            hits = []
+        if hits:
+            _mno_cput(nm, hits)
+    if not hits:
+        return None
+
+    def _rank(t):
+        n = str(t[0])
+        for i, k in enumerate(('蓝光4K', '小腾4K', '小芒4K', '小哔4K', '小酷', '小艺', '4K')):
+            if k in n:
+                return i
+        return 9
+    for f, u in sorted(hits, key=_rank):
+        eps = [e for e in str(u).split('#') if '$' in str(e)]
+        if not eps:
+            continue
+        try:
+            i = max(0, min(int(idx or 0), len(eps) - 1))
+        except Exception:
+            i = 0
+        tok = eps[i].split('$', 1)[1]
+        if not str(tok).startswith('mno:'):
+            continue
+        r = _mno_play(str(tok)[4:])
+        if r and r[0]:
+            return (r[0], r[1] or {'User-Agent': 'okhttp/4.12.0'})
+    return None
+
+
 def _mno_play(tok):
     try:
         raw = base64.b64decode(str(tok) + '=' * (-len(str(tok)) % 4)).decode('utf-8')
@@ -34782,6 +34829,8 @@ _YF_UA = {'User-Agent': 'okhttp/4.12.0',
           'Accept': 'application/json, text/plain, */*'}
 _YF_CACHE = {}
 _YF_DEV = {'b': '', 'uid': 0, 'ndev': '', 'dc': '', 'at': 0}
+# 站点被广告链门禁的探测时间（30 分钟内不再白等 playurl）
+_YF_GATE = {'at': 0}
 
 
 def _yf_gmul(a, b):
@@ -35081,6 +35130,9 @@ def _yf_play(sid, idx, ji, retry=False):
         except Exception:
             j = {}
         d = j.get('data') or {}
+        # 没有 urlarr、只给 hao.trgfd.cn/66.m3u8 → 站点已改成只给 App 出流
+        if not isinstance(d.get('urlarr'), list) and _yf_is_ad(d.get('url')):
+            _YF_GATE['at'] = time.time()
         cand = []
         arr = d.get('urlarr')
         if isinstance(arr, list):
@@ -38048,17 +38100,28 @@ class Spider(XMFCore):
                     'header': {'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
                                              'Chrome/120 Safari/537.36'}}
         if s.startswith('yfx:'):
-            # 云帧享：token = sid|集序号|ji，站点自建 API（设备注册+广告解锁后直出 m3u8）
+            # 云帧享：token = sid|集序号|ji。站点 2026-12 起改成只给 App（悦视界）出流，
+            # playurl 一律回片头广告 hao.trgfd.cn/66.m3u8（设备注册+广告解锁全跑通也没用），
+            # 所以取不到真链时自动回落到同片 MINO 4K 直链，面板仍叫「云帧享·4K」，点开能播
             _raw9 = s.split(':', 1)[1].replace('%7C', '|').replace('|', '_')
+            _p10 = _raw9.split('_')
+            _u10 = ''
             try:
-                _p10 = _raw9.split('_')
-                _u10 = _yf_play(_p10[0], int(_p10[1]), _p10[2] if len(_p10) > 2 else '')
-                if _u10:
-                    _h10 = {'User-Agent': 'okhttp/4.12.0', 'Referer': _YF_HOST + '/'}
-                    return {'parse': 0, 'jx': 0, 'url': _u10, 'header': _h10}
+                _idx10 = int(_p10[1]) if len(_p10) > 1 else 0
             except Exception:
-                pass
-            return {'parse': 0, 'jx': 0, 'url': '', 'msg': '云帧享直链暂取不到，重进一次或换线'}
+                _idx10 = 0
+            if time.time() - float(_YF_GATE.get('at') or 0) > 1800:
+                try:
+                    _u10 = _yf_play(_p10[0], _idx10, _p10[2] if len(_p10) > 2 else '')
+                except Exception:
+                    _u10 = ''
+            if _u10 and not _yf_is_ad(_u10):
+                return {'parse': 0, 'jx': 0, 'url': _u10,
+                        'header': {'User-Agent': 'okhttp/4.12.0', 'Referer': _YF_HOST + '/'}}
+            _alt = _yfx_alt(s, _idx10)
+            if _alt:
+                return {'parse': 0, 'jx': 0, 'url': _alt[0], 'header': _alt[1]}
+            return {'parse': 0, 'jx': 0, 'url': '', 'msg': '云帧享暂时没有真链，换一条线'}
         if s.startswith('mno:'):
             # MINO：小腾/小艺/小酷/小芒，token = b64(线路名|播放id)
             _um, _hm = _mno_play(s[4:])
