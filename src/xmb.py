@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.64'
+        CODE_VERSION = 'xmb-5.65'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -36278,6 +36278,15 @@ def _panel_trim_lines(ff, uu):
         _yc = [i for i, f in enumerate(ff)
                if any(_k in str(f) for _k in ('移动云', '天翼云', '联通云'))]
         for _i0 in reversed(_yc):
+            ff.pop(_i0)
+            uu.pop(_i0)
+    except Exception:
+        pass
+    try:      # 用户 12-02 追加：爱奇艺官方线（奇艺官方/爱奇艺官方）取消；MINO 的小艺线保留
+        _iq0 = [i for i, f in enumerate(ff)
+                if ('奇艺官方' in str(f) or '爱奇艺官方' in str(f))
+                and not str(f).startswith('MINO·')]
+        for _i0 in reversed(_iq0):
             ff.pop(_i0)
             uu.pop(_i0)
     except Exception:
