@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.72'
+        CODE_VERSION = 'xmb-5.73'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -30165,6 +30165,71 @@ import urllib.error
 import html as _html
 
 
+_HOME_CACHE = {'t': 0.0, 'html': '', 'items': None}
+_HOME_LOCK = threading.Lock()
+
+
+def _home_items():
+    """首页 HTML 抓取 + 卡片解析，缓存 240 秒；抓取失败时用旧数据。"""
+    now = time.time()
+    with _HOME_LOCK:
+        if _HOME_CACHE['items'] is not None and now - _HOME_CACHE['t'] < 240:
+            return _HOME_CACHE['items']
+    html = ''
+    try:
+        req = urllib.request.Request('https://www.xmfyy.com/',
+                                     headers={'User-Agent': _HOME_UA,
+                                              'Accept-Language': 'zh-CN,zh;q=0.9'})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            html = r.read().decode('utf-8', 'ignore')
+    except Exception:
+        html = ''
+    if not html:
+        return _HOME_CACHE['items'] if _HOME_CACHE['items'] is not None else []
+    items = _home_parse(html)
+    if not items:
+        return _HOME_CACHE['items'] if _HOME_CACHE['items'] is not None else []
+    with _HOME_LOCK:
+        _HOME_CACHE.update({'t': now, 'html': html, 'items': items})
+    return items
+
+
+def _home_parse(html):
+    items, seen = [], set()
+    for m in re.finditer(r'href="/detail/(\d+)\.html"', html):
+        vid = m.group(1)
+        if vid in seen:
+            continue
+        seen.add(vid)
+        chunk = html[m.start():m.start() + 1600]
+        pic = ''
+        pm = re.search(r'<img[^>]+src="(https?://[^"]+)"', chunk)
+        if pm:
+            pic = pm.group(1)
+        title = ''
+        tm = re.search(r'class="vod-title[^"]*"[^>]*>([^<]+)<', chunk)
+        if not tm:
+            tm = re.search(r'class="search-item-title[^"]*"[^>]*>([^<]+)<', chunk)
+        if tm:
+            title = _html.unescape(re.sub(r'<[^>]+>', '', tm.group(1))).strip()
+        if not title and pm:
+            am = re.search(r'alt="([^"]+?)(?:封面图片|海报)?"', chunk)
+            if am:
+                title = _html.unescape(am.group(1)).strip()
+        if not title:
+            continue
+        rm = re.search(r'class="vod-remark[^"]*"[^>]*>([^<]+)<', chunk)
+        items.append({'vod_id': vid, 'vod_name': title, 'vod_pic': pic,
+                      'vod_remark': _html.unescape(rm.group(1)).strip() if rm else ''})
+        if len(items) >= 60:
+            break
+    return items
+
+
+_HOME_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+            '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
+
+
 class XMFCore:
     def __init__(self):
         self.host = 'https://www.xmfyy.com'
@@ -30358,16 +30423,12 @@ class XMFCore:
 
     def homeContent(self, filter):
         classes = [{'type_id': tid, 'type_name': name} for name, tid in self.classes]
-        items = []
-        try:
-            html = self._fetch(self.host + '/')
-            items = self._parse_cards(html)
-        except Exception:
-            items = []
-        return {'class': classes, 'list': items, 'filters': self._filters()}
+        return {'class': classes, 'list': _home_items(), 'filters': self._filters()}
 
     def homeVideoContent(self):
-        return {'list': []}
+        # 12-02 晚：原来固定返回空，壳首屏要靠分类页再拉一次，看起来「首页加载慢」；
+        # 改成和 homeContent 共用同一份缓存（首页 HTML 只抓一次，240 秒内复用）
+        return {'list': _home_items()[:24]}
 
     def categoryContent(self, tid, pg, filter, extend):
         pg = int(pg) if str(pg).isdigit() else 1
@@ -36668,6 +36729,12 @@ class Spider(XMFCore):
             self._ext = {}
         try:
             XMFCore.init(self, extend or '')
+        except Exception:
+            pass
+        # 首屏预热：init 时后台抓一次首页，壳拿到 home 之前就备好（失败无所谓）
+        try:
+            _w = threading.Thread(target=_home_items, daemon=True)
+            _w.start()
         except Exception:
             pass
         if self._xf is not None:
