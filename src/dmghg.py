@@ -383,18 +383,33 @@ def _gh_resolve_wrap(source):
     return got
 
 
-def _gh_play(value):
-    token = str(value or "")
-    if token.startswith("gh:"):
-        token = token[3:]
-    try:
-        payload = _gh_b64d(token)
-    except Exception:
-        return {"parse": 0, "jx": 0, "url": ""}
+def _gh_fix_scheme(u):
+    """共和的点播 CDN 只吃 http，https 会 503；这里强制降回 http。"""
+    u = str(u or "").strip()
+    if u.startswith("https://") and ("hzhcbkj.cn" in u or "yximgs.com" in u or "cenmo.fun" in u):
+        u = "http://" + u[8:]
+    return u
+
+
+def _gh_part_guesses(part):
+    base = str(part or "").strip()
+    out = []
+    if base:
+        out.append(base)
+    n = re.search(r'\d+', base)
+    if n:
+        k = int(n.group())
+        for v in ("%d" % k, "%02d" % k, "第%02d集" % k, "第%d集" % k, "第%02d" % k, "第%d" % k):
+            if v not in out:
+                out.append(v)
+    return out[:5]
+
+
+def _gh_play_once(payload, part):
     data = _gh_api("/pc/video/play", {
         "id": str(payload.get("id", "")),
         "play": str(payload.get("play", "")),
-        "part": str(payload.get("part", "")),
+        "part": str(part),
     })
     items = data.get("list") if isinstance(data, dict) else data
     if not isinstance(items, list):
@@ -409,23 +424,45 @@ def _gh_play(value):
             continue
         if source.startswith("http"):
             names.append(name or "默认")
-            urls.append(source)
+            urls.append(_gh_fix_scheme(source))
         elif "wrap_md5_id" in str(it.get("parse") or "") or source.startswith("new-"):
             for nm, u in _gh_resolve_wrap(source):
                 names.append(_gh_clean((name + " " + nm).strip()) or "默认")
-                urls.append(u)
-    if not urls:
-        return {"parse": 0, "jx": 0, "url": "", "msg": "共和这条线路没出流，换一条试试"}
+                urls.append(_gh_fix_scheme(u))
+    return names, urls
+
+
+def _gh_pack(names, urls):
     if len(urls) == 1:
-        return {"parse": 0, "jx": 0, "url": urls[0], "header": {"User-Agent": GH_UA}}
+        return {"parse": 0, "jx": 0, "url": urls[0],
+                "header": {"User-Agent": GH_UA, "Referer": GH_HOST + "/"}}
     mixed = []
     for i in range(len(urls)):
         mixed.append(names[i] or ("线路%d" % (i + 1)))
         mixed.append(urls[i])
-    return {"parse": 0, "jx": 0, "url": mixed, "header": {"User-Agent": GH_UA}}
+    return {"parse": 0, "jx": 0, "url": mixed,
+            "header": {"User-Agent": GH_UA, "Referer": GH_HOST + "/"}}
 
 
-
+def _gh_play(value):
+    token = str(value or "")
+    if token.startswith("gh:"):
+        token = token[3:]
+    try:
+        payload = _gh_b64d(token)
+    except Exception:
+        return {"parse": 0, "jx": 0, "url": ""}
+    first_names, first_urls = _gh_play_once(payload, payload.get("part", ""))
+    if first_urls:
+        return _gh_pack(first_names, first_urls)
+    for part in _gh_part_guesses(payload.get("part", ""))[:2]:
+        try:
+            nm, us = _gh_play_once(payload, part)
+        except Exception:
+            nm, us = [], []
+        if us:
+            return _gh_pack(nm, us)
+    return {"parse": 0, "jx": 0, "url": "", "msg": "共和这条线路没出流，换一条试试"}
 
 
 # ---------------- 弹幕（第三方库，跟源里同一套 dm3 接口） ----------------
@@ -463,9 +500,10 @@ def _gh_dm3_series(name):
         req = urllib.request.Request(
             base + '/api/v2/search/episodes?anime=' + quote(str(name)),
             headers={'User-Agent': GH_UA, 'Accept': 'application/json'})
-        with urllib.request.urlopen(req, timeout=8) as r:
+        with urllib.request.urlopen(req, timeout=3) as r:
             js = json.loads(r.read().decode('utf-8', 'ignore'))
     except Exception:
+        _GH_DM_C[key] = {'ts': time.time(), 'base': '', 'by': {}}
         return {}
     animes = js.get('animes') or []
     best = None
@@ -534,6 +572,29 @@ def _gh_dm_url(name, ep):
     if not eid:
         return ''
     return '%s/api/v2/comment/%s?withRelated=true&format=xml' % (d['base'], eid)
+
+
+_GH_DM_URL_C = {}
+
+
+def _gh_dm_cached(name, ep):
+    """只读缓存：命中就秒回，没命中立刻返回空，让后台线程补齐，绝不拖慢开播。"""
+    k = (_gh_key(name), int(ep or 1))
+    v = _GH_DM_URL_C.get(k)
+    if not v:
+        return ''
+    if time.time() - v[0] > 1800:
+        _GH_DM_URL_C.pop(k, None)
+        return ''
+    return v[1]
+
+
+def _gh_dm_warm(name, ep):
+    try:
+        u = _gh_dm_url(name, ep)
+        _GH_DM_URL_C[(_gh_key(name), int(ep or 1))] = (time.time(), u or '')
+    except Exception:
+        pass
 
 
 def _gh_dm_push(u):
@@ -639,7 +700,12 @@ class Spider(BaseSpider):
             payload = _gh_b64d(token)
             nm = str(payload.get('name') or '')
             ep = _gh_epno(payload.get('part') or flag) or 1
-            u = _gh_dm_url(nm, ep)
+            u = _gh_dm_cached(nm, ep)
+            if not u:
+                try:
+                    threading.Thread(target=_gh_dm_warm, args=(nm, ep), daemon=True).start()
+                except Exception:
+                    pass
             if u and res.get('url'):
                 res['danmaku'] = [{'name': '共和·第三方弹幕', 'url': u}]
                 res['danmu'] = u
