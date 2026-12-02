@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.62'
+        CODE_VERSION = 'xmb-5.63'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34682,8 +34682,8 @@ def _mno_pick(name):
             if not any(k in lab for k in _MNO_KEEP):
                 continue
             eps = [e for e in str(u).split('#') if '$' in str(e)]
-            if len(eps) < 8:
-                continue
+            if not eps:
+                continue       # 电影/单片只有 1 集也要收（用户 12-02 反馈电影面板没有小腾等）
             got = []
             for i, e in enumerate(eps):
                 _lb, _tk = str(e).split('$', 1)
