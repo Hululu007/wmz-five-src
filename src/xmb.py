@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.75'
+        CODE_VERSION = 'xmb-5.76'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -32759,6 +32759,43 @@ def _sx_baidu_shares(name, budget=7.0):
     return v
 
 
+_SX_LINE_CACHE = {}
+
+
+def _sx_line(name, budget=6.0):
+    """双星 → 百度分享 → 集数，带缓存。缓存命中直接返回，保证面板稳定出现。"""
+    nm = str(name or '').strip()
+    key = _bd_norm(nm)
+    if not key:
+        return None
+    hit = _SX_LINE_CACHE.get(key)
+    if hit:
+        _ttl = 1800 if hit[1] else 120
+        if time.time() - hit[0] < _ttl:
+            return (hit[1], hit[2]) if hit[1] else None
+    t0 = time.time()
+    try:
+        _ls = _sx_baidu_shares(nm, min(4.5, budget))
+    except Exception:
+        _ls = []
+    for _pp, _u1 in (_ls or [])[:2]:
+        left = budget - (time.time() - t0)
+        if left < 2.0:
+            break
+        try:
+            _e1 = _bd_eps(_u1, max(3.0, left))
+        except Exception:
+            _e1 = ''
+        if not _e1:
+            continue
+        _n1 = _e1.count('#') + 1
+        _lab = '双星·网盘·百度网盘·%d集' % _n1
+        _SX_LINE_CACHE[key] = (time.time(), _lab, _e1)
+        return (_lab, _e1)
+    _SX_LINE_CACHE[key] = (time.time(), '', '')
+    return None
+
+
 def _bd_auto_eps(name, budget=12.0):
     """盘基地给的一堆百度分享里挑能打开的：先让百度返回分享页头(uk/shareid)，
     拿得到才列目录，列得出集数才用；全程有预算，超时就放弃不拖详情。"""
@@ -36452,6 +36489,11 @@ def _dmx_attach(kind, page):
 
 
 def _panel_trim_lines(ff, uu):
+    try:
+        for _i9 in range(len(ff)):
+            ff[_i9] = re.sub(r'\(少于官方\d+集\)', '', str(ff[_i9] or ''))
+    except Exception:
+        pass
     """面板线路收敛（用户要求）：官方线全留、网盘全留、芒果TV4K 必留、
     运营商云（移动/联通/天翼/电信/华为）每家留一条、「其他 4K」优选出 2 条（必须 4K），
     1080 最多 3 条。返回裁剪后的 (ff, uu)。"""
@@ -37215,16 +37257,7 @@ class Spider(XMFCore):
                 _nms = _box.get('name') or ''
                 if not _nms:
                     return
-                _box['muou2'] = None
-                try:
-                    _ls = _sx_baidu_shares(_nms, 8.0)
-                    for _pp, _u1 in _ls[:3]:
-                        _e1 = _bd_eps(_u1, 12.0)
-                        if _e1:
-                            _box['muou2'] = ('双星·网盘·百度网盘·%d集' % _e1.count('#'), _e1)
-                            return
-                except Exception:
-                    pass
+                _box['muou2'] = _sx_line(_nms)
 
             def _job_ky():
                 """快映（网盘分享站）：用户已要求撤掉，任务空转，不再抓取"""
@@ -37612,6 +37645,11 @@ class Spider(XMFCore):
                     pass
             _mu = _box.get('muou')
             _mu2 = _box.get('muou2')
+            if not _mu2:      # 线程没赶上就自己算一次（有缓存，第二次秒出）
+                try:
+                    _mu2 = _sx_line(_box.get('name') or '')
+                except Exception:
+                    _mu2 = None
             _mu3 = _box.get('muou3')
             _mu4 = _box.get('muou4')
             if _mu2 and not any('双星' in x for x in ff):
