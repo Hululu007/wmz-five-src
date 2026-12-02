@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.65'
+        CODE_VERSION = 'xmb-5.66'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -36278,6 +36278,15 @@ def _panel_trim_lines(ff, uu):
         _yc = [i for i, f in enumerate(ff)
                if any(_k in str(f) for _k in ('移动云', '天翼云', '联通云'))]
         for _i0 in reversed(_yc):
+            ff.pop(_i0)
+            uu.pop(_i0)
+    except Exception:
+        pass
+    try:      # 用户 12-02 追加：腾讯官方（腾讯官方线路）与 芒果TV 全部删掉；MINO 的小腾/小芒线保留
+        _tx0 = [i for i, f in enumerate(ff)
+                if ('腾讯官方' in str(f) or '芒果TV' in str(f) or '芒果' in str(f))
+                and not str(f).startswith('MINO·')]
+        for _i0 in reversed(_tx0):
             ff.pop(_i0)
             uu.pop(_i0)
     except Exception:
