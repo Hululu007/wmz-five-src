@@ -1,19 +1,22 @@
 # -*- coding: utf-8 -*-
-# 小蜜蜂·壳入口（远端 gz 包）：网络拉 GitHub 卡的时候，只传 ~490KB 压缩体再本地解压
-# 真正代码在 src/xmb.py.gz，改代码只推那个，这个壳基本不用动
+# 小蜜蜂·壳入口：代码体放国内 CDN（先 aka，再 GitHub 兜底），只传 ~490KB 的 gz
+# 改代码只需重推 xmb.py.gz 并改下面 _AKA 这一行
 import gzip
 import urllib.request
 
+_AKA = 'https://aka.doubaocdn.com/s/XXxMisrkZd'
 _RAW = 'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/xmb.py.gz'
-_MIRRORS = ('https://gh-proxy.com/', 'https://wget.la/', '')
-_Q = '?f=xmb.py.gz&r=644&k=644i'
+_FALLBACK = ('https://gh-proxy.com/', 'https://wget.la/', '')
+
+_URLS = [_AKA]
+for _m in _FALLBACK:
+    _URLS.append((_m + _RAW if _m else _RAW) + '?f=xmb.py.gz&r=645&k=645j')
 
 _CODE = ''
-for _m in _MIRRORS:
-    _u = (_m + _RAW if _m else _RAW) + _Q
+for _u in _URLS:
     try:
         _req = urllib.request.Request(_u, headers={'User-Agent': 'okhttp/3.12.0'})
-        with urllib.request.urlopen(_req, timeout=14) as _r:
+        with urllib.request.urlopen(_req, timeout=12) as _r:
             _raw = _r.read()
         if _raw[:2] == b'\x1f\x8b':
             _raw = gzip.decompress(_raw)
