@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.68'
+        CODE_VERSION = 'xmb-5.69'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -37665,10 +37665,17 @@ class Spider(XMFCore):
                 try:
                     _ff0 = str(vod.get('vod_play_from') or '').split('$$$')
                     _uu0 = str(vod.get('vod_play_url') or '').split('$$$')
-                    # 只留咕噜4K/旋风VIP，其它咕噜线一律不显示
+                    # 只留咕噜4K/旋风VIP；这部剧没有这两条时退回「最多 2 条咕噜」兜底
+                    # （否则好不容易在 _panel_trim_lines 里补的咕噜线会被这里再删光）
+                    _g0 = [x for x in _ff0 if str(x).startswith('咕噜·')]
+                    _gp0 = [x for x in _g0
+                            if any(k in str(x) for k in ('咕噜4K', '旋风VIP'))]
+                    if not _gp0:
+                        _gp0 = sorted(_g0, key=lambda x: (
+                            0 if '4K' in str(x).upper() else 1,
+                            '优酷' not in str(x), str(x))) [:2]
                     _ff0 = [x for x in _ff0
-                            if not (str(x).startswith('咕噜·')
-                                    and not any(k in str(x) for k in ('咕噜4K', '旋风VIP')))]
+                            if not (str(x).startswith('咕噜·') and x not in _gp0)]
                     # 重新对齐剧集串
                     _uu0 = [u for f, u in zip(str(vod.get('vod_play_from') or '').split('$$$'),
                                               str(vod.get('vod_play_url') or '').split('$$$'))
