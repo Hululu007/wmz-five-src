@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.69'
+        CODE_VERSION = 'xmb-5.70'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34612,7 +34612,8 @@ _MNO_CLI = None
 _MNO_LOCK = threading.Lock()
 _MNO_CACHE = {}
 _MNO_CACHE_LOCK = threading.Lock()
-_MNO_KEEP = ('小腾', '小艺', '小酷', '小芒', '小哔')
+# 12-02 晚：用户要 MINO 的 蓝光4K（含纯 4K 那条）
+_MNO_KEEP = ('小腾', '小艺', '小酷', '小芒', '小哔', '蓝光4K', '4K')
 _MNO_TTL = 6 * 3600
 
 
@@ -36500,7 +36501,7 @@ def _panel_trim_lines(ff, uu):
         # MINO 平台线（小腾/小艺/小酷/小芒）：用户点名要的，最多 4 条，放官方线后面
         _mno_lines = [(f, u) for f, u in zip(ff, uu)
                       if str(f).startswith('MINO·') and f not in _seen_nm]
-        for _fm, _um in _mno_lines[:6]:
+        for _fm, _um in _mno_lines[:8]:
             if _fm in _seen_nm:
                 continue
             _seen_nm.add(_fm)
