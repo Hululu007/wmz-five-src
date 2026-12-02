@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.67'
+        CODE_VERSION = 'xmb-5.68'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -36275,8 +36275,9 @@ def _panel_trim_lines(ff, uu):
     except Exception:
         pass
     try:      # 用户 12-02 要求：移动云/天翼云/联通云 三条先删掉（实测播放卡）
+        # 12-02 晚：用户又要回 移动云，只删 天翼云/联通云
         _yc = [i for i, f in enumerate(ff)
-               if any(_k in str(f) for _k in ('移动云', '天翼云', '联通云'))]
+               if any(_k in str(f) for _k in ('天翼云', '联通云'))]
         for _i0 in reversed(_yc):
             ff.pop(_i0)
             uu.pop(_i0)
