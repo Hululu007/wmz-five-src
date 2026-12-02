@@ -432,8 +432,128 @@ def _gh_play_once(payload, part):
     return names, urls
 
 
+_GH_PX = {"port": 0, "srv": None, "lock": threading.Lock()}
+
+
+def _gh_px_b64(u):
+    return base64.urlsafe_b64encode(str(u).encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _gh_px_unb64(t):
+    t = str(t or "") + "=" * (-len(t) % 4)
+    return base64.urlsafe_b64decode(t.encode("ascii")).decode("utf-8")
+
+
+def _gh_px_fetch(u, timeout=12, headers=None):
+    h = {"User-Agent": GH_UA, "Accept": "*/*"}
+    if headers:
+        h.update(headers)
+    req = urllib.request.Request(u, headers=h)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def _gh_px_start():
+    """起一个 127.0.0.1 上的小代理：把 http 的 m3u8 和伪装成 .pdf 的分片
+    在本地转成干净的 HLS 再喂给播放器（安卓只放行 127.0.0.1 的明文）。"""
+    with _GH_PX["lock"]:
+        if _GH_PX["srv"] is not None:
+            return _GH_PX["port"]
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class _H(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code, body=b"", ctype="application/octet-stream", extra=None):
+                try:
+                    self.send_response(code)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    for k, v in (extra or {}).items():
+                        self.send_header(k, v)
+                    self.end_headers()
+                    if self.command != "HEAD":
+                        self.wfile.write(body)
+                except Exception:
+                    pass
+
+            def do_HEAD(self):
+                self.do_GET()
+
+            def do_GET(self):
+                try:
+                    path = self.path.split("?")[0]
+                    if path.startswith("/p/"):
+                        src = _gh_px_unb64(path[3:].replace(".m3u8", ""))
+                    elif path.startswith("/s/"):
+                        src = _gh_px_unb64(path[3:])
+                    else:
+                        return self._send(404)
+                except Exception:
+                    return self._send(400)
+                try:
+                    r = _gh_px_fetch(src, timeout=15)
+                    body = r.read()
+                except Exception:
+                    return self._send(502)
+                if path.startswith("/s/"):
+                    return self._send(200, body, "video/mp2t")
+                text = body.decode("utf-8", "ignore")
+                out = []
+                for ln in text.splitlines():
+                    t = ln.strip()
+                    if not t:
+                        out.append(ln)
+                        continue
+                    if t.startswith("#"):
+                        m = re.search(r'URI="([^"]+)"', t)
+                        if m:
+                            u = m.group(1)
+                            if u.startswith("http"):
+                                t = t.replace(u, "/s/" + _gh_px_b64(u))
+                        out.append(t)
+                        continue
+                    if t.startswith("http"):
+                        out.append("/s/" + _gh_px_b64(t))
+                    else:
+                        out.append(t)
+                return self._send(200, "\n".join(out).encode("utf-8"),
+                                  "application/vnd.apple.mpegurl")
+
+        for port in range(39990, 40090):
+            try:
+                srv = ThreadingHTTPServer(("127.0.0.1", port), _H)
+                srv.daemon_threads = True
+                threading.Thread(target=srv.serve_forever, daemon=True).start()
+                _GH_PX["srv"] = srv
+                _GH_PX["port"] = port
+                return port
+            except Exception:
+                continue
+        return 0
+
+
+def _gh_px_url(u):
+    try:
+        port = _gh_px_start()
+        if not port:
+            return ""
+        return "http://127.0.0.1:%d/p/%s.m3u8" % (port, _gh_px_b64(u))
+    except Exception:
+        return ""
+
+
 def _gh_pack(names, urls):
+    urls = [str(u) for u in urls]
     if len(urls) == 1:
+        px = _gh_px_url(urls[0]) if urls[0].startswith("http") else ""
+        if px:
+            mixed = ["1080P", px, "1080P·直链", urls[0]]
+            return {"parse": 0, "jx": 0, "url": mixed,
+                    "header": {"User-Agent": GH_UA}}
         return {"parse": 0, "jx": 0, "url": urls[0],
                 "header": {"User-Agent": GH_UA, "Referer": GH_HOST + "/"}}
     mixed = []
