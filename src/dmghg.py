@@ -197,6 +197,44 @@ def _gh_search(key, page=1):
     return out
 
 
+def _gh_card(it):
+    vid = str(it.get("id", "") or "").strip()
+    name = _gh_clean(it.get("name"))
+    if not vid or not name:
+        return None
+    return {
+        "vod_id": "gh:" + vid,
+        "vod_name": name,
+        "vod_pic": it.get("pic") or "",
+        "vod_remarks": ("共和动漫 · " + _gh_clean(it.get("continu"))) if _gh_clean(it.get("continu")) else "共和动漫",
+        "vod_year": str(it.get("year") or ""),
+        "type_name": "动漫",
+    }
+
+
+def _gh_list(page=1, limit=24):
+    """/pc/video/list：全站 7000+ 部，limit 上限 24，按页翻"""
+    try:
+        page = max(1, int(page or 1))
+    except Exception:
+        page = 1
+    data = _gh_api("/pc/video/list", {"page": str(page), "limit": str(limit)})
+    items = data.get("items") if isinstance(data, dict) else []
+    out = []
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        c = _gh_card(it)
+        if c:
+            out.append(c)
+    total = 0
+    try:
+        total = int(data.get("total") or 0)
+    except Exception:
+        total = 0
+    return out, total
+
+
 def _gh_detail(vid):
     vid = str(vid or "").strip()
     if not vid:
@@ -529,21 +567,34 @@ class Spider(BaseSpider):
         try:
             if not _sources_on():
                 return {"class": []}
-            return {"class": [{"type_id": "1", "type_name": "动漫"}]}
+            return {"class": [{"type_id": "1", "type_name": "全部动漫"},
+                              {"type_id": "2", "type_name": "最新更新"}]}
         except Exception:
             return {"class": []}
 
     def categoryContent(self, tid, pg, filter, extend):
-        # 这站接口没有分类列表（只有 /pc/video/search、detail、play），
-        # 分类页一律返回空，但不抛异常——抛异常壳会直接判“加载失败”。
+        # /pc/video/list 是全站列表（7000+ 部，每页最多 24），现在用它填分类页
         try:
-            return {"list": [], "page": int(pg or 1), "pagecount": 0,
-                    "limit": 24, "total": 0}
+            page = int(pg or 1)
         except Exception:
-            return {"list": [], "page": 1, "pagecount": 0, "limit": 24, "total": 0}
+            page = 1
+        if not _sources_on():
+            return {"list": [], "page": page, "pagecount": 0, "limit": 24, "total": 0}
+        try:
+            lst, total = _gh_list(page, 24)
+        except Exception:
+            lst, total = [], 0
+        pc = (total + 23) // 24 if total else (page if lst else 0)
+        return {"list": lst, "page": page, "pagecount": pc, "limit": 24, "total": total}
 
     def homeVideoContent(self):
-        return {"list": []}
+        if not _sources_on():
+            return {"list": []}
+        try:
+            lst, _t = _gh_list(1, 24)
+            return {"list": lst}
+        except Exception:
+            return {"list": []}
 
     def getName(self):
         return "共和动漫"

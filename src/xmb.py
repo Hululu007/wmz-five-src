@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.73'
+        CODE_VERSION = 'xmb-5.74'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -36393,6 +36393,13 @@ def _panel_trim_lines(ff, uu):
         _yc = [i for i, f in enumerate(ff)
                if any(_k in str(f) for _k in ('天翼云', '联通云'))]
         for _i0 in reversed(_yc):
+            ff.pop(_i0)
+            uu.pop(_i0)
+    except Exception:
+        pass
+    try:      # 用户 12-02 深夜：优酷官方·1080P·嗅探（酷官方嗅探那条）删掉
+        _yk0 = [i for i, f in enumerate(ff) if '优酷官方' in str(f)]
+        for _i0 in reversed(_yk0):
             ff.pop(_i0)
             uu.pop(_i0)
     except Exception:
