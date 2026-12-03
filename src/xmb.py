@@ -575,7 +575,7 @@ try:
 """
 
         # ==================== 版本（必须放在最前：被聚合代码在模块级引用） ====
-        CODE_VERSION = 'xmb-5.76'
+        CODE_VERSION = 'xmb-5.77'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
 
         # ======================================================================
@@ -34860,7 +34860,7 @@ def _mno_pick(name):
             got = []
             for i, e in enumerate(eps):
                 _lb, _tk = str(e).split('$', 1)
-                _pay = '%s|%s' % (lab, _tk)
+                _pay = '%s|%s|%s|%d' % (lab, _tk, k0, i)
                 got.append('%s$mno:%s' % (_lb or ('第%d集' % (i + 1)),
                                           base64.b64encode(_pay.encode('utf-8')).decode().rstrip('=')))
             out.append(('MINO·%s·%d集·v5' % (lab, len(eps)), '#'.join(got)))
@@ -34923,15 +34923,69 @@ def _yfx_alt(s, idx):
     return None
 
 
+def _mno_url_ok(u, timeout=6):
+    """MINO 的 小艺/小酷 经常回付费墙（402）或空壳页，探一下才算数。"""
+    try:
+        u = str(u or '')
+        if not u.startswith('http'):
+            return False
+        if any(x in u for x in ('kfhhw.com', 'svip.', 'pay.', 'vip.')):
+            return False
+        req = urllib.request.Request(u, headers={'User-Agent': 'okhttp/4.12.0',
+                                                 'Range': 'bytes=0-255'})
+        r = urllib.request.urlopen(req, timeout=timeout)
+        code = getattr(r, 'status', 200) or 200
+        ct = str(r.headers.get('Content-Type') or '').lower()
+        b = r.read(160)
+        if code not in (200, 206):
+            return False
+        if 'text/html' in ct:
+            return False
+        return bool(b) and (('video' in ct) or ('octet-stream' in ct) or
+                            ('mpegurl' in ct) or b[:3] == b'ID3' or b[:1] == b'G' or
+                            b[:4] == b'\x00\x00\x00\x18' or b[:4] == b'\x00\x00\x00\x20')
+    except Exception:
+        return False
+
+
 def _mno_play(tok):
     try:
         raw = base64.b64decode(str(tok) + '=' * (-len(str(tok)) % 4)).decode('utf-8')
-        lab, _, pid = raw.partition('|')
+        parts = raw.split('|')
+        lab = parts[0] if parts else ''
+        pid = parts[1] if len(parts) > 1 else ''
+        name = parts[2] if len(parts) > 2 else ''
+        try:
+            idx = int(parts[3]) if len(parts) > 3 else 0
+        except Exception:
+            idx = 0
         cl = _mno_client()
         r = cl.playerContent(lab, pid, None) or {}
         u = str(r.get('url') or '')
-        if u:
+        if u and _mno_url_ok(u):
             return u, (r.get('header') or {})
+        # 小艺/小酷 出付费墙或死链 → 换同片的 小腾4K/蓝光4K/小芒 等同集顶上
+        if name:
+            for _f2, _u2 in _mno_pick(name):
+                if str(lab) in _f2:
+                    continue
+                _eps2 = [e for e in str(_u2).split('#') if '$' in str(e)]
+                if not _eps2:
+                    continue
+                _i2 = max(0, min(idx, len(_eps2) - 1))
+                _t2 = _eps2[_i2].split('$', 1)[1]
+                if not str(_t2).startswith('mno:'):
+                    continue
+                try:
+                    _raw2 = base64.b64decode(str(_t2)[4:] + '=' * (-len(str(_t2)[4:]) % 4)).decode('utf-8')
+                    _p2 = _raw2.split('|')
+                    _l2, _id2 = _p2[0], _p2[1]
+                    _r2 = cl.playerContent(_l2, _id2, None) or {}
+                    _u3 = str(_r2.get('url') or '')
+                    if _u3 and _mno_url_ok(_u3):
+                        return _u3, (_r2.get('header') or {})
+                except Exception:
+                    continue
     except Exception:
         pass
     return '', {}
