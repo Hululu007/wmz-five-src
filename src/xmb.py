@@ -573,7 +573,7 @@ try:
 """
         \
 \
-        CODE_VERSION = 'xmb-5.86'
+        CODE_VERSION = 'xmb-5.87'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
         \
 \
@@ -32277,6 +32277,114 @@ def _yf_search(name, budget=9.0):
     if out:
         _yf_disk_save()
     return out
+_YF_IDX = {'items': None, 'at': 0.0, 'building': False}
+def _yf_idx_path():
+    try:
+        import tempfile
+        return os.path.join(tempfile.gettempdir(), 'xmb_yf_index.json')
+    except Exception:
+        return ''
+def _yf_idx_load():
+    if _YF_IDX['items'] is not None:
+        return _YF_IDX['items']
+    _YF_IDX['items'] = {}
+    try:
+        p = _yf_idx_path()
+        if p and os.path.exists(p):
+            js = json.load(open(p, encoding='utf-8'))
+            if time.time() - float(js.get('t') or 0) < 86400 * 3:
+                _YF_IDX['items'] = js.get('items') or {}
+                _YF_IDX['at'] = float(js.get('t') or 0)
+    except Exception:
+        pass
+    return _YF_IDX['items']
+def _yf_idx_save():
+    try:
+        p = _yf_idx_path()
+        if p:
+            json.dump({'t': time.time(), 'items': _YF_IDX['items']},
+                      open(p, 'w', encoding='utf-8'), ensure_ascii=False)
+    except Exception:
+        pass
+def _yf_idx_build():
+    """站点 /vc/ 接口 502 时，用常年可用的分类缓存页拼一份片名→id 索引。"""
+    if _YF_IDX['building']:
+        return
+    _YF_IDX['building'] = True
+    items = dict(_YF_IDX.get('items') or {})
+    lk = threading.Lock()
+    def _one(t, sort, pg):
+        u = '%s/cache/zhaopian/%s/%s/%s/%s/%s/%d.json' % (
+            _YF_HOST, quote(t), quote('全部'), quote('全部'), quote('全部'), quote(sort), pg)
+        try:
+            r = requests.get(u, headers=_YF_UA, timeout=7)
+            if r.status_code != 200:
+                time.sleep(0.3)
+                r = requests.get(u, headers=_YF_UA, timeout=7)
+            if r.status_code != 200:
+                return False
+            js = json.loads(_yf_dec(r.text) or '[]')
+        except Exception:
+            return False
+        got = {}
+        for it in (js or []):
+            if isinstance(it, dict) and it.get('videoId'):
+                k = _title_norm(it.get('videoName'))
+                if k:
+                    got[k] = {'id': str(it['videoId']),
+                              'name': str(it.get('videoName') or ''),
+                              'pic': str(it.get('fengmiantu') or '')}
+        if got:
+            with lk:
+                items.update(got)
+                _YF_IDX['items'] = items
+                _YF_IDX['at'] = time.time()
+        return True
+    def _job():
+        try:
+            import concurrent.futures as _cf
+            tasks = [('剧集', so, pg) for so in ('最新', '最热', '评分') for pg in range(1, 9)]
+            tasks += [(t, '最新', pg) for t in ('电影', '短剧', '动漫') for pg in range(1, 6)]
+            with _cf.ThreadPoolExecutor(max_workers=4) as ex:
+                futs = [ex.submit(_one, *a) for a in tasks]
+                for f in _cf.as_completed(futs):
+                    pass
+            _YF_IDX['items'] = items
+            _YF_IDX['at'] = time.time()
+            _yf_idx_save()
+        finally:
+            _YF_IDX['building'] = False
+    try:
+        threading.Thread(target=_job, daemon=True).start()
+    except Exception:
+        _YF_IDX['building'] = False
+def _yf_idx_get(nm, wait=6.0):
+    key = _title_norm(nm)
+    if not key:
+        return None
+    _yf_idx_load()
+    it = (_YF_IDX['items'] or {}).get(key)
+    if it:
+        return it
+    if not _YF_IDX['building'] and (not _YF_IDX['items'] or\
+            time.time() - float(_YF_IDX['at'] or 0) > 3600):
+        _yf_idx_build()
+    dl = time.time() + wait
+    while time.time() < dl and _YF_IDX['building']:
+        time.sleep(0.2)
+        it = (_YF_IDX['items'] or {}).get(key)
+        if it:
+            return it
+    it = (_YF_IDX['items'] or {}).get(key)
+    if it:
+        return it
+    best = None
+    for k, v in (_YF_IDX['items'] or {}).items():
+        if key in k or k in key:
+            sc = 60 + min(len(k), len(key))
+            if best is None or sc > best[0]:
+                best = (sc, v)
+    return best[1] if best else None
 _YF_SCAN = {}
 def _yf_scan(nm):
     """搜索接口 502 时，从首页/分类缓存里按名字找（这些缓存文件常年可用）。"""
@@ -32348,7 +32456,7 @@ def _yf_pick(name):
                     return x
             break
     if not cands:
-        return _yf_scan(nm)
+        return _yf_scan(nm) or _yf_idx_get(nm)
     _nm2 = re.sub(r'[^0-9a-zA-Z\u4e00-\u9fa5]', '', nm)
     def _sc(x):
         t = re.sub(r'[^0-9a-zA-Z\u4e00-\u9fa5]', '', str(x.get('name') or ''))
@@ -33902,6 +34010,11 @@ class Spider(XMFCore):
         try:
             _w = threading.Thread(target=_home_items, daemon=True)
             _w.start()
+        except Exception:
+            pass
+        try:
+            if not _YF_IDX.get('items'):
+                threading.Thread(target=_yf_idx_build, daemon=True).start()
         except Exception:
             pass
         if self._xf is not None:
