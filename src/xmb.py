@@ -573,7 +573,7 @@ try:
 """
         \
 \
-        CODE_VERSION = 'xmb-5.82'
+        CODE_VERSION = 'xmb-5.83'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
         \
 \
@@ -27428,31 +27428,97 @@ import html as _html
 \
 _HOME_CACHE = {'t': 0.0, 'html': '', 'items': None}
 _HOME_LOCK = threading.Lock()
+_HOME_REFRESHING = [False]
+def _home_disk():
+    try:
+        import tempfile
+        return os.path.join(tempfile.gettempdir(), 'xmb_home_v1.json')
+    except Exception:
+        return ''
+def _home_load():
+    try:
+        p = _home_disk()
+        if not p or not os.path.exists(p):
+            return
+        js = json.load(open(p, encoding='utf-8'))
+        it = js.get('items') or []
+        if it:
+            _HOME_CACHE['items'] = it
+            _HOME_CACHE['t'] = float(js.get('t') or 0)
+    except Exception:
+        pass
+def _home_save(items):
+    try:
+        p = _home_disk()
+        if p:
+            json.dump({'t': time.time(), 'items': items},\
+                      open(p, 'w', encoding='utf-8'), ensure_ascii=False)
+    except Exception:
+        pass
+def _home_net(timeout=6.0):
+    for host in ('https://www.xmfyy.com/', 'https://m.xmfyy.com/'):
+        try:
+            r = _requests.get(host, headers={'User-Agent': _HOME_UA,\
+                              'Accept-Language': 'zh-CN,zh;q=0.9',\
+                              'Accept-Encoding': 'gzip, deflate'}, timeout=timeout)
+            if r.status_code == 200 and r.content:
+                r.encoding = 'utf-8'
+                return r.text
+        except Exception:
+            continue
+    return ''
+def _home_refresh_async():
+    if _HOME_REFRESHING[0]:
+        return
+    def _job():
+        try:
+            html = _home_net(9.0)
+            if not html:
+                return
+            it = _home_parse(html)
+            if it:
+                with _HOME_LOCK:
+                    _HOME_CACHE.update({'t': time.time(), 'html': html, 'items': it})
+                _home_save(it)
+        except Exception:
+            pass
+        finally:
+            _HOME_REFRESHING[0] = False
+    try:
+        _HOME_REFRESHING[0] = True
+        t = threading.Thread(target=_job, daemon=True)
+        t.start()
+    except Exception:
+        _HOME_REFRESHING[0] = False
 \
 \
 def _home_items():
-    """首页 HTML 抓取 + 卡片解析，缓存 240 秒；抓取失败时用旧数据。"""
+    """首页：有缓存（内存/磁盘）立刻返回，过期后台静默刷新；首次无缓存才同步抓。"""
     now = time.time()
     with _HOME_LOCK:
-        if _HOME_CACHE['items'] is not None and now - _HOME_CACHE['t'] < 240:
-            return _HOME_CACHE['items']
-    html = ''
-    try:
-        req = urllib.request.Request('https://www.xmfyy.com/',\
-                                     headers={'User-Agent': _HOME_UA,\
-                                              'Accept-Language': 'zh-CN,zh;q=0.9'})
-        with urllib.request.urlopen(req, timeout=8) as r:
-            html = r.read().decode('utf-8', 'ignore')
-    except Exception:
-        html = ''
-    if not html:
-        return _HOME_CACHE['items'] if _HOME_CACHE['items'] is not None else []
-    items = _home_parse(html)
-    if not items:
-        return _HOME_CACHE['items'] if _HOME_CACHE['items'] is not None else []
+        it = _HOME_CACHE['items']
+        age = now - _HOME_CACHE['t']
+    if it:
+        if age > 240:
+            _home_refresh_async()
+        return it
+    _home_load()
     with _HOME_LOCK:
-        _HOME_CACHE.update({'t': now, 'html': html, 'items': items})
-    return items
+        it = _HOME_CACHE['items']
+        age = time.time() - _HOME_CACHE['t']
+    if it:
+        if age > 240:
+            _home_refresh_async()
+        return it
+    html = _home_net(7.0)
+    if html:
+        _it = _home_parse(html)
+        if _it:
+            with _HOME_LOCK:
+                _HOME_CACHE.update({'t': time.time(), 'html': html, 'items': _it})
+            _home_save(_it)
+            return _it
+    return []
 def _home_parse(html):
     items, seen = [], set()
     for m in re.finditer(r'href="/detail/(\d+)\.html"', html):
