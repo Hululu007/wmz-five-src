@@ -2578,6 +2578,26 @@ class Spider(_BaseSpider):
 			it=_item(x);vid=str(it.get('vod_id')or'')
 			if not vid or vid in seen:continue
 			seen.add(vid);out.append(it)
+		# 搜索列表里同部剧的各季会刷屏（一页十条里七条是同一部的第X季）→ 合并成一条
+		try:
+			if out:
+				_grp={};_order=[]
+				for _it in out:
+					_nm=str(_it.get('vod_name')or'');_b=_hg_base_name(_nm)or _nm;_n=_hg_season_no(_nm)
+					_e=_grp.get(_b)
+					if not _e:
+						_e={'best':_it,'no':_n,'cnt':0};_grp[_b]=_e;_order.append(_b)
+					_e['cnt']+=1
+					if _n and _n>_e['no']:_e['best']=_it;_e['no']=_n
+				_mg=[]
+				for _b in _order:
+					_e=_grp[_b];_it=dict(_e['best'])
+					if _e['cnt']>1:
+						_rk=str(_it.get('vod_remarks')or'').strip()
+						_it['vod_remarks']='第%s季·多季%s'%(_hg_cn(_e['no']if _e['no']else _e['cnt']),(' '+_rk)if _rk else'')
+					_mg.append(_it)
+				out=_mg
+		except Exception:0
 		if not total:total=len(out)
 		try:_hg_prefetch([x.get('vod_id')for x in out],2)
 		except Exception:0
