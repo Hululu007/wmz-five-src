@@ -573,7 +573,7 @@ try:
 """
         \
 \
-        CODE_VERSION = 'xmb-5.81'
+        CODE_VERSION = 'xmb-5.82'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
         \
 \
@@ -32848,6 +32848,14 @@ def _dm3_names(name):
     if core and core not in out:
         out.append(core)
     return out
+def _dm3_core(t):
+    t = str(t or '')
+    t = re.sub(r'【[^】]*】|\[[^\]]*\]|\([^)]*\)|（[^）]*）', ' ', t)
+    t = re.sub(r'(?i)from\s*\S+', ' ', t)
+    t = re.sub(r'(电视剧|电影|动漫|番剧|综艺|纪录片)', ' ', t)
+    t = re.sub(r'第[一二三四五六七八九十\d]+季', '', t)
+    t = re.sub(r'((?:19|20)\d\d)', '', t)
+    return _title_norm(t)
 def _dm3_tag_of(label):
     m = re.search(r'【([^】]+)】|\[([^\]]+)\]', str(label or ''))
     if not m:
@@ -32856,7 +32864,7 @@ def _dm3_tag_of(label):
 _DM3_BUILDING = {}
 \
 \
-def _dm3_build(name):
+def _dm3_build(name, cnt=0, year=''):
     """三个候选剧名并行去问，谁先命中用谁——单条串行太慢（一条要 24 秒），并行后一般 1~3 秒。"""
     key = _title_norm(name)
     if not key or _DM3_BUILDING.get(key):
@@ -32886,11 +32894,26 @@ def _dm3_build(name):
                     break
             if not animes:
                 return
-            kn = _title_norm(nm)
+            kn = _dm3_core(nm)
             best = None
             for a in animes:
-                tn = _title_norm(a.get('animeTitle'))
-                sc = 3 if (kn and tn == kn) else (2 if kn and (kn in tn or tn in kn) else 0)
+                tn = _dm3_core(a.get('animeTitle'))
+                sc = 6 if (kn and tn == kn) else (4 if kn and tn.startswith(kn) else\
+                     (2 if kn and (kn in tn or tn in kn) else 0))
+                try:
+                    _y = re.findall(r'((?:19|20)\d\d)', str(year or ''))
+                    _ay = re.findall(r'((?:19|20)\d\d)', str(a.get('animeTitle') or ''))
+                    if _y and _ay and _y[0] == _ay[0]:
+                        sc += 3
+                except Exception:
+                    pass
+                _ne = len(a.get('episodes') or [])
+                try:
+                    if cnt and _ne:
+                        _d = abs(_ne - int(cnt))
+                        sc += 3 if _d <= 1 else (1 if _d <= 3 else (-2 if _d >= 8 else 0))
+                except Exception:
+                    pass
                 if best is None or sc > best[0]:
                     best = (sc, a)
             if best and best[0] > 0:
@@ -32906,31 +32929,42 @@ def _dm3_build(name):
         if not got:
             return
         best = max(got.values(), key=lambda x: x[0])
-        by_ep, by_tag = {}, {}
+        by_ep, by_tag, by_idx = {}, {}, []
         base_ok = best[2] if len(best) > 2 else _dm3_base()
         for e in (best[1].get('episodes') or []):
             eid = e.get('episodeId')
             if not eid:
                 continue
-            n = _dmx_ep(e.get('episodeTitle'))
-            tag = (_dm3_tag_of(e.get('episodeTitle')) or '')
+            _t = str(e.get('episodeTitle') or '')
+            if re.search(r'(预告|花絮|片花|幕后|特辑|PV|CM|OP|ED|先导)', _t, re.I):
+                continue
+            n = _dmx_ep(_t)
+            tag = (_dm3_tag_of(_t) or '')
             by_ep.setdefault(n, eid)
+            by_idx.append(eid)
             if tag:
                 by_tag.setdefault(tag.lower(), {}).setdefault(n, eid)
         if by_ep:
-            _DM3_SERIES[key] = {'by_ep': by_ep, 'tags': by_tag,\
+            _DM3_SERIES[key] = {'by_ep': by_ep, 'by_idx': by_idx, 'tags': by_tag, 'cnt': int(cnt or 0),\
                                 'base': base_ok, 'ts': time.time()}
     finally:
         _DM3_BUILDING.pop(key, None)
-def _dm3_prefetch(name):
+def _dm3_prefetch(name, cnt=0, year=''):
     key = _title_norm(name)
     if not key:
         return
     hit = _DM3_SERIES.get(key)
     if hit and time.time() - hit['ts'] < 1800:
-        return
+        try:
+            if cnt and int(hit.get('cnt') or 0) != int(cnt):
+                _DM3_SERIES.pop(key, None)
+                _DM3_BUILDING.pop(key, None)
+            else:
+                return
+        except Exception:
+            return
     try:
-        threading.Thread(target=_dm3_build, args=(name,), daemon=True).start()
+        threading.Thread(target=_dm3_build, args=(name, cnt, year), daemon=True).start()
     except Exception:
         pass
 _DM3_TAG_LAST = ['']
@@ -32944,12 +32978,19 @@ def _dm3_url(name, ep, tag=''):
         return ''
     n = max(1, int(ep or 1))
     eid = 0
-    tg = hit['tags'].get((tag or '').lower()) or {}
+    _tl = (tag or '').lower()
+    _alias = {'iqiyi': 'qiyi', '爱奇艺': 'qiyi', '腾讯': 'qq', 'tencent': 'qq',\
+              'mgtv': 'imgo', '芒果': 'imgo', 'youku': 'youku', '优酷': 'youku'}
+    tg = hit['tags'].get(_tl) or hit['tags'].get(_alias.get(_tl, '')) or {}
     if tg.get(n):
         eid = tg[n]
         _DM3_TAG_LAST[0] = (tag or '').lower()
     if not eid:
-        eid = hit['by_ep'].get(n) or hit['by_ep'].get(1) or 0
+        _idx = hit.get('by_idx') or []
+        if _idx and n <= len(_idx):
+            eid = _idx[n - 1]
+    if not eid:
+        eid = hit['by_ep'].get(n) or 0
     if not eid:
         return ''
     base = hit.get('base') or _dm3_base()
@@ -33819,7 +33860,7 @@ class Spider(XMFCore):
             _one0 = ((core or {}).get('list') or [None])[0]
             _box['name'] = str((_one0 or {}).get('vod_name') or '')
             try:
-                _dm3_prefetch(_box['name'])
+                _dm3_prefetch(_box['name'], _max_eps(core), str((_one0 or {}).get('vod_year') or ''))
             except Exception:
                 pass
             _box['epn'] = _max_eps(core)
