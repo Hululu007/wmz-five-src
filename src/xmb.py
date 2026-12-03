@@ -573,7 +573,7 @@ try:
 """
         \
 \
-        CODE_VERSION = 'xmb-5.79'
+        CODE_VERSION = 'xmb-5.80'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
         \
 \
@@ -33496,8 +33496,8 @@ def _panel_trim_lines(ff, uu):
     except Exception:
         return ff, uu
 class Spider(XMFCore):
-    XF_BUDGET = 6.0                                           
-    BD_BUDGET = 12.0                              
+    XF_BUDGET = 3.5                                           
+    BD_BUDGET = 5.0                              
     XF_SKIP = ('快映', '玩偶', '剧透')                                     
     \
     def _sx_only_detail(self, url):
@@ -33684,11 +33684,11 @@ class Spider(XMFCore):
                         _q_.put(('指定·网盘·百度网盘', _one_share, 0))
                         return
                     try:
-                        for (_sl, _su), _se in _sx_baidu_shares(_nm_bd, 7.0)[:6]:
+                        for (_sl, _su), _se in _sx_baidu_shares(_nm_bd, 4.0)[:6]:
                             _q_.put((_sl, _su, _se))
                     except Exception:
                         pass
-                    for _tag, _f, _u in _nd_baidu_shares(_nm_bd, 4.0)[:3]:
+                    for _tag, _f, _u in _nd_baidu_shares(_nm_bd, 2.5)[:3]:
                         _q_.put(('%s·网盘·百度网盘' % _tag, _u, 0))
                 except Exception:
                     pass
@@ -33698,7 +33698,7 @@ class Spider(XMFCore):
             _best_ok = None
             _best_any = None
             _seen = set()
-            _deadline = time.time() + max(6.0, self.BD_BUDGET)
+            _deadline = time.time() + min(5.0, max(3.5, self.BD_BUDGET))
             while time.time() < _deadline:
                 try:
                     _item = _q_.get(timeout=0.8)
@@ -34175,8 +34175,8 @@ class Spider(XMFCore):
             _sx_thread = _th.Thread(target=_job_sx)
             _muou_thread = _th.Thread(target=_job_muou)
             _mg_thread = _th.Thread(target=_job_mg)
-            _tx_thread = _th.Thread(target=_job_tx)
-            _iq_thread = _th.Thread(target=_job_iq)
+            _tx_thread = None
+            _iq_thread = None
             _yf_thread = _th.Thread(target=_job_yf)
             _pd_thread = _th.Thread(target=_job_pd)
             _gl_thread = _th.Thread(target=_job_gl)
@@ -34207,19 +34207,16 @@ class Spider(XMFCore):
             _pd_thread.start()
             _yf_thread.daemon = True
             _yf_thread.start()
-            _DL = time.time() + 13.0                                     
+            _DL = time.time() + 10.0                                     
             _mg_thread.daemon = True
             _mg_thread.start()
-            _tx_thread.daemon = True
-            _tx_thread.start()
-            _iq_thread.daemon = True
-            _iq_thread.start()                            
+            pass                            
         except Exception:
             _bd_thread = None
         _t.join(self.XF_BUDGET)
         try:
             \
-            if not (_box.get('xf') or []) and _box.get('name') and time.time() < _DL + 6.0:
+            if not (_box.get('xf') or []) and _box.get('name') and time.time() < _DL + 2.5:
                 _xf2 = self._xf_detail(_box.get('name'))
                 if _xf2:
                     _box['xf'] = _xf2
@@ -34237,12 +34234,12 @@ class Spider(XMFCore):
             pass
         try:
             if _bl80_thread is not None:
-                _bl80_thread.join(max(0.3, min(15.0, _DL - time.time())))
+                _bl80_thread.join(max(0.3, min(10.0, _DL - time.time())))
         except Exception:
             pass
         try:
             if _muou_thread is not None:
-                _muou_thread.join(max(0.3, min(16.0, _DL - time.time())))
+                _muou_thread.join(max(0.3, min(6.0, _DL - time.time())))
         except Exception:
             pass
         try:
@@ -34252,7 +34249,7 @@ class Spider(XMFCore):
             pass
         try:
             if _tx_thread is not None:
-                _tx_thread.join(max(0.3, min(9.0, _DL - time.time())))
+                _tx_thread.join(max(0.3, min(6.5, _DL - time.time())))
         except Exception:
             pass
         try:
@@ -34267,12 +34264,12 @@ class Spider(XMFCore):
             pass
         try:
             if _yf_thread is not None:
-                _yf_thread.join(max(0.3, min(12.0, _DL - time.time())))
+                _yf_thread.join(max(0.3, min(7.5, _DL - time.time())))
         except Exception:
             pass
         try:
             if _gl_thread is not None:
-                _gl_thread.join(max(0.3, min(11.0, _DL - time.time())))
+                _gl_thread.join(max(0.3, min(7.5, _DL - time.time())))
         except Exception:
             pass
         try:
@@ -35137,3 +35134,59 @@ class Spider(XMFCore):
                 pass
         return XMFCore.localProxy(self, param)
 spider = Spider
+
+
+# ===== 打开速度：详情内存缓存 + 搜索后后台预热（不改任何线路逻辑）=====
+_DET_CACHE = {}
+try:
+    _ORIG_DETAIL = Spider.detailContent
+
+    def _det_key(ids):
+        try:
+            if isinstance(ids, (list, tuple)):
+                return '|'.join(str(x) for x in ids)
+            return str(ids)
+        except Exception:
+            return str(ids)
+
+    def _fast_detail(self, ids):
+        k = _det_key(ids)
+        hit = _DET_CACHE.get(k)
+        if hit and time.time() - hit[0] < 900:
+            try:
+                return json.loads(json.dumps(hit[1]))
+            except Exception:
+                return hit[1]
+        t0 = time.time()
+        res = _ORIG_DETAIL(self, ids)
+        try:
+            if isinstance(res, dict) and (res.get('list') or []) and time.time() - t0 < 40:
+                _DET_CACHE[k] = (time.time(), res)
+                while len(_DET_CACHE) > 150:
+                    _DET_CACHE.pop(next(iter(_DET_CACHE)), None)
+        except Exception:
+            pass
+        return res
+
+    Spider.detailContent = _fast_detail
+    _ORIG_SEARCH = Spider.searchContent
+
+    def _fast_search(self, key, quick=False, pg='1'):
+        res = _ORIG_SEARCH(self, key, quick, pg)
+        try:
+            ids = [x.get('vod_id') for x in (res.get('list') or [])[:2] if x.get('vod_id')]
+            if ids:
+                def _pre():
+                    for _id in ids:
+                        try:
+                            _fast_detail(self, [_id])
+                        except Exception:
+                            pass
+                threading.Thread(target=_pre, daemon=True).start()
+        except Exception:
+            pass
+        return res
+
+    Spider.searchContent = _fast_search
+except Exception:
+    pass
