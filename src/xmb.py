@@ -573,7 +573,7 @@ try:
 """
         \
 \
-        CODE_VERSION = 'xmb-5.85'
+        CODE_VERSION = 'xmb-5.86'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
         \
 \
@@ -32277,6 +32277,58 @@ def _yf_search(name, budget=9.0):
     if out:
         _yf_disk_save()
     return out
+_YF_SCAN = {}
+def _yf_scan(nm):
+    """搜索接口 502 时，从首页/分类缓存里按名字找（这些缓存文件常年可用）。"""
+    key = _title_norm(nm)
+    if not key:
+        return None
+    if key in _YF_SCAN:
+        return _YF_SCAN[key]
+    cands = []
+    def _take(js):
+        for it in (js or []):
+            if isinstance(it, dict) and it.get('videoId'):
+                cands.append({'id': str(it['videoId']),
+                              'name': str(it.get('videoName') or ''),
+                              'pic': str(it.get('fengmiantu') or '')})
+    try:
+        r = requests.get(_YF_HOST + '/cache/channel/' + quote('首页') + '.json',
+                         headers=_YF_UA, timeout=8)
+        js = r.json()
+        for g in (js or []):
+            if isinstance(g, dict) and str(g.get('mokuaiming') or '') != '轮播图':
+                _take(g.get('data'))
+    except Exception:
+        pass
+    for pg in (1, 2, 3):
+        try:
+            u = '%s/cache/zhaopian/%s/%s/%s/%s/%s/%d.json' % (
+                _YF_HOST, quote('剧集'), quote('全部'), quote('全部'),
+                quote('全部'), quote('最新'), pg)
+            js = json.loads(_yf_dec(requests.get(u, headers=_YF_UA, timeout=8).text) or '[]')
+            _take(js)
+            if len(cands) > 200:
+                break
+        except Exception:
+            pass
+    best = None
+    for x in cands:
+        t = _title_norm(x['name'])
+        if not t:
+            continue
+        sc = 100 if t == key else (60 + min(len(t), len(key)) if (key in t or t in key) else 0)
+        if sc and (best is None or sc > best[0]):
+            best = (sc, x)
+    hit = best[1] if best else None
+    if hit:
+        try:
+            if not _yf_eps(hit['id']):
+                hit = None
+        except Exception:
+            hit = None
+    _YF_SCAN[key] = hit
+    return hit
 def _yf_pick(name):
     nm = str(name or '').strip()
     if not nm:
@@ -32296,7 +32348,7 @@ def _yf_pick(name):
                     return x
             break
     if not cands:
-        return None
+        return _yf_scan(nm)
     _nm2 = re.sub(r'[^0-9a-zA-Z\u4e00-\u9fa5]', '', nm)
     def _sc(x):
         t = re.sub(r'[^0-9a-zA-Z\u4e00-\u9fa5]', '', str(x.get('name') or ''))
@@ -32332,8 +32384,16 @@ def _yf_eps(sid):
     hit = _YF_CACHE.get(key)
     if hit and time.time() - hit[0] < 600:
         return hit[1]
-    txt = _yf_req('/cache/videos/%d/%s.json?version=%s&baoming=&channel=%s'\
-                  % (int(sid) // 1000, sid, _YF_VER, _YF_CH))
+    txt = ''
+    for _u in ('/cache/videos/%d/%s.json?version=%s&baoming=&channel=%s'
+               % (int(sid) // 1000, sid, _YF_VER, _YF_CH),
+               '/cache/videos/%d/%s.json' % (int(sid) // 1000, sid)):
+        try:
+            txt = _yf_req(_u, timeout=7.0)
+        except Exception:
+            txt = ''
+        if txt and not str(txt).lstrip().startswith('<'):
+            break
     eps = []
     try:
         j = json.loads(_yf_dec(txt) or '{}')
@@ -32347,7 +32407,10 @@ def _yf_eps(sid):
             eps.append((nm, e.get('ji', '')))
     except Exception:
         eps = []
- 
+    _YF_CACHE[key] = (time.time(), eps)
+    if eps:
+        _yf_disk_save()
+    return eps
 def _yf_play(sid, idx, ji, retry=False):
     """取直链：vuk 头 + 设备态，t/y/isjiid 四组参数降级"""
     import hashlib as _hl
