@@ -1584,21 +1584,43 @@ def _hg_disk_save(all_data):
 		items=sorted(all_data.items(),key=lambda kv:kv[1].get('ts',0),reverse=True)[:120]
 		with open(path,'w',encoding='utf-8')as f:json.dump(dict(items),f,ensure_ascii=False)
 	except Exception:0
+def _hg_vids_short(sd):
+	"""集数是否不全：目录里有 episode_cnt，但拿到的 vid 数比它少（或干脆没几条）。"""
+	try:cnt=int((sd or{}).get('episode_cnt')or 0)
+	except(TypeError,ValueError):cnt=0
+	n=len(_hg_valid_vids((sd or{}).get('vid_list')))
+	if n<=2:return True
+	return bool(cnt and n<cnt)
+
+
+def _hg_merge_vd(sd,vd):
+	vids=_hg_valid_vids([(x or{}).get('vid')for x in vd.get('video_list')or[]if isinstance(x,Mapping)])
+	if not vids:return sd
+	merged=dict(sd or{});merged['series_id']=_text(vd.get('series_id_str')or vd.get('series_id')or (sd or{}).get('series_id')or'');merged['series_name']=_text(vd.get('series_title'))or _text(merged.get('series_name'));merged['series_cover']=_text(vd.get('series_cover'))or _text(merged.get('series_cover'));merged['series_intro']=_text(vd.get('series_intro'))or _text(merged.get('series_intro'));merged['episode_right_text']=_text(vd.get('episode_right_text'))or _text(merged.get('episode_right_text'))
+	try:merged['episode_cnt']=int(vd.get('episode_cnt')or len(vids))
+	except(TypeError,ValueError):merged['episode_cnt']=len(vids)
+	old=_hg_valid_vids((sd or{}).get('vid_list'))
+	if len(vids)>=len(old):merged['vid_list']=vids
+	return merged
+
+
 def _hg_sd(sid):
 	key='sd:'+str(sid);hit=_HG_SEASON_CACHE.get(key)
-	if hit and time.time()-hit[0]<300 and _hg_cache_has_vids(hit[1]):return hit[1]
+	if hit and time.time()-hit[0]<300 and _hg_cache_has_vids(hit[1])and not _hg_vids_short(hit[1]):return hit[1]
 	sd=_hg_fetch_sd(sid)
-	if not _hg_cache_has_vids(sd):
-		vd=_hg_series_video_data(sid)
-		if vd:
-			vids=_hg_valid_vids([(x or{}).get('vid')for x in vd.get('video_list')or[]if isinstance(x,Mapping)])
-			if vids:
-				merged=dict(sd or{});merged['series_id']=_text(vd.get('series_id_str')or vd.get('series_id')or sid);merged['series_name']=_text(vd.get('series_title'))or _text(merged.get('series_name'));merged['series_cover']=_text(vd.get('series_cover'))or _text(merged.get('series_cover'));merged['series_intro']=_text(vd.get('series_intro'))or _text(merged.get('series_intro'));merged['episode_right_text']=_text(vd.get('episode_right_text'))or _text(merged.get('episode_right_text'))
-				try:merged['episode_cnt']=int(vd.get('episode_cnt')or len(vids))
-				except(TypeError,ValueError):merged['episode_cnt']=len(vids)
-				merged['vid_list']=vids;sd=merged
+	# 网页详情常只给一小截 vid 列表：只要比 episode_cnt 少，就一定再走目录接口，失败就重试
+	if _hg_vids_short(sd):
+		best=sd or{}
+		for _i in range(3):
+			vd=_hg_series_video_data(sid)
+			if vd:
+				_merged=_hg_merge_vd(best,vd);best=_merged
+				if not _hg_vids_short(best):break
+			if _i<2:time.sleep(0.4+_i*0.4)
+		sd=best
 	if not sd:sd={};_HG_SEASON_CACHE[key]=time.time()-240,sd;return sd
-	_HG_SEASON_CACHE[key]=time.time(),sd;return sd
+	# 不全的只缓存 60s，下次进来继续补；全的才缓存 300s
+	_HG_SEASON_CACHE[key]=time.time()-(0 if not _hg_vids_short(sd) else 240),sd;return sd
 def _hg_candidates(kw,pages=2,deadline=None):
 	out=[];seen=set()
 	for pg in range(1,pages+1):
@@ -2472,9 +2494,15 @@ class Spider(_BaseSpider):
 			_c=_hg_disk_load().get(sid)
 			if isinstance(_c,dict)and _c.get('v')==4 and _hg_cache_has_vids(_c.get('self'))and time.time()-float(_c.get('ts')or 0)<(12*3600 if len(_c.get('seasons')or[])>1 else 24*3600):
 				seasons=[(int(x.get('no')or 0),x.get('sd')or{})for x in _c.get('seasons')or[]if isinstance(x,dict)]
+				# 磁盘里存过「半截」的集数就别信，丢掉重取（否则会一直显示不全）
+				_short=False
 				for(_no,_d)in seasons:
-					if str(_d.get('series_id')or'')==sid:s=_d;break
-				if not s:s=_c.get('self')or{}
+					if _hg_vids_short(_d):_short=True;break
+				if not _short:
+					for(_no,_d)in seasons:
+						if str(_d.get('series_id')or'')==sid:s=_d;break
+					if not s:s=_c.get('self')or{}
+				else:seasons=[]
 		except Exception:s={};seasons=[]
 		if not s:
 			s=_hg_sd(sid)
@@ -2503,7 +2531,7 @@ class Spider(_BaseSpider):
 			def _is_self(d):
 				if d is s:return True
 				return str(d.get('series_id')or'')==str(sid)
-			ordered=[x for x in seq if _is_self(x[1])]+[x for x in seq if not _is_self(x[1])]
+			ordered=sorted([x for x in seq if _is_self(x[1])]+[x for x in seq if not _is_self(x[1])],key=lambda t:t[0]if t[0]else 1)
 			for(no,d)in ordered:
 				evids=[str(v)for v in d.get('vid_list')or[]if str(v).isdigit()]
 				if not evids or tuple(evids)in used:continue
