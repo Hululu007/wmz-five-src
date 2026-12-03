@@ -573,7 +573,7 @@ try:
 """
         \
 \
-        CODE_VERSION = 'xmb-5.83'
+        CODE_VERSION = 'xmb-5.84'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
         \
 \
@@ -32220,7 +32220,43 @@ def _yf_is_ad(u):
     s = str(u or '')
     return any(k in s for k in ('hao.trgfd.cn', '/66.m3u8', 'static.shihuocdn.cn',\
                                 'advert', '/ad/', 'piantou'))
+_YF_DISK = [None]
+def _yf_disk_load():
+    if _YF_DISK[0] is not None:
+        return _YF_DISK[0]
+    _YF_DISK[0] = {}
+    try:
+        import tempfile as _tf
+        p = os.path.join(_tf.gettempdir(), 'xmb_yf_cache.json')
+        _YF_DISK[0] = {'p': p}
+        if os.path.exists(p):
+            js = json.load(open(p, encoding='utf-8'))
+            for k, v in (js or {}).items():
+                try:
+                    _YF_CACHE[k] = (float(v[0]), v[1])
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return _YF_DISK[0]
+def _yf_disk_save():
+    try:
+        info = _yf_disk_load()
+        p = (info or {}).get('p')
+        if not p:
+            return
+        out = {}
+        for k, v in list(_YF_CACHE.items()):
+            try:
+                if time.time() - float(v[0]) < 86400 * 7:
+                    out[k] = [float(v[0]), v[1]]
+            except Exception:
+                pass
+        json.dump(out, open(p, 'w', encoding='utf-8'), ensure_ascii=False)
+    except Exception:
+        pass
 def _yf_search(name, budget=9.0):
+    _yf_disk_load()
     t = time.time()
     key = 's|' + str(name)
     hit = _YF_CACHE.get(key)
@@ -32238,15 +32274,60 @@ def _yf_search(name, budget=9.0):
     except Exception:
         out = []
     _YF_CACHE[key] = (time.time(), out)
+    if out:
+        _yf_disk_save()
     return out
 def _yf_pick(name):
-    lst = _yf_search(name)
-    for x in lst:
-        if x['name'].strip() == str(name).strip():
-            return x
-    return lst[0] if lst else None
+    nm = str(name or '').strip()
+    if not nm:
+        return None
+    cands = []
+    seen = set()
+    for q in _yf_queries(nm):
+        for x in (_yf_search(q) or []):
+            k = x['id']
+            if k in seen:
+                continue
+            seen.add(k)
+            cands.append(x)
+        if cands:
+            for x in cands:
+                if x['name'].strip() == nm:
+                    return x
+            break
+    if not cands:
+        return None
+    _nm2 = re.sub(r'[^0-9a-zA-Z\u4e00-\u9fa5]', '', nm)
+    def _sc(x):
+        t = re.sub(r'[^0-9a-zA-Z\u4e00-\u9fa5]', '', str(x.get('name') or ''))
+        if not t:
+            return 0
+        if t == _nm2:
+            return 100
+        if _nm2 in t or t in _nm2:
+            return 60 + min(len(t), len(_nm2))
+        c = 0
+        for a, b in zip(_nm2, t):
+            if a != b:
+                break
+            c += 1
+        return c
+    return max(cands, key=_sc)
+def _yf_queries(nm):
+    out = [nm]
+    t = re.sub(r'([（(][^)）]*[)）]|【[^】]*】|\[[^\]]*\])', '', nm).strip()
+    t = re.sub(r'第[一二三四五六七八九十\d]+季', '', t).strip()
+    t = re.sub(r'(全\s*\d+\s*集|更至\s*\d+\s*集|\d+\s*集全|4K|60帧|国语|中字)', '', t, flags=re.I).strip(' -')
+    for x in (t, re.split(r'之|：|:|·|\s', t)[0].strip()):
+        if x and x not in out:
+            out.append(x)
+    for L in (8, 6, 4):
+        if len(t) > L and t[:L] not in out:
+            out.append(t[:L])
+    return out
 def _yf_eps(sid):
     """详情 → [(集名, ji)]"""
+    _yf_disk_load()
     key = 'd|' + str(sid)
     hit = _YF_CACHE.get(key)
     if hit and time.time() - hit[0] < 600:
@@ -32266,8 +32347,7 @@ def _yf_eps(sid):
             eps.append((nm, e.get('ji', '')))
     except Exception:
         eps = []
-    _YF_CACHE[key] = (time.time(), eps)
-    return eps
+ 
 def _yf_play(sid, idx, ji, retry=False):
     """取直链：vuk 头 + 设备态，t/y/isjiid 四组参数降级"""
     import hashlib as _hl
@@ -34154,6 +34234,25 @@ class Spider(XMFCore):
                 try:
                     _ln8 = _yf_line(_nm8, 10.0)
                     if not _ln8:
+                        _t8b = time.time()
+                        def _has8():
+                            return any(_box.get(x) for x in ('xf', 'pd4', 'mno', 'mg', 'tx'))
+                        while time.time() - _t8b < 4.0 and not _has8():
+                            time.sleep(0.25)
+                        _src8 = None
+                        for _pair8 in (list(_box.get('mno') or []), list(_box.get('pd4') or []),\
+                                       list(_box.get('xf') or []), list(_box.get('mg') or []),\
+                                       list(_box.get('tx') or [])):
+                            for _f8, _u8 in _pair8:
+                                if '4K' in str(_f8):
+                                    _src8 = (_f8, _u8)
+                                    break
+                            if _src8:
+                                break
+                        if not _src8:
+                            return
+                        _n8 = len(str(_src8[1]).split('#'))
+                        _box['yf'] = [('云帧享·4K·%d集·备用·v5' % _n8, _src8[1])]
                         return
                     _box['yf'] = [(_ln8[0], _ln8[1])]
                     \
