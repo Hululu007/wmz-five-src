@@ -1696,6 +1696,7 @@ def _hg_group_get(gid):
 	if not isinstance(rec,dict):return None
 	age=time.time()-float(rec.get('ts')or 0)
 	if age>_HG_GROUP_TTL:return None
+	if int(rec.get('ver')or 1)<2:return None
 	out=[]
 	for x in rec.get('seasons')or[]:
 		if isinstance(x,dict)and isinstance(x.get('sd'),dict)and x.get('sd'):out.append((int(x.get('no')or 0),x.get('sd')))
@@ -1706,7 +1707,7 @@ def _hg_nums_ok(seasons):
 	return nums==list(range(1,max(nums)+1))
 def _hg_group_put(gid,seasons):
 	if not gid or not seasons:return False
-	ok=_hg_nums_ok(seasons)and len(seasons)>=2;rec={'ts':time.time(),'complete':bool(ok),'seasons':[{'no':no,'sd':_hg_slim(d)}for(no,d)in seasons if d]};data=_hg_group_load()
+	ok=_hg_nums_ok(seasons)and len(seasons)>=2;rec={'ts':time.time(),'ver':2,'complete':bool(ok),'seasons':[{'no':no,'sd':_hg_slim(d)}for(no,d)in seasons if d]};data=_hg_group_load()
 	if ok:data[str(gid)]=rec;_hg_group_save()
 	return ok
 def _hg_group_discover(sid,sd,gid,deadline,deep=False):
@@ -1736,9 +1737,8 @@ def _hg_group_discover(sid,sd,gid,deadline,deep=False):
 					try:d=f.result(timeout=.05)
 					except Exception:continue
 					if not d:continue
-					if gid:
-						if _hg_group_id(d)!=str(gid):continue
-					elif _hg_base_name(d.get('series_name')or'')!=base:continue
+					_nm=_hg_base_name(d.get('series_name')or'')
+					if not ((gid and _hg_group_id(d)==str(gid))or(_nm and _nm==base)):continue
 					got[n]=d
 			except Exception:0
 	except Exception:0
@@ -1766,6 +1766,63 @@ def _hg_group_finish_bg(sid,sd,gid):
 			with _HG_BG_LOCK:_HG_BG_SET.discard(gid)
 	try:threading.Thread(target=_run,name='hg-group-bg',daemon=True).start()
 	except Exception:0
+def _hg_seasons2(sid,sd,budget=9.):
+	"""稳版分季：组缓存 → 剧名逐季点名（1..20）→ 全齐才落组缓存。
+	站点搜索每次返回的季不一样，所以不信它的列表，只按「第N季」点名确认。"""
+	ck='season2:'+str(sid);hit=_HG_SEASON_CACHE.get(ck)
+	if hit and time.time()-hit[0]<1800:return hit[1]
+	gid=_hg_group_id(sd);base=_hg_base_name(sd.get('series_name')or'')
+	self_no=_hg_season_no(sd.get('series_name')or'')or 1
+	if not base:return[(0,sd)]
+	if gid:
+		_gc=_hg_group_get(gid)
+		if _gc and len(_gc)>=2 and _hg_nums_ok(_gc):
+			out=[];seen=False
+			for(no,d)in _gc:
+				if str(d.get('series_id')or'')==str(sid):out.append((no,sd));seen=True
+				else:out.append((no,d))
+			if not seen:out.append((self_no,sd))
+			out.sort(key=lambda t:t[0]if t[0]else 1);_HG_SEASON_CACHE[ck]=time.time(),out;return out
+	# 先看一眼剧名搜索结果：只有一季、自身季号也是1，就不折腾点名
+	try:_cl0=_hg_candidates(base,1,time.time()+3)
+	except Exception:_cl0=[]
+	_ns0=set(x for x in(_hg_season_no(nm)for(_c,nm)in(_cl0 or[]))if x)
+	if self_no<=1 and len(_ns0)<2:
+		out=[(0,sd)];_HG_SEASON_CACHE[ck]=time.time(),out;return out
+	t_end=time.time()+budget
+	def one(n):
+		for kw in(base+'第%s季'%_hg_cn(n),base+'第%d季'%n):
+			if time.time()>t_end-0.3:return None
+			try:cl=_hg_candidates(kw,1,time.time()+4)[:6]
+			except Exception:cl=[]
+			for(cid,nm)in(cl or[]):
+				if _hg_season_no(nm)!=n or _hg_base_name(nm)!=base:continue
+				if str(cid)==str(sid):return sd
+				try:d=_hg_sd(cid)
+				except Exception:d={}
+				if not d:continue
+				if gid and _hg_group_id(d)!=gid:continue
+				if not gid and _hg_base_name(d.get('series_name')or'')!=base:continue
+				return d
+		return None
+	got={self_no:sd}
+	try:
+		_ks=[n for n,g in((n,g)for n,g in((x,None)for x in range(1,21)))]
+		with concurrent.futures.ThreadPoolExecutor(max_workers=10)as ex:
+			fs={ex.submit(one,n):n for n in range(1,21)}
+		for f in list(fs):
+			try:d=f.result(timeout=max(.1,(t_end-time.time())))
+			except Exception:d=None
+			if d:got[fs[f]]=d
+	except Exception:0
+	if len(got)<2:
+		out=[(0,sd)];_HG_SEASON_CACHE[ck]=time.time(),out;return out
+	nums=set(got.keys());_ok=nums==set(range(1,max(nums)+1))
+	if gid and _ok:_hg_group_put(gid,sorted(got.items()))
+	out=sorted(got.items(),key=lambda t:t[0]if t[0]else 1)
+	_HG_SEASON_CACHE[ck]=time.time(),out
+	return out
+
 def _hg_seasons(sid,sd,budget=9.):
 	ck='season:'+str(sid);hit=_HG_SEASON_CACHE.get(ck)
 	if hit and time.time()-hit[0]<900:return hit[1]
@@ -1790,7 +1847,7 @@ def _hg_seasons(sid,sd,budget=9.):
 	if not base:return[(0,sd)]
 	t_end=time.time()+budget;_nm0=sd.get('series_name')or'';_bare=_hg_bare_style(_nm0);_main_ref=_hg_main_style(_nm0);known={_hg_season_no(_nm0)or 1:str(sid)};extra=[]
 	try:
-		for(csid,nm)in _hg_candidates(base,1,time.time()+min(3.,budget)):
+		for(csid,nm)in _hg_candidates(base,2,time.time()+min(6.,budget)):
 			n=_hg_season_no(nm)
 			if not n and _main_ref and _hg_main_style(nm)==_main_ref:n=1
 			if n and n not in known:known[n]=csid
@@ -1854,11 +1911,41 @@ def _hg_seasons(sid,sd,budget=9.):
 						except Exception:continue
 						if _d and _hg_group_id(_d)==gid:found[str(_d.get('series_id')or'')]=_d;_got.add(_n)
 			except Exception:0
-	seasons=[]
+	try:
+		_multi=len(found)>=2 or (_hg_season_no(sd.get('series_name')or'')or 0)>1
+		# 站点搜索每次给的季不一样：直接对「剧名+第N季」逐季点名，1..20 季一轮扫完
+		if _multi and time.time()<t_end-0.5:
+			def _probe_one(n):
+				for kw in (base+'第%s季'%_hg_cn(n),base+'第%d季'%n,base+'第%s部'%_hg_cn(n)):
+					try:_cl=_hg_candidates(kw,1,time.time()+4)[:5]
+					except Exception:_cl=[]
+					for(_cid,_nm)in(_cl or[]):
+						if not _cid or str(_cid)in found or _hg_season_no(_nm)!=n:continue
+						if _hg_base_name(_nm)!=base:continue
+						try:_d=_hg_sd(_cid)
+						except Exception:_d={}
+						if _d and (not gid or _hg_group_id(_d)==gid):return _d
+						if _d and _hg_base_name(_d.get('series_name')or'')==base:return _d
+				return None
+			_missing=[n for n in range(1,21)if not any(_hg_season_no(d.get('series_name')or'')==n for d in found.values())]
+			with concurrent.futures.ThreadPoolExecutor(max_workers=min(10,len(_missing)or 1))as _ex:
+				_fs={_ex.submit(_probe_one,n):n for n in _missing}
+			for _f in list(_fs):
+				try:_d=_f.result(timeout=max(.15,(t_end-time.time())))
+				except Exception:_d=None
+				if _d and str(_d.get('series_id')or''):found[str(_d.get('series_id'))]=_d
+	except Exception:0
+	seasons=[];_bt={}
 	for(x,d)in found.items():
 		if not d:continue
-		if x!=str(sid)and _hg_group_id(d)!=gid:continue
-		seasons.append((_hg_season_no(d.get('series_name')or''),d))
+		_nm2=_hg_base_name(d.get('series_name')or'')
+		if gid:
+			if _hg_group_id(d)!=gid:continue
+		elif x!=str(sid)and _nm2!=base:continue
+		_n=_hg_season_no(d.get('series_name')or'')or 1
+		if _n in _bt:continue
+		_bt[_n]=(_n,d)
+		seasons.append((_n,d))
 	def _vset(d):return set(str(v)for v in d.get('vid_list')or[])
 	_self_v=_vset(sd);_uniq=[]
 	for(no,d)in seasons:
@@ -2033,11 +2120,18 @@ def _hg_season_page(page):
 		out.append({'vod_id':sid,'vod_name':str(it.get('base')or head.get('name')or''),'vod_pic':str(head.get('pic')or''),'vod_remarks':label,'vod_content':'按标题识别到%s；点开详情会按组号把同一部的其它季补成一季一条线路。'%label})
 	return{'page':page,'pagecount':max(1,(total+size-1)//size),'limit':len(out),'total':total,'list':out}
 _HG_SEARCH_PRIMED=[False]
+_HG_SEARCH_UA='Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36'
+
+
 def _search_api(key:str,page:int=1)->dict:
 	empty={'searchList':[],'totalCount':0,'totalPages':1,'hasMore':False};params={'aid':'8662','query':str(key or''),'page':str(max(1,int(page or 1)))}
 	def _once():
 		try:
-			r=_hg_session().get(SITE+'/api/search/result',params=params,timeout=8,headers={'Accept':'application/json, text/plain, */*'})
+			r=_hg_session().get(SITE+'/api/search/result',params=params,timeout=8,headers={'Accept':'application/json, text/plain, */*','User-Agent':_HG_SEARCH_UA})
+			if r.status_code==503:
+				try:_hg_session().get(SITE+'/',timeout=8,headers={'User-Agent':_HG_SEARCH_UA,'Accept':'text/html'})
+				except Exception:0
+				r=_hg_session().get(SITE+'/api/search/result',params=params,timeout=8,headers={'Accept':'application/json, text/plain, */*','User-Agent':_HG_SEARCH_UA})
 			if r.status_code!=200:return None
 			return r.json()
 		except Exception:return None
@@ -2045,7 +2139,7 @@ def _search_api(key:str,page:int=1)->dict:
 	try:
 		if not(isinstance(data,dict)and data.get('searchList'))and not _HG_SEARCH_PRIMED[0]:
 			_HG_SEARCH_PRIMED[0]=True
-			try:_hg_session().get(SITE+'/',timeout=8)
+			try:_hg_session().get(SITE+'/',timeout=8,headers={'User-Agent':_HG_SEARCH_UA,'Accept':'text/html'})
 			except Exception:0
 			data=_once()
 	except Exception:data=data if isinstance(data,dict)else None
@@ -2492,7 +2586,7 @@ class Spider(_BaseSpider):
 		sid=str(ids[0]if isinstance(ids,(list,tuple))else ids);sid=sid.replace('hg-series-v1:','');s={};seasons=[]
 		try:
 			_c=_hg_disk_load().get(sid)
-			if isinstance(_c,dict)and _c.get('v')==4 and _hg_cache_has_vids(_c.get('self'))and time.time()-float(_c.get('ts')or 0)<(12*3600 if len(_c.get('seasons')or[])>1 else 24*3600):
+			if isinstance(_c,dict)and _c.get('v')==5 and _hg_cache_has_vids(_c.get('self'))and time.time()-float(_c.get('ts')or 0)<(12*3600 if len(_c.get('seasons')or[])>1 else 24*3600):
 				seasons=[(int(x.get('no')or 0),x.get('sd')or{})for x in _c.get('seasons')or[]if isinstance(x,dict)]
 				# 磁盘里存过「半截」的集数就别信，丢掉重取（否则会一直显示不全）
 				_short=False
@@ -2506,11 +2600,11 @@ class Spider(_BaseSpider):
 		except Exception:s={};seasons=[]
 		if not s:
 			s=_hg_sd(sid)
-			try:seasons=_hg_seasons(sid,s)
+			try:seasons=_hg_seasons2(sid,s)
 			except Exception:seasons=[(0,s)]
 			try:
 				if not _hg_nums_ok(seasons):raise HongguoPluginError('季未补齐，先不落详情缓存')
-				_all=_hg_disk_load();_payload={'v':4,'ts':time.time(),'self':_hg_slim(s),'seasons':[{'no':no,'sd':_hg_slim(d)}for(no,d)in seasons]};_all[sid]=_payload
+				_all=_hg_disk_load();_payload={'v':5,'ts':time.time(),'self':_hg_slim(s),'seasons':[{'no':no,'sd':_hg_slim(d)}for(no,d)in seasons]};_all[sid]=_payload
 				for(_no,_d)in seasons:
 					_xid=str(_d.get('series_id')or'')
 					if _xid and _xid!=sid:_all[_xid]=_payload
