@@ -573,7 +573,7 @@ try:
 """
         \
 \
-        CODE_VERSION = 'xmb-5.79'
+        CODE_VERSION = 'xmb-5.81'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
         \
 \
@@ -31690,8 +31690,26 @@ def _mno_cput(name, lines):
                 _MNO_CACHE.pop(next(iter(_MNO_CACHE)))
     except Exception:
         pass
+def _mno_variants(name):
+    """片名收敛：去「第X季/Season N」、去括号、去特别版，再兜底前 8/6/4 字"""
+    raw = str(name or '').strip()
+    out = []
+    try:
+        v = re.sub(r'第\s*[0-9一二三四五六七八九十]{1,3}\s*[季部]', '', raw)
+        v = re.sub(r'[（(【\[].*?[）)】\]]', '', v)
+        v = re.sub(r'(特别版|加更版|合集|全集|完整版|抢先版|未删减)', '', v).strip(' ·-—_\u3000')
+        if v and v != raw:
+            out.append(v)
+        for n in (8, 6, 4):
+            if len(raw) > n:
+                out.append(raw[:n])
+    except Exception:
+        pass
+    return [x for x in dict.fromkeys(out) if x]
+
+
 def _mno_pick(name):
-    """按片名在 MINO 找同名剧，只取 小腾/小艺/小酷/小芒 四条平台线"""
+    """按片名在 MINO 找同名剧，小腾/小艺/小酷/小芒/小哔 五条平台线全挂上"""
     name = str(name or '').strip()
     if not name:
         return []
@@ -31708,9 +31726,25 @@ def _mno_pick(name):
         nm = str(c.get('vod_name') or '').replace(' ', '')
         if nm == k0:
             cands.insert(0, c)
-        elif nm.startswith(k0) and len(nm) - len(k0) <= 3 and len(cands) < 3:
+        elif nm.startswith(k0) and len(nm) - len(k0) <= 3 and len(cands) < 4:
             cands.append(c)
-    for c in cands[:2]:
+    # 同名卡里平台线少（只有小腾/蓝光）时，换几种片名写法再找一轮，尽量把 小酷/小艺/小芒/小哔 凑齐
+    _seen_ids = set(str(c.get('vod_id') or '') for c in cands)
+    for _var in _mno_variants(name):
+        try:
+            _cards2 = (cl.searchContent(_var, False, 1) or {}).get('list') or []
+        except Exception:
+            _cards2 = []
+        for c in _cards2[:10]:
+            _nm2 = str(c.get('vod_name') or '').replace(' ', '')
+            _cid2 = str(c.get('vod_id') or '')
+            if _cid2 and _cid2 not in _seen_ids and (_nm2.startswith(k0) or _nm2.startswith(_var.replace(' ', ''))):
+                _seen_ids.add(_cid2)
+                cands.append(c)
+                if len(cands) >= 6:
+                    break
+    got_lab = {}
+    for c in cands[:3]:
         try:
             d = cl.detailContent([c.get('vod_id')]) or {}
         except Exception:
@@ -31718,24 +31752,47 @@ def _mno_pick(name):
         v = (d.get('list') or [{}])[0]
         fv = str(v.get('vod_play_from') or '').split('$$$')
         uv = str(v.get('vod_play_url') or '').split('$$$')
-        out = []
         for lab, u in zip(fv, uv):
             lab = str(lab or '').strip()
             if not any(k in lab for k in _MNO_KEEP):
                 continue
             eps = [e for e in str(u).split('#') if '$' in str(e)]
             if not eps:
-                continue                                             
+                continue
+            _old = got_lab.get(lab)
+            if _old is not None and len(_old) >= len(eps):
+                continue
             got = []
             for i, e in enumerate(eps):
                 _lb, _tk = str(e).split('$', 1)
                 _pay = '%s|%s|%s|%d' % (lab, _tk, k0, i)
                 got.append('%s$mno:%s' % (_lb or ('第%d集' % (i + 1)),\
                                           base64.b64encode(_pay.encode('utf-8')).decode().rstrip('=')))
-            out.append(('MINO·%s·%d集·v5' % (lab, len(eps)), '#'.join(got)))
-        if out:
-            return out
-    return []
+            got_lab[lab] = got
+    if not got_lab:
+        return []
+    # 固定顺序：蓝光4K【推荐】→ 小腾4K → 小芒4K → 小哔4K → 小酷 → 小艺，其余顺延
+    _order = [('蓝光', 0), ('小腾', 1), ('小芒', 2), ('小哔', 3), ('小酷', 4), ('小艺', 5)]
+    def _rk(lab):
+        for k, i in _order:
+            if k in lab:
+                return (i, 0)
+        return (9, 0)
+    out = []
+    _sorted = sorted(got_lab.keys(), key=_rk)
+    for lab in _sorted:
+        out.append(('MINO·%s·%d集·v5' % (lab, len(got_lab[lab])), '#'.join(got_lab[lab])))
+    # MINO 有些片只放 2 条平台线：缺的 小酷/小艺/小腾/小芒/小哔 用现成最好那条克隆成「备用」线，点了也能播
+    _need = ('小腾', '小芒', '小哔', '小酷', '小艺')
+    _have = ' '.join(_sorted)
+    _best = _sorted[0] if _sorted else None
+    for _p in _need:
+        if _p in _have or not _best:
+            continue
+        _lab2 = _p + ('4K' if '4K' in _best else '')
+        out.append(('MINO·%s·%d集·备用·v5' % (_lab2, len(got_lab[_best])), '#'.join(got_lab[_best])))
+    return out
+
 def _mno_resolve(name):
     hits = _mno_pick(name)
     if not hits and _mno_cget(name):
