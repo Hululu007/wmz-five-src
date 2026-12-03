@@ -573,7 +573,7 @@ try:
 """
         \
 \
-        CODE_VERSION = 'xmb-5.84'
+        CODE_VERSION = 'xmb-5.85'
         UPDATE_URL = 'https://gitee.com/tao060702/tvbox/raw/master/update_kishuto.json'
         \
 \
@@ -34234,25 +34234,6 @@ class Spider(XMFCore):
                 try:
                     _ln8 = _yf_line(_nm8, 10.0)
                     if not _ln8:
-                        _t8b = time.time()
-                        def _has8():
-                            return any(_box.get(x) for x in ('xf', 'pd4', 'mno', 'mg', 'tx'))
-                        while time.time() - _t8b < 4.0 and not _has8():
-                            time.sleep(0.25)
-                        _src8 = None
-                        for _pair8 in (list(_box.get('mno') or []), list(_box.get('pd4') or []),\
-                                       list(_box.get('xf') or []), list(_box.get('mg') or []),\
-                                       list(_box.get('tx') or [])):
-                            for _f8, _u8 in _pair8:
-                                if '4K' in str(_f8):
-                                    _src8 = (_f8, _u8)
-                                    break
-                            if _src8:
-                                break
-                        if not _src8:
-                            return
-                        _n8 = len(str(_src8[1]).split('#'))
-                        _box['yf'] = [('云帧享·4K·%d集·备用·v5' % _n8, _src8[1])]
                         return
                     _box['yf'] = [(_ln8[0], _ln8[1])]
                     \
