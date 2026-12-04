@@ -80,17 +80,6 @@
       "filterable": 0,
       "changeable": 1,
       "timeout": 60
-    },
-    {
-      "key": "jm",
-      "name": "🎬剧迷影｜影视",
-      "type": 3,
-      "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/jm.py",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0,
-      "changeable": 1,
-      "timeout": 90
     }
   ],
   "lives": [
