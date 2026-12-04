@@ -728,6 +728,10 @@ class Spider(Spider):
                 s.init('')
             except Exception:
                 pass
+            try:
+                s.detail_budget = 20.0
+            except Exception:
+                pass
             self._xmb_obj = s
         except Exception:
             self._xmb_obj = False
@@ -804,9 +808,10 @@ class Spider(Spider):
                 continue
             vod['vod_play_from'] = '$$$'.join(froms)
             vod['vod_play_url'] = v.get('vod_play_url') or ''
-            if not isinstance(getattr(self, '_xmb_cache', None), dict):
-                self._xmb_cache = {}
-            self._xmb_cache[ck] = (time.time(), vod['vod_play_from'], vod['vod_play_url'])
+            if len(froms) >= 6:
+                if not isinstance(getattr(self, '_xmb_cache', None), dict):
+                    self._xmb_cache = {}
+                self._xmb_cache[ck] = (time.time(), vod['vod_play_from'], vod['vod_play_url'])
             return True
         return False
 
