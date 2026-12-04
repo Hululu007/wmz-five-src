@@ -1251,7 +1251,8 @@ class Spider(Spider):
             if len(froms) < 3 and tried < 2:
                 continue
             urls = (v.get('vod_play_url') or '').split('$$$')
-            keep = [(f, urls[i] if i < len(urls) else '') for i, f in enumerate(froms) if '影探' not in f]
+            keep = [(f, urls[i] if i < len(urls) else '') for i, f in enumerate(froms)
+                    if ('影探' not in f and '咕噜' not in f)]
             if not keep:
                 continue
             froms = [k[0] for k in keep]
