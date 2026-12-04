@@ -1082,11 +1082,7 @@ class Spider(Spider):
             except Exception as e:
                 self._xmb_err = 'init:' + str(e)[:30]
             try:
-                s.detail_budget = 6.0
-                s.SPEED_BUDGET = 0.8
-                s.BD_BUDGET = 4.0
-                s.XF_BUDGET = 2.0
-                s.DETAIL_WAIT = 4.5
+                s.detail_budget = 20.0
             except Exception:
                 pass
             self._xmb_obj = s
@@ -1194,25 +1190,11 @@ class Spider(Spider):
             return False
         name = (vod.get('vod_name') or '').strip()
         ck = 'L:' + name + '|' + str(vod.get('vod_year') or '')
-        if not isinstance(getattr(self, '_xmb_cache', None), dict):
-            self._xmb_cache = {}
-        hit = self._xmb_cache.get(ck)
-        if not hit:
-            try:
-                _raw = self._get_cache('mino_lines')
-                _obj = json.loads(_raw) if _raw else {}
-                _it = (_obj or {}).get(ck)
-                if _it and len(_it) >= 3:
-                    hit = (float(_it[0]), _it[1], _it[2], 2592000)
-                    self._xmb_cache[ck] = hit
-            except Exception:
-                hit = None
-        if hit:
-            _ttl = hit[3] if len(hit) > 3 else 1800
-            if time.time() - hit[0] < _ttl:
-                vod['vod_play_from'] = hit[1]
-                vod['vod_play_url'] = hit[2]
-                return True
+        hit = getattr(self, '_xmb_cache', {}).get(ck)
+        if hit and time.time() - hit[0] < 1800:
+            vod['vod_play_from'] = hit[1]
+            vod['vod_play_url'] = hit[2]
+            return True
         year = str(vod.get('vod_year') or '')
         qs = []
         for q in (name, re.sub(r'[（(【\[].*$', '', name).strip(),
@@ -1275,26 +1257,10 @@ class Spider(Spider):
             froms = [k[0] for k in keep]
             vod['vod_play_from'] = '$$$'.join(froms)
             vod['vod_play_url'] = '$$$'.join([k[1] for k in keep])
-            if not isinstance(getattr(self, '_xmb_cache', None), dict):
-                self._xmb_cache = {}
-            _old = self._xmb_cache.get(ck)
-            _oldn = len((_old[1] or '').split('$$$')) if _old else 0
-            if len(froms) >= _oldn:
-                self._xmb_cache[ck] = (time.time(), vod['vod_play_from'], vod['vod_play_url'],
-                                       1800 if len(froms) >= 6 else 180)
-                if len(froms) >= 3:
-                    try:
-                        _raw = self._get_cache('mino_lines')
-                        _obj = json.loads(_raw) if _raw else {}
-                        if not isinstance(_obj, dict):
-                            _obj = {}
-                        _obj[ck] = [time.time(), vod['vod_play_from'], vod['vod_play_url']]
-                        if len(_obj) > 60:
-                            for _k in sorted(_obj, key=lambda z: _obj[z][0])[:len(_obj) - 60]:
-                                _obj.pop(_k, None)
-                        self._set_cache('mino_lines', json.dumps(_obj, ensure_ascii=False)[:300000])
-                    except Exception:
-                        pass
+            if len(froms) >= 6:
+                if not isinstance(getattr(self, '_xmb_cache', None), dict):
+                    self._xmb_cache = {}
+                self._xmb_cache[ck] = (time.time(), vod['vod_play_from'], vod['vod_play_url'])
             return True
         return False
 
@@ -1306,7 +1272,7 @@ class Spider(Spider):
         if not isinstance(d, dict):
             return {'list': []}
         info = d.get('vod_info') or d
-        # 还原：只留一条正片，线路全部交给小蜜蜂引擎拼
+        # 只保留一条：取集数最多的一组，重复线路全部丢弃
         players = info.get('vod_url_with_player') or []
         best = []
         for p in players:
@@ -1344,19 +1310,8 @@ class Spider(Spider):
             pass
         _ln = 0
         try:
-            import threading
-            _v2 = dict(vod)
-            _th = threading.Thread(target=lambda: self._xmb_lines(_v2), daemon=True)
-            _th.start()
-            _th.join(4.5)
-            if not _th.is_alive() and _v2.get('vod_play_from'):
-                vod['vod_play_from'] = _v2['vod_play_from']
-                vod['vod_play_url'] = _v2['vod_play_url']
+            self._xmb_lines(vod)
             _ln = len([z for z in (vod.get('vod_play_from') or '').split('$$$') if z])
-            if _ln <= 1:
-                self._xmb_err = 'wait'
-            if _ln <= 1:
-                self._xmb_err = 'wait'
         except Exception as e:
             self._xmb_err = 'detail:' + str(e)[:30]
         self._cur_name = vod.get('vod_name') or ''
