@@ -1306,28 +1306,15 @@ class Spider(Spider):
         if not isinstance(d, dict):
             return {'list': []}
         info = d.get('vod_info') or d
-        # MINO 自己的多条平台线全部保留（瞬得，含 4K），不再只留一条正片
+        # 还原：只留一条正片，线路全部交给小蜜蜂引擎拼
         players = info.get('vod_url_with_player') or []
-        froms, urls = [], []
-        _seen_lab = set()
+        best = []
         for p in players:
             eps = [x for x in (p.get('url') or '').split('#') if x and '$' in x]
-            if not eps:
-                continue
-            _nm = str(p.get('name') or p.get('from') or '').strip() or '线路'
-            _lab = 'MINO·%s·%d集' % (_nm, len(eps))
-            if _lab in _seen_lab:
-                continue
-            _seen_lab.add(_lab)
-            froms.append(_lab)
-            urls.append('#'.join(eps))
-        best = []
-        if not froms:
-            for p in players:
-                eps = [x for x in (p.get('url') or '').split('#') if x and '$' in x]
-                if eps:
-                    best = eps
-                    break
+            if eps:
+                best = eps
+                break
+        froms, urls = [], []
         if best:
             froms.append('正片')
             urls.append('#'.join(best))
@@ -1361,32 +1348,13 @@ class Spider(Spider):
             _v2 = dict(vod)
             _th = threading.Thread(target=lambda: self._xmb_lines(_v2), daemon=True)
             _th.start()
-            _th.join(3.0)
-            # 引擎线路追加到 MINO 线路后面，按第一集播放值去重
-            _toks = set()
-            for _u in urls:
-                _first = (_u or '').split('#')[0]
-                _toks.add(_first.split('$')[-1] if '$' in _first else _first)
-            for _f, _u in zip((_v2.get('vod_play_from') or '').split('$$$'),
-                              (_v2.get('vod_play_url') or '').split('$$$')):
-                _f = (_f or '').strip()
-                if not _f or not _u:
-                    continue
-                _first = _u.split('#')[0]
-                _tok = _first.split('$')[-1] if '$' in _first else _first
-                if _tok and _tok in _toks:
-                    continue
-                if _tok:
-                    _toks.add(_tok)
-                if ('影探' in _f) or (_f in froms):
-                    continue
-                froms.append(_f)
-                urls.append(_u)
-                if len(froms) >= 20:
-                    break
-            vod['vod_play_from'] = '$$$'.join(froms)
-            vod['vod_play_url'] = '$$$'.join(urls)
-            _ln = len(froms)
+            _th.join(4.5)
+            if not _th.is_alive() and _v2.get('vod_play_from'):
+                vod['vod_play_from'] = _v2['vod_play_from']
+                vod['vod_play_url'] = _v2['vod_play_url']
+            _ln = len([z for z in (vod.get('vod_play_from') or '').split('$$$') if z])
+            if _ln <= 1:
+                self._xmb_err = 'wait'
             if _ln <= 1:
                 self._xmb_err = 'wait'
         except Exception as e:
