@@ -610,6 +610,71 @@ def _dm_push(url):
 
 
 # ================================================================= 站点客户端
+_KV = {}
+_KV_FILE = [None]
+
+
+def _kv_path():
+    if _KV_FILE[0] is not None:
+        return _KV_FILE[0]
+    cands = []
+    try:
+        import tempfile
+        cands.append(os.path.join(tempfile.gettempdir(), 'mino_kv.json'))
+    except Exception:
+        pass
+    try:
+        cands.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mino_kv.json'))
+    except Exception:
+        pass
+    cands.append('/sdcard/mino_kv.json')
+    for c in cands:
+        try:
+            d = os.path.dirname(c)
+            if d and not os.path.isdir(d):
+                os.makedirs(d, exist_ok=True)
+            with open(c, 'a', encoding='utf-8'):
+                pass
+            _KV_FILE[0] = c
+            return c
+        except Exception:
+            continue
+    _KV_FILE[0] = ''
+    return ''
+
+
+def _kv_load():
+    if _KV:
+        return
+    p = _kv_path()
+    if not p:
+        return
+    try:
+        with open(p, 'r', encoding='utf-8') as f:
+            obj = json.load(f)
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if isinstance(v, str):
+                    _KV[k] = v
+    except Exception:
+        pass
+
+
+def _kv_save(key, val):
+    p = _kv_path()
+    if not p:
+        return
+    try:
+        _kv_load()
+        _KV[key] = val
+        tmp = p + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(_KV, f, ensure_ascii=False)
+        os.replace(tmp, p)
+    except Exception:
+        pass
+
+
 class Spider(Spider):
 
     def getName(self):
@@ -640,16 +705,28 @@ class Spider(Spider):
 
     # ------------------------------------------------------------ 缓存
     def _get_cache(self, key):
+        v = _KV.get(key)
+        if v:
+            return v
         try:
-            return self.getCache(key)
+            v = self.getCache(key)
         except Exception:
-            return ''
+            v = ''
+        if v:
+            _KV[key] = v
+            return v
+        _kv_load()
+        return _KV.get(key) or ''
 
     def _set_cache(self, key, val):
+        if val is None:
+            return
+        _KV[key] = val
         try:
             self.setCache(key, val)
         except Exception:
             pass
+        _kv_save(key, val)
 
     def _cached_host(self):
         return self._get_cache('mino_host') or ''
@@ -1229,15 +1306,28 @@ class Spider(Spider):
         if not isinstance(d, dict):
             return {'list': []}
         info = d.get('vod_info') or d
-        # 只保留一条：取集数最多的一组，重复线路全部丢弃
+        # MINO 自己的多条平台线全部保留（瞬得，含 4K），不再只留一条正片
         players = info.get('vod_url_with_player') or []
-        best = []
+        froms, urls = [], []
+        _seen_lab = set()
         for p in players:
             eps = [x for x in (p.get('url') or '').split('#') if x and '$' in x]
-            if eps:
-                best = eps
-                break
-        froms, urls = [], []
+            if not eps:
+                continue
+            _nm = str(p.get('name') or p.get('from') or '').strip() or '线路'
+            _lab = 'MINO·%s·%d集' % (_nm, len(eps))
+            if _lab in _seen_lab:
+                continue
+            _seen_lab.add(_lab)
+            froms.append(_lab)
+            urls.append('#'.join(eps))
+        best = []
+        if not froms:
+            for p in players:
+                eps = [x for x in (p.get('url') or '').split('#') if x and '$' in x]
+                if eps:
+                    best = eps
+                    break
         if best:
             froms.append('正片')
             urls.append('#'.join(best))
@@ -1271,11 +1361,32 @@ class Spider(Spider):
             _v2 = dict(vod)
             _th = threading.Thread(target=lambda: self._xmb_lines(_v2), daemon=True)
             _th.start()
-            _th.join(12.5)
-            if not _th.is_alive() and _v2.get('vod_play_from'):
-                vod['vod_play_from'] = _v2['vod_play_from']
-                vod['vod_play_url'] = _v2['vod_play_url']
-            _ln = len([z for z in (vod.get('vod_play_from') or '').split('$$$') if z])
+            _th.join(3.0)
+            # 引擎线路追加到 MINO 线路后面，按第一集播放值去重
+            _toks = set()
+            for _u in urls:
+                _first = (_u or '').split('#')[0]
+                _toks.add(_first.split('$')[-1] if '$' in _first else _first)
+            for _f, _u in zip((_v2.get('vod_play_from') or '').split('$$$'),
+                              (_v2.get('vod_play_url') or '').split('$$$')):
+                _f = (_f or '').strip()
+                if not _f or not _u:
+                    continue
+                _first = _u.split('#')[0]
+                _tok = _first.split('$')[-1] if '$' in _first else _first
+                if _tok and _tok in _toks:
+                    continue
+                if _tok:
+                    _toks.add(_tok)
+                if ('影探' in _f) or (_f in froms):
+                    continue
+                froms.append(_f)
+                urls.append(_u)
+                if len(froms) >= 20:
+                    break
+            vod['vod_play_from'] = '$$$'.join(froms)
+            vod['vod_play_url'] = '$$$'.join(urls)
+            _ln = len(froms)
             if _ln <= 1:
                 self._xmb_err = 'wait'
         except Exception as e:
