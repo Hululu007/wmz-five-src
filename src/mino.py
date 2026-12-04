@@ -487,14 +487,33 @@ def _off_bl():
     return _off_items([(x.get('title'), x.get('cover')) for x in lst], 'B站·热播')
 
 
-def _off_home():
-    out, seen = [], set()
-    for fn in (_off_tx, _off_iq, _off_yk, _off_mg, _off_bl):
+def _off_home(budget=6.5):
+    """五个平台并发拉，谁慢就丢谁，整体不超过 budget 秒"""
+    import threading
+    fns = [('腾讯视频·热播', _off_tx), ('爱奇艺·热播', _off_iq), ('优酷·热播', _off_yk),
+           ('芒果TV·热播', _off_mg), ('B站·热播', _off_bl)]
+    box = {}
+    lock = threading.Lock()
+
+    def run(lb, fn):
         try:
             part = fn() or []
         except Exception:
             part = []
-        for it in part:
+        with lock:
+            box[lb] = part
+
+    ths = []
+    for lb, fn in fns:
+        t = threading.Thread(target=run, args=(lb, fn), daemon=True)
+        t.start()
+        ths.append(t)
+    dl = time.time() + budget
+    for t in ths:
+        t.join(max(0.0, dl - time.time()))
+    out, seen = [], set()
+    for lb, _ in fns:
+        for it in (box.get(lb) or []):
             if it['vod_name'] in seen:
                 continue
             seen.add(it['vod_name'])
@@ -977,12 +996,31 @@ class Spider(Spider):
     def homeVideoContent(self):
         if self._home_cache:
             return self._home_cache
+        # 壳缓存命中就秒开，后台再慢慢刷新
+        try:
+            raw = self._get_cache('mino_off_home')
+            if raw:
+                box = json.loads(raw)
+                if isinstance(box, dict) and box.get('list'):
+                    lst = box['list']
+                    self._home_cache = lst
+                    age = time.time() - float(box.get('t') or 0)
+                    if age > 1800:
+                        try:
+                            import threading
+                            threading.Thread(target=self._off_refresh, daemon=True).start()
+                        except Exception:
+                            pass
+                    return lst
+        except Exception:
+            pass
         try:
             off = _off_home()
         except Exception:
             off = []
         if len(off) >= 10:
             self._home_cache = off
+            self._set_cache('mino_off_home', json.dumps({'t': time.time(), 'list': off}, ensure_ascii=False))
             return off
         items = []
         data = self._api_soft('/api/v1/recommend/labels',
@@ -1226,6 +1264,15 @@ class Spider(Spider):
                 self._xmb_cache[ck] = (time.time(), vod['vod_play_from'], vod['vod_play_url'])
             return True
         return False
+
+    def _off_refresh(self):
+        try:
+            off = _off_home()
+        except Exception:
+            off = []
+        if len(off) >= 10:
+            self._home_cache = off
+            self._set_cache('mino_off_home', json.dumps({'t': time.time(), 'list': off}, ensure_ascii=False))
 
     def _off_detail(self, name):
         """首页官方热播点进来：先 MINO 自己找，找不到再用小蜜蜂按剧名搜"""
