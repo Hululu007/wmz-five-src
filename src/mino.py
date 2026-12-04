@@ -847,6 +847,11 @@ class Spider(Spider):
         result['list'] = self.homeVideoContent()
         return result
 
+    @staticmethod
+    def _is_duanju(v):
+        txt = ' '.join(str(v.get(k) or '') for k in ('type_name', 'vod_remarks', 'vod_name'))
+        return ('短剧' in txt) or ('微短剧' in txt)
+
     def homeVideoContent(self):
         if self._home_cache:
             return self._home_cache
@@ -857,14 +862,17 @@ class Spider(Spider):
             for grp in data:
                 for it in (grp.get('list') or []):
                     if it.get('title') and it.get('id'):
-                        items.append(self._vod_from_label(it))
+                        v = self._vod_from_label(it)
+                        if not self._is_duanju(v):
+                            items.append(v)
                 if len(items) >= 30:
                     break
         if not items:
             d = self._api_soft('/api/v1/category/videos',
                                {'type_id': 2, 'sort': 'time', 'page': 1, 'page_size': 24})
             if isinstance(d, dict):
-                items = [self._vod_from_video(v) for v in (d.get('videos') or [])]
+                items = [self._vod_from_video(v) for v in (d.get('videos') or [])
+                         if not self._is_duanju(self._vod_from_video(v))]
         self._home_cache = items
         return items
 
