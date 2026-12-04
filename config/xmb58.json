@@ -6,14 +6,14 @@
   "sites": [
     {
       "key": "mino",
-      "name": "🎬MINO影视｜全剧",
+      "name": "🎬MINO影视·小蜜蜂线路｜全剧",
       "type": 3,
       "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/mino.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0,
       "changeable": 1,
-      "timeout": 90
+      "timeout": 120
     },
     {
       "key": "dmghg",

@@ -390,6 +390,8 @@ class Spider(Spider):
         self._sess = None
         self._home_cache = None
         self._cats = None
+        self._xmb_obj = None
+        self._xmb_cache = {}
 
     # ------------------------------------------------------------ 缓存
     def _get_cache(self, key):
@@ -704,6 +706,105 @@ class Spider(Spider):
             'total': total or len(videos),
         }
 
+
+    # ---------------- 小蜜蜂线路接入 ----------------
+    _XMB_URL = 'https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/xmb.py'
+
+    def _xmb(self):
+        obj = getattr(self, '_xmb_obj', None)
+        if obj is not None:
+            return obj or None
+        self._xmb_obj = False
+        try:
+            code, src = self._http(self._XMB_URL, timeout=20)
+            if code != 200 or 'class Spider' not in src:
+                raise Exception('xmb download %s' % code)
+            g = {'__name__': 'xmb_remote'}
+            exec(compile(src, 'xmb_remote.py', 'exec'), g)
+            s = g['Spider']()
+            s.init('')
+            self._xmb_obj = s
+        except Exception:
+            self._xmb_obj = False
+        return self._xmb_obj or None
+
+    def _xmb_core(self, s):
+        return re.sub(r'[^0-9A-Za-z\u4e00-\u9fff]', '', str(s or ''))
+
+    def _xmb_lines(self, vod):
+        x = self._xmb()
+        if not x:
+            return False
+        name = (vod.get('vod_name') or '').strip()
+        ck = 'L:' + name + '|' + str(vod.get('vod_year') or '')
+        hit = getattr(self, '_xmb_cache', {}).get(ck)
+        if hit and time.time() - hit[0] < 1800:
+            vod['vod_play_from'] = hit[1]
+            vod['vod_play_url'] = hit[2]
+            return True
+        year = str(vod.get('vod_year') or '')
+        qs = []
+        for q in (name, re.sub(r'[（(【\[].*$', '', name).strip(),
+                  re.sub(r'\s*第[一二三四五六七八九十0-9]+季', '', name).strip(),
+                  re.sub(r'[0-9]+$', '', name).strip(),
+                  name + (' ' + year if year else '')):
+            q = (q or '').strip()
+            if q and q not in qs:
+                qs.append(q)
+        cands = []
+        for q in qs[:3]:
+            try:
+                r = x.searchContent(q, False, '1') or {}
+            except Exception:
+                continue
+            for it in (r.get('list') or [])[:8]:
+                nm = it.get('vod_name') or ''
+                if nm and nm not in [c[1].get('vod_name') for c in cands]:
+                    cands.append((q, it))
+        if not cands:
+            return False
+        import difflib
+        def norm(v):
+            v = re.sub(r'[^0-9A-Za-z\u4e00-\u9fff]', '', str(v or ''))
+            return v.replace('0', '零').replace('1', '一').replace('2', '二').replace('3', '三').replace('4', '四').replace('5', '五').replace('6', '六').replace('7', '七').replace('8', '八').replace('9', '九')
+        t = norm(name)
+        scored = []
+        for q, it in cands:
+            c = norm(it.get('vod_name'))
+            sc = difflib.SequenceMatcher(None, t, c).ratio()
+            if t and (t in c or c in t):
+                sc += 0.35
+            if year and year in json.dumps(it, ensure_ascii=False):
+                sc += 0.05
+            scored.append((sc, it))
+        scored.sort(key=lambda z: -z[0])
+        tried = 0
+        for sc, it in scored:
+            if sc < 0.45:
+                break
+            if tried >= 2:
+                break
+            tried += 1
+            try:
+                d = x.detailContent([it['vod_id']])
+                v = (d.get('list') or [None])[0]
+            except Exception:
+                v = None
+            if not v:
+                continue
+            froms = [z for z in (v.get('vod_play_from') or '').split('$$$') if z]
+            if not froms:
+                continue
+            if len(froms) < 3 and tried < 2:
+                continue
+            vod['vod_play_from'] = '$$$'.join(froms)
+            vod['vod_play_url'] = v.get('vod_play_url') or ''
+            if not isinstance(getattr(self, '_xmb_cache', None), dict):
+                self._xmb_cache = {}
+            self._xmb_cache[ck] = (time.time(), vod['vod_play_from'], vod['vod_play_url'])
+            return True
+        return False
+
     def detailContent(self, ids):
         vid = str(ids[0] if isinstance(ids, list) else ids)
         if '#' in vid:
@@ -744,6 +845,10 @@ class Spider(Spider):
             'vod_play_from': '$$$'.join(froms),
             'vod_play_url': '$$$'.join(urls),
         }
+        try:
+            self._xmb_lines(vod)
+        except Exception:
+            pass
         return {'list': [vod]}
 
     def searchContent(self, key, quick=False, pg='1'):
@@ -921,6 +1026,14 @@ class Spider(Spider):
         return ''
 
     def playerContent(self, flag, id, vipFlags):
+        x = getattr(self, '_xmb_obj', None)
+        if x and flag and flag != '正片':
+            try:
+                r = x.playerContent(flag, id, vipFlags)
+                if r and r.get('url'):
+                    return r
+            except Exception:
+                pass
         token = str(id or '').strip()
         if '$' in token:
             token = token.split('$')[-1]
