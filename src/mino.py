@@ -375,6 +375,145 @@ def _b64d(s):
     return base64.b64decode(s + '=' * (-len(s) % 4))
 
 
+# ================================================================= 官方弹幕
+_DM_SRV = {'port': 0, 'data': {}, 'lock': None}
+
+
+def _dm_serve():
+    if _DM_SRV['port']:
+        return _DM_SRV['port']
+    try:
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        if _DM_SRV['lock'] is None:
+            _DM_SRV['lock'] = threading.Lock()
+
+        class _H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                k = self.path.split('/dm/', 1)[-1].split('.xml')[0]
+                x = _DM_SRV['data'].get(k) or b''
+                if not x:
+                    self.send_response(404)
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/xml; charset=utf-8')
+                self.send_header('Content-Length', str(len(x)))
+                self.end_headers()
+                self.wfile.write(x)
+
+        srv = ThreadingHTTPServer(('127.0.0.1', 0), _H)
+        _DM_SRV['port'] = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    except Exception:
+        _DM_SRV['port'] = 0
+    return _DM_SRV['port']
+
+
+def _dm_xml(rows):
+    """[(秒, 文本)] -> B 站 XML（各壳原生认）"""
+    out = ['<?xml version="1.0" encoding="UTF-8"?><i><chatserver>chat.bilibili.com'
+           '</chatserver><chatid>0</chatid><mission>0</mission><maxlimit>100000</maxlimit>']
+    for sec, txt in rows or []:
+        t = (str(txt) or '').replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        if not t:
+            continue
+        out.append('<d p="%s,1,25,16777215,0,0,0,0">%s</d>' % (int(float(sec or 0) * 1000), t))
+    out.append('</i>')
+    return ''.join(out).encode('utf-8')
+
+
+def _iq_tvids(name, timeout=8):
+    """爱奇艺魔镜搜索 -> 剧集 tvId 列表；片名对不上就不返回（防止串剧）"""
+    def walk(o, acc):
+        if isinstance(o, dict):
+            ai = o.get('albumInfo')
+            if isinstance(ai, dict) and ai.get('qipuId'):
+                acc.append((str(ai.get('title') or ''), str(ai.get('qipuId'))))
+            for v in o.values():
+                walk(v, acc)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v, acc)
+
+    h = {'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Safari/537.36',
+         'Referer': 'https://www.iqiyi.com/'}
+    r = requests.get('https://mesh.if.iqiyi.com/portal/lw/search/homePageV3',
+                     params={'key': name, 'pageNum': 1}, headers=h, timeout=timeout)
+    cands = []
+    walk(r.json(), cands)
+    if not cands:
+        return []
+    key = re.sub(r'[\s·:：\-—_《》()（）\[\]【】]', '', str(name))
+    best = None
+    for t, q in cands:
+        nt = re.sub(r'[\s·:：\-—_《》()（）\[\]【】]', '', t)
+        sc = 2 if nt == key else (1 if (nt and (key in nt or nt in key)) else 0)
+        if best is None or sc > best[0]:
+            best = (sc, q)
+    if not best or best[0] == 0:
+        return []
+    av = requests.get('https://pcw-api.iqiyi.com/albums/album/avlistinfo',
+                      params={'aid': best[1], 'page': 1, 'size': 120},
+                      headers=h, timeout=timeout).json()
+    dd = av.get('data') if isinstance(av, dict) else None
+    if not isinstance(dd, dict):
+        return []
+    eps = dd.get('epsodelist') or dd.get('eps') or []
+    out = []
+    for e in eps:
+        tv = str((e or {}).get('tvId') or '')
+        if tv:
+            out.append(tv)
+    return out
+
+
+def _iq_rows(tv, timeout=6):
+    """爱奇艺官方弹幕：cmts.iqiyi.com/bullet/<tvId>/300_<n>.z（zlib），并发 12 页"""
+    import threading
+    import zlib as _z
+    h = {'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Safari/537.36',
+         'Referer': 'https://www.iqiyi.com/'}
+    pages = []
+    lk = threading.Lock()
+
+    def one(i):
+        try:
+            u = 'https://cmts.iqiyi.com/bullet/%s/%s/%s_300_%d.z' % (tv[-4:-2], tv[-2:], tv, i)
+            rr = requests.get(u, headers=h, timeout=timeout)
+            if rr.status_code != 200 or not rr.content:
+                return
+            raw = _z.decompress(bytearray(rr.content), 15 + 32).decode('utf-8', 'replace')
+            with lk:
+                pages.append(raw)
+        except Exception:
+            return
+
+    ts = [threading.Thread(target=one, args=(i,), daemon=True) for i in range(1, 13)]
+    [t.start() for t in ts]
+    [t.join(timeout) for t in ts]
+    rows = []
+    for raw in pages:
+        for block in re.findall(r'<bulletInfo>(.*?)</bulletInfo>', raw, re.S):
+            m1 = re.search(r'<content>(.*?)</content>', block, re.S)
+            m2 = re.search(r'<showTime>(.*?)</showTime>', block, re.S)
+            if not m1 or not m2:
+                continue
+            try:
+                sec = float(m2.group(1))
+            except Exception:
+                continue
+            txt = re.sub(r'<[^>]+>', '', m1.group(1)).strip()
+            if txt:
+                rows.append((sec, txt))
+    rows.sort(key=lambda x: x[0])
+    return rows
+
+
 # ================================================================= 站点客户端
 class Spider(Spider):
 
@@ -400,6 +539,9 @@ class Spider(Spider):
         self._xmb_obj = None
         self._xmb_cache = {}
         self._xmb_err = ''
+        self._ep = {}
+        self._dmc = {}
+        self._iqc = {}
 
     # ------------------------------------------------------------ 缓存
     def _get_cache(self, key):
@@ -742,6 +884,91 @@ class Spider(Spider):
     def _xmb_core(self, s):
         return re.sub(r'[^0-9A-Za-z\u4e00-\u9fff]', '', str(s or ''))
 
+    # ------------------------------------------------------------ 官方弹幕
+    def _ep_index(self, vod):
+        """详情里把 (线路, 播放值) -> (剧名, 第几集) 记下来，播放时才能取对应集的弹幕"""
+        nm = vod.get('vod_name') or ''
+        f = (vod.get('vod_play_from') or '').split('$$$')
+        u = (vod.get('vod_play_url') or '').split('$$$')
+        for i, fl in enumerate(f):
+            if i >= len(u):
+                break
+            for j, ent in enumerate((u[i] or '').split('#')):
+                if '$' not in ent:
+                    continue
+                label, tok = ent.split('$', 1)
+                tok = tok.strip()
+                if not tok:
+                    continue
+                m = re.search(r'(\d+)', label or '')
+                ep = int(m.group(1)) if m else (j + 1)
+                self._ep[(fl, tok)] = (nm, ep)
+        self._ep[('__name__', nm)] = (nm, 1)
+
+    def _dm_key(self, name, ep):
+        h = hashlib.md5(('%s|%s' % (name, ep)).encode('utf-8')).hexdigest()[:20]
+        return 'dm%s' % h
+
+    def _official_rows(self, name, ep, budget=5.0):
+        """爱奇艺官方弹幕（先按片名确认是同一部，再拉对应集）"""
+        import threading
+        key = (name, ep)
+        hit = self._dmc.get(key)
+        if hit and hit[1] > time.time():
+            return hit[0]
+        res = [None]
+
+        def run():
+            try:
+                tvs = self._iqc.get(name)
+                if tvs is None:
+                    tvs = _iq_tvids(name)
+                    self._iqc[name] = tvs
+                if not tvs:
+                    res[0] = []
+                    return
+                tv = tvs[min(max(ep, 1), len(tvs)) - 1]
+                res[0] = _iq_rows(tv)
+            except Exception:
+                res[0] = []
+
+        th = threading.Thread(target=run, daemon=True)
+        th.start()
+        th.join(budget)
+        rows = res[0] or []
+        if rows:
+            self._dmc[key] = (rows, time.time() + 3600)
+        return rows
+
+    def _danmaku(self, name, ep):
+        """返回壳要的 danmaku 列表：官方优先，官方拿不到才用自建库镜像"""
+        out = []
+        if not name:
+            return out
+        try:
+            rows = self._official_rows(name, ep)
+        except Exception:
+            rows = []
+        if rows:
+            port = _dm_serve()
+            if port:
+                k = self._dm_key(name, ep)
+                _DM_SRV['data'][k] = _dm_xml(rows)
+                out.append({'name': '爱奇艺官方弹幕', 'url': 'http://127.0.0.1:%d/dm/%s.xml' % (port, k)})
+        try:
+            N = globals().get('_XMB_NS') or {}
+            fx = N.get('_dm_pick') or N.get('_dm3_attach')
+            if fx:
+                for d in (fx(name, ep) or []):
+                    u = (d or {}).get('url') or ''
+                    if u and all(u != (o.get('url') or '') for o in out):
+                        if not d.get('name'):
+                            d['name'] = '自建库弹幕'
+                        out.append(d)
+        except Exception:
+            pass
+        return out
+
     def _xmb_lines(self, vod):
         x = self._xmb()
         if not x:
@@ -862,12 +1089,24 @@ class Spider(Spider):
             'vod_play_from': '$$$'.join(froms),
             'vod_play_url': '$$$'.join(urls),
         }
+        try:
+            self._ep_index(vod)
+        except Exception:
+            pass
         _ln = 0
         try:
             self._xmb_lines(vod)
             _ln = len([z for z in (vod.get('vod_play_from') or '').split('$$$') if z])
         except Exception as e:
             self._xmb_err = 'detail:' + str(e)[:30]
+        self._cur_name = vod.get('vod_name') or ''
+        try:
+            import threading
+            for _e in (1, 2):
+                threading.Thread(target=self._official_rows, args=(self._cur_name, _e),
+                                 daemon=True).start()
+        except Exception:
+            pass
         _tag = ('L%d' % _ln) if _ln else ('E:' + (self._xmb_err or 'none'))
         vod['vod_remarks'] = ((vod.get('vod_remarks') or '') + ' %s' % _tag).strip()
         return {'list': [vod]}
@@ -1052,7 +1291,7 @@ class Spider(Spider):
             try:
                 r = x.playerContent(flag, id, vipFlags)
                 if r and r.get('url'):
-                    return r
+                    return self._dm_attach(r, flag, id)
             except Exception:
                 pass
         token = str(id or '').strip()
@@ -1089,4 +1328,24 @@ class Spider(Spider):
             return result
         result['url'] = url
         result['verified'] = 1 if state == 'ok' else 0
+        return self._dm_attach(result, flag, id)
+
+    def _dm_attach(self, result, flag, id):
+        """挂官方弹幕：官方排第一，壳默认就用它"""
+        try:
+            raw = str(id or '')
+            tok = raw.split('$')[-1].strip() if '$' in raw else raw.strip()
+            meta = self._ep.get((flag, raw)) or self._ep.get((flag, tok))
+            if not meta:
+                meta = (getattr(self, '_cur_name', '') or '', 1)
+            dm = self._danmaku(meta[0], int(meta[1] or 1))
+            if dm:
+                old = result.get('danmaku') or []
+                if isinstance(old, dict):
+                    old = [old]
+                have = {str((o or {}).get('url') or '') for o in dm}
+                result['danmaku'] = dm + [o for o in old
+                                          if str((o or {}).get('url') or '') not in have]
+        except Exception:
+            pass
         return result
