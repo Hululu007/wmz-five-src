@@ -514,6 +514,39 @@ def _iq_rows(tv, timeout=6):
     return rows
 
 
+_DM_PUSHED = {}
+
+
+def _dm_push(url):
+    """有些壳不读 playerContent.danmaku，用壳自己的本地接口补推一次（播放器起来后 3 秒）"""
+    try:
+        import threading
+        import time as _t
+        from urllib.parse import quote as _q
+
+        now = _t.time()
+        if not url or now - float(_DM_PUSHED.get(url) or 0) < 60:
+            return
+        _DM_PUSHED[url] = now
+
+        def run():
+            for _i in range(3):
+                _t.sleep(3.0 + _i * 2)
+                try:
+                    s = requests.Session()
+                    s.trust_env = False
+                    r = s.get('http://127.0.0.1:9978/action?do=refresh&type=danmaku&path=' + _q(url, safe=''),
+                              timeout=3)
+                    if r.status_code == 200:
+                        return
+                except Exception:
+                    continue
+
+        threading.Thread(target=run, daemon=True).start()
+    except Exception:
+        pass
+
+
 # ================================================================= 站点客户端
 class Spider(Spider):
 
@@ -903,7 +936,18 @@ class Spider(Spider):
                 m = re.search(r'(\d+)', label or '')
                 ep = int(m.group(1)) if m else (j + 1)
                 self._ep[(fl, tok)] = (nm, ep)
+                self._ep[('', tok)] = (nm, ep)
         self._ep[('__name__', nm)] = (nm, 1)
+        # 壳可能在另一个实例/进程里调播放，内存映射会丢，落一份到壳缓存
+        try:
+            dump = {}
+            for (fl0, tk0), v0 in list(self._ep.items())[:600]:
+                if tk0 and not tk0.startswith('__'):
+                    dump['%s|%s' % (fl0, tk0[-60:])] = [v0[0], v0[1]]
+            self._set_cache('mino_ep', json.dumps(dump, ensure_ascii=False)[:200000])
+            self._set_cache('mino_last', nm)
+        except Exception:
+            pass
 
     def _dm_key(self, name, ep):
         h = hashlib.md5(('%s|%s' % (name, ep)).encode('utf-8')).hexdigest()[:20]
@@ -1335,9 +1379,19 @@ class Spider(Spider):
         try:
             raw = str(id or '')
             tok = raw.split('$')[-1].strip() if '$' in raw else raw.strip()
-            meta = self._ep.get((flag, raw)) or self._ep.get((flag, tok))
+            meta = self._ep.get((flag, raw)) or self._ep.get((flag, tok)) or self._ep.get(('', tok))
             if not meta:
-                meta = (getattr(self, '_cur_name', '') or '', 1)
+                try:
+                    dump = json.loads(self._get_cache('mino_ep') or '{}')
+                except Exception:
+                    dump = {}
+                if isinstance(dump, dict):
+                    for k, v in dump.items():
+                        if k.endswith('|' + tok[-60:]) and isinstance(v, list) and len(v) == 2:
+                            meta = (v[0], v[1])
+                            break
+            if not meta:
+                meta = (self._get_cache('mino_last') or getattr(self, '_cur_name', '') or '', 1)
             dm = self._danmaku(meta[0], int(meta[1] or 1))
             if dm:
                 old = result.get('danmaku') or []
@@ -1346,6 +1400,10 @@ class Spider(Spider):
                 have = {str((o or {}).get('url') or '') for o in dm}
                 result['danmaku'] = dm + [o for o in old
                                           if str((o or {}).get('url') or '') not in have]
+                try:
+                    _dm_push((dm[0] or {}).get('url') or '')
+                except Exception:
+                    pass
         except Exception:
             pass
         return result
