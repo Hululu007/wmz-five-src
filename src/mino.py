@@ -916,12 +916,11 @@ class Spider(Spider):
         txt = ' '.join(str(v.get(k) or '') for k in ('type_name', 'vod_remarks', 'vod_name', 'vod_content'))
         return ('短剧' in txt) or ('微短剧' in txt)
 
-    def homeVideoContent(self):
-        if self._home_cache:
-            return self._home_cache
+    def _home_fetch(self):
         items = []
         data = self._api_soft('/api/v1/recommend/labels',
-                              {'channel_id': 'home', 'platform': 'android', 'caps': 'h5page'})
+                              {'channel_id': 'home', 'platform': 'android', 'caps': 'h5page'},
+                              tries=1)
         if isinstance(data, list):
             for grp in data:
                 for it in (grp.get('list') or []):
@@ -933,11 +932,40 @@ class Spider(Spider):
                     break
         if not items:
             d = self._api_soft('/api/v1/category/videos',
-                               {'type_id': 2, 'sort': 'time', 'page': 1, 'page_size': 24})
+                               {'type_id': 2, 'sort': 'time', 'page': 1, 'page_size': 24}, tries=1)
             if isinstance(d, dict):
                 items = [self._vod_from_video(v) for v in (d.get('videos') or [])
                          if not self._is_duanju(self._vod_from_video(v))]
-        self._home_cache = items
+        return items
+
+    def homeVideoContent(self):
+        if self._home_cache:
+            return self._home_cache
+        items = []
+        try:
+            raw = self._get_cache('mino_home')
+            if raw:
+                obj = json.loads(raw)
+                if isinstance(obj, dict) and time.time() - float(obj.get('t') or 0) < 1800:
+                    items = obj.get('list') or []
+                    if items:
+                        self._home_cache = items
+                        return items
+        except Exception:
+            items = []
+        box = []
+        import threading
+        th = threading.Thread(target=lambda: box.append(self._home_fetch()), daemon=True)
+        th.start()
+        th.join(9.0)
+        items = (box[0] if box else []) or []
+        if items:
+            self._home_cache = items
+            try:
+                self._set_cache('mino_home', json.dumps({'t': time.time(), 'list': items},
+                                                        ensure_ascii=False)[:200000])
+            except Exception:
+                pass
         return items
 
     def categoryContent(self, tid, pg, filter, extend):
@@ -977,7 +1005,7 @@ class Spider(Spider):
             except Exception as e:
                 self._xmb_err = 'init:' + str(e)[:30]
             try:
-                s.detail_budget = 20.0
+                s.detail_budget = 8.0
             except Exception:
                 pass
             self._xmb_obj = s
@@ -1085,11 +1113,25 @@ class Spider(Spider):
             return False
         name = (vod.get('vod_name') or '').strip()
         ck = 'L:' + name + '|' + str(vod.get('vod_year') or '')
-        hit = getattr(self, '_xmb_cache', {}).get(ck)
-        if hit and time.time() - hit[0] < 1800:
-            vod['vod_play_from'] = hit[1]
-            vod['vod_play_url'] = hit[2]
-            return True
+        if not isinstance(getattr(self, '_xmb_cache', None), dict):
+            self._xmb_cache = {}
+        hit = self._xmb_cache.get(ck)
+        if not hit:
+            try:
+                _raw = self._get_cache('mino_lines')
+                _obj = json.loads(_raw) if _raw else {}
+                _it = (_obj or {}).get(ck)
+                if _it and len(_it) >= 3:
+                    hit = (float(_it[0]), _it[1], _it[2], 2592000)
+                    self._xmb_cache[ck] = hit
+            except Exception:
+                hit = None
+        if hit:
+            _ttl = hit[3] if len(hit) > 3 else 1800
+            if time.time() - hit[0] < _ttl:
+                vod['vod_play_from'] = hit[1]
+                vod['vod_play_url'] = hit[2]
+                return True
         year = str(vod.get('vod_year') or '')
         qs = []
         for q in (name, re.sub(r'[（(【\[].*$', '', name).strip(),
@@ -1152,10 +1194,26 @@ class Spider(Spider):
             froms = [k[0] for k in keep]
             vod['vod_play_from'] = '$$$'.join(froms)
             vod['vod_play_url'] = '$$$'.join([k[1] for k in keep])
-            if len(froms) >= 6:
-                if not isinstance(getattr(self, '_xmb_cache', None), dict):
-                    self._xmb_cache = {}
-                self._xmb_cache[ck] = (time.time(), vod['vod_play_from'], vod['vod_play_url'])
+            if not isinstance(getattr(self, '_xmb_cache', None), dict):
+                self._xmb_cache = {}
+            _old = self._xmb_cache.get(ck)
+            _oldn = len((_old[1] or '').split('$$$')) if _old else 0
+            if len(froms) >= _oldn:
+                self._xmb_cache[ck] = (time.time(), vod['vod_play_from'], vod['vod_play_url'],
+                                       1800 if len(froms) >= 6 else 180)
+                if len(froms) >= 3:
+                    try:
+                        _raw = self._get_cache('mino_lines')
+                        _obj = json.loads(_raw) if _raw else {}
+                        if not isinstance(_obj, dict):
+                            _obj = {}
+                        _obj[ck] = [time.time(), vod['vod_play_from'], vod['vod_play_url']]
+                        if len(_obj) > 60:
+                            for _k in sorted(_obj, key=lambda z: _obj[z][0])[:len(_obj) - 60]:
+                                _obj.pop(_k, None)
+                        self._set_cache('mino_lines', json.dumps(_obj, ensure_ascii=False)[:300000])
+                    except Exception:
+                        pass
             return True
         return False
 
@@ -1205,8 +1263,17 @@ class Spider(Spider):
             pass
         _ln = 0
         try:
-            self._xmb_lines(vod)
+            import threading
+            _v2 = dict(vod)
+            _th = threading.Thread(target=lambda: self._xmb_lines(_v2), daemon=True)
+            _th.start()
+            _th.join(8.0)
+            if not _th.is_alive() and _v2.get('vod_play_from'):
+                vod['vod_play_from'] = _v2['vod_play_from']
+                vod['vod_play_url'] = _v2['vod_play_url']
             _ln = len([z for z in (vod.get('vod_play_from') or '').split('$$$') if z])
+            if _ln <= 1:
+                self._xmb_err = 'wait'
         except Exception as e:
             self._xmb_err = 'detail:' + str(e)[:30]
         self._cur_name = vod.get('vod_name') or ''
