@@ -806,8 +806,13 @@ class Spider(Spider):
                 continue
             if len(froms) < 3 and tried < 2:
                 continue
+            urls = (v.get('vod_play_url') or '').split('$$$')
+            keep = [(f, urls[i] if i < len(urls) else '') for i, f in enumerate(froms) if '影探' not in f]
+            if not keep:
+                continue
+            froms = [k[0] for k in keep]
             vod['vod_play_from'] = '$$$'.join(froms)
-            vod['vod_play_url'] = v.get('vod_play_url') or ''
+            vod['vod_play_url'] = '$$$'.join([k[1] for k in keep])
             if len(froms) >= 6:
                 if not isinstance(getattr(self, '_xmb_cache', None), dict):
                     self._xmb_cache = {}
