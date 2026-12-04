@@ -34627,7 +34627,7 @@ class Spider(XMFCore):
             _pd_thread.start()
             _yf_thread.daemon = True
             _yf_thread.start()
-            _DL = time.time() + 13.0                                     
+            _DL = time.time() + float(getattr(self, 'DETAIL_WAIT', 13.0) or 13.0)                                     
             _mg_thread.daemon = True
             _mg_thread.start()
             _tx_thread.daemon = True
