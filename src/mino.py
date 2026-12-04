@@ -838,6 +838,8 @@ class Spider(Spider):
                     cats.append({'type_id': str(tid), 'type_name': name})
         if not cats:
             cats = [{'type_id': '2', 'type_name': '连续剧'}]
+        # 按用户要求：首页分类栏去掉短剧
+        cats = [c for c in cats if '短剧' not in str(c.get('type_name') or '')]
         self._cats = cats
         return cats
 
@@ -849,7 +851,7 @@ class Spider(Spider):
 
     @staticmethod
     def _is_duanju(v):
-        txt = ' '.join(str(v.get(k) or '') for k in ('type_name', 'vod_remarks', 'vod_name'))
+        txt = ' '.join(str(v.get(k) or '') for k in ('type_name', 'vod_remarks', 'vod_name', 'vod_content'))
         return ('短剧' in txt) or ('微短剧' in txt)
 
     def homeVideoContent(self):
