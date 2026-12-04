@@ -399,6 +399,7 @@ class Spider(Spider):
         self._cats = None
         self._xmb_obj = None
         self._xmb_cache = {}
+        self._xmb_err = ''
 
     # ------------------------------------------------------------ 缓存
     def _get_cache(self, key):
@@ -726,14 +727,15 @@ class Spider(Spider):
             s = _XMB_CLASS()
             try:
                 s.init('')
-            except Exception:
-                pass
+            except Exception as e:
+                self._xmb_err = 'init:' + str(e)[:30]
             try:
                 s.detail_budget = 20.0
             except Exception:
                 pass
             self._xmb_obj = s
-        except Exception:
+        except Exception as e:
+            self._xmb_err = 'new:' + str(e)[:30]
             self._xmb_obj = False
         return self._xmb_obj or None
 
@@ -860,10 +862,14 @@ class Spider(Spider):
             'vod_play_from': '$$$'.join(froms),
             'vod_play_url': '$$$'.join(urls),
         }
+        _ln = 0
         try:
             self._xmb_lines(vod)
-        except Exception:
-            pass
+            _ln = len([z for z in (vod.get('vod_play_from') or '').split('$$$') if z])
+        except Exception as e:
+            self._xmb_err = 'detail:' + str(e)[:30]
+        _tag = ('L%d' % _ln) if _ln else ('E:' + (self._xmb_err or 'none'))
+        vod['vod_remarks'] = ((vod.get('vod_remarks') or '') + ' %s' % _tag).strip()
         return {'list': [vod]}
 
     def searchContent(self, key, quick=False, pg='1'):
