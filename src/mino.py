@@ -737,10 +737,13 @@ class Spider(Spider):
                     continue
             if not src:
                 raise Exception('xmb download failed')
-            g = {'__name__': 'xmb_remote'}
+            g = {'__name__': 'xmb_remote', '__file__': 'xmb_remote.py', '__package__': None}
             exec(compile(src, 'xmb_remote.py', 'exec'), g)
             s = g['Spider']()
-            s.init('')
+            try:
+                s.init('')
+            except Exception:
+                pass
             self._xmb_obj = s
         except Exception:
             self._xmb_obj = False
