@@ -909,7 +909,7 @@ class Spider(Spider):
         h = hashlib.md5(('%s|%s' % (name, ep)).encode('utf-8')).hexdigest()[:20]
         return 'dm%s' % h
 
-    def _official_rows(self, name, ep, budget=5.0):
+    def _official_rows(self, name, ep, budget=8.0):
         """爱奇艺官方弹幕（先按片名确认是同一部，再拉对应集）"""
         import threading
         key = (name, ep)
@@ -1102,8 +1102,8 @@ class Spider(Spider):
         self._cur_name = vod.get('vod_name') or ''
         try:
             import threading
-            for _e in (1, 2):
-                threading.Thread(target=self._official_rows, args=(self._cur_name, _e),
+            for _e in (1,):
+                threading.Thread(target=self._official_rows, args=(self._cur_name, _e, 15.0),
                                  daemon=True).start()
         except Exception:
             pass
