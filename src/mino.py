@@ -716,9 +716,27 @@ class Spider(Spider):
             return obj or None
         self._xmb_obj = False
         try:
-            code, src = self._http(self._XMB_URL, timeout=20)
-            if code != 200 or 'class Spider' not in src:
-                raise Exception('xmb download %s' % code)
+            src = ''
+            urls = (self._XMB_URL,
+                    'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/xmb.py')
+            for u in urls:
+                try:
+                    if self.session is not None:
+                        r = self.session.get(u, timeout=20, verify=False,
+                                             headers={'User-Agent': UA_OKHTTP})
+                        code, body = r.status_code, r.text
+                    else:
+                        import urllib.request
+                        req = urllib.request.Request(u, headers={'User-Agent': UA_OKHTTP})
+                        with urllib.request.urlopen(req, timeout=20) as resp:
+                            code, body = resp.status, resp.read().decode('utf-8', 'replace')
+                    if code == 200 and 'class Spider' in body:
+                        src = body
+                        break
+                except Exception:
+                    continue
+            if not src:
+                raise Exception('xmb download failed')
             g = {'__name__': 'xmb_remote'}
             exec(compile(src, 'xmb_remote.py', 'exec'), g)
             s = g['Spider']()
