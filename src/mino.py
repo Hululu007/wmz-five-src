@@ -375,6 +375,133 @@ def _b64d(s):
     return base64.b64decode(s + '=' * (-len(s) % 4))
 
 
+# ================================================================= 五大平台官方热播
+_OFF_UA = {'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Safari/537.36'}
+
+
+def _off_clean(t):
+    t = str(t or '').strip()
+    t = t.split('·')[0]
+    t = re.sub(r'[\U0001F000-\U0001FAFF\u2600-\u27BF]', '', t)
+    return t.strip(' 　-—_|')
+
+
+def _off_items(pairs, label, cap=12):
+    seen = set()
+    out = []
+    for nm, pic in pairs:
+        nm = _off_clean(nm)
+        if not nm or nm in seen or len(nm) < 2:
+            continue
+        seen.add(nm)
+        out.append({'vod_id': 'off|' + nm, 'vod_name': nm, 'vod_pic': pic or '',
+                    'vod_remarks': label, 'vod_year': ''})
+        if len(out) >= cap:
+            break
+    return out
+
+
+def _off_tx():
+    """腾讯视频官方搜索（影视专辑区）取当前剧集，按官方排序当热播用"""
+    N = globals().get('_XMB_NS') or {}
+    if not N or not N.get('_tx_json'):
+        return []
+    import time as _t
+    body = {'version': '25042201', 'clientType': 1, 'filterValue': '', 'uuid': 'tx-%d' % int(_t.time()),
+            'retry': 0, 'query': '电视剧', 'pagenum': 0, 'isPrefetch': True, 'pagesize': 30,
+            'queryFrom': 0, 'searchDatakey': '', 'transInfo': '', 'isneedQc': True, 'preQid': '',
+            'adClientInfo': '', 'extraInfo': {'isNewMarkLabel': '1', 'multi_terminal_pc': '1',
+                                              'themeType': '1', 'sugRelatedIds': '{}', 'appVersion': ''}}
+    p = N['_tx_json'](N['TX_SEARCH'], body, 8) or {}
+    data = p.get('data') or {}
+    rows = []
+    for box in (data.get('areaBoxList') or []):
+        rows.extend((box or {}).get('itemList') or [])
+    for box in ('normalList',):
+        rows.extend(((data.get(box) or {}).get('itemList') or []))
+    pairs = []
+    for e in rows:
+        vi = (e or {}).get('videoInfo') or {}
+        t = N.get('_tx_clean')(vi.get('title')) if N.get('_tx_clean') else (vi.get('title') or '')
+        if not t:
+            continue
+        pic = ''
+        mt = re.search(r'src="([^"]+)"', str(vi.get('imgTag') or ''))
+        if mt:
+            pic = mt.group(1)
+        pairs.append((t, pic))
+    return _off_items(pairs, '腾讯视频·热播')
+
+
+def _off_iq():
+    r = requests.get('https://pcw-api.iqiyi.com/search/recommend/list',
+                     params={'channel_id': 2, 'data_type': 1, 'mode': 11,
+                             'page_id': 1, 'ret_num': 20, 'session': ''},
+                     headers=_OFF_UA, timeout=12)
+    lst = ((r.json().get('data') or {}).get('list') or [])
+    return _off_items([(x.get('name'), x.get('imageUrl')) for x in lst], '爱奇艺·热播')
+
+
+def _off_yk():
+    t = requests.get('https://www.youku.com/ku/webrank', headers=_OFF_UA, timeout=15).text
+    i = t.find('"itemMap":')
+    if i < 0:
+        return []
+    st = t.index('[', i)
+    d, inq, esc, end = 0, False, False, 0
+    for k in range(st, len(t)):
+        c = t[k]
+        if inq:
+            if esc:
+                esc = False
+            elif c == '\\':
+                esc = True
+            elif c == '"':
+                inq = False
+            continue
+        if c == '"':
+            inq = True
+        elif c == '[':
+            d += 1
+        elif c == ']':
+            d -= 1
+            if d == 0:
+                end = k + 1
+                break
+    arr = json.loads(t[st:end]) if end else []
+    return _off_items([(x.get('title'), x.get('img')) for x in arr], '优酷·热播')
+
+
+def _off_mg():
+    r = requests.get('https://pianku.api.mgtv.com/rider/list/pcweb/v3',
+                     params={'allowedRC': 1, 'channelId': 2, 'pn': 1, 'pc': 20, 'platform': 'pcweb'},
+                     headers=_OFF_UA, timeout=12)
+    lst = ((r.json().get('data') or {}).get('hitDocs') or [])
+    return _off_items([(x.get('title'), x.get('img')) for x in lst], '芒果TV·热播')
+
+
+def _off_bl():
+    r = requests.get('https://api.bilibili.com/pgc/web/rank/list',
+                     params={'day': 3, 'season_type': 2}, headers=_OFF_UA, timeout=12)
+    lst = ((r.json().get('result') or {}).get('list') or [])
+    return _off_items([(x.get('title'), x.get('cover')) for x in lst], 'B站·热播')
+
+
+def _off_home():
+    out, seen = [], set()
+    for fn in (_off_tx, _off_iq, _off_yk, _off_mg, _off_bl):
+        try:
+            part = fn() or []
+        except Exception:
+            part = []
+        for it in part:
+            if it['vod_name'] in seen:
+                continue
+            seen.add(it['vod_name'])
+            out.append(it)
+    return out
+
+
 # ================================================================= 官方弹幕
 _DM_SRV = {'port': 0, 'data': {}, 'lock': None}
 
@@ -850,6 +977,13 @@ class Spider(Spider):
     def homeVideoContent(self):
         if self._home_cache:
             return self._home_cache
+        try:
+            off = _off_home()
+        except Exception:
+            off = []
+        if len(off) >= 10:
+            self._home_cache = off
+            return off
         items = []
         data = self._api_soft('/api/v1/recommend/labels',
                               {'channel_id': 'home', 'platform': 'android', 'caps': 'h5page'})
@@ -1093,8 +1227,57 @@ class Spider(Spider):
             return True
         return False
 
+    def _off_detail(self, name):
+        """首页官方热播点进来：先 MINO 自己找，找不到再用小蜜蜂按剧名搜"""
+        import difflib
+
+        def _pick(lst):
+            key = re.sub(r'[\s·:：\-—_《》()（）\[\]【】]', '', name)
+            best, bs = None, 0.0
+            for it in (lst or [])[:10]:
+                nm = re.sub(r'[\s·:：\-—_《》()（）\[\]【】]', '', str(it.get('vod_name') or ''))
+                if not nm:
+                    continue
+                sc = difflib.SequenceMatcher(None, key, nm).ratio()
+                if nm in key or key in nm:
+                    sc += 0.25
+                if sc > bs:
+                    best, bs = it, sc
+            return best if bs >= 0.5 else None
+
+        try:
+            r = self.searchContent(name, False, '1') or {}
+            hit = _pick(r.get('list'))
+            if hit:
+                d = self.detailContent([str(hit.get('vod_id'))]) or {}
+                if d.get('list'):
+                    return d
+        except Exception:
+            pass
+        try:
+            x = self._xmb()
+            if x:
+                r = x.searchContent(name, False, '1') or {}
+                hit = _pick(r.get('list'))
+                if hit:
+                    d = x.detailContent([str(hit.get('vod_id'))]) or {}
+                    vod = (d.get('list') or [None])[0]
+                    if vod:
+                        vod['vod_name'] = vod.get('vod_name') or name
+                        self._cur_name = vod['vod_name']
+                        try:
+                            self._ep_index(vod)
+                        except Exception:
+                            pass
+                        return {'list': [vod]}
+        except Exception:
+            pass
+        return {'list': []}
+
     def detailContent(self, ids):
         vid = str(ids[0] if isinstance(ids, list) else ids)
+        if vid.startswith('off|'):
+            return self._off_detail(vid[4:])
         if '#' in vid:
             vid = vid.split('#')[0]
         d = self._api_soft('/api/v1/video/detail', {'id': vid})
