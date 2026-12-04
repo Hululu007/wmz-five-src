@@ -375,6 +375,68 @@ def _b64d(s):
     return base64.b64decode(s + '=' * (-len(s) % 4))
 
 
+_DM_MIRROR_CACHE = {}
+
+
+def _dm_ok(u, timeout=12.0):
+    """只读一小段就判断，避免为了校验把整份大 XML 拉完"""
+    if not u:
+        return False
+    try:
+        r = requests.get(u, timeout=timeout, stream=True)
+        if r.status_code != 200:
+            return False
+        if int(r.headers.get('Content-Length') or 0) > 20000:
+            r.close()
+            return True
+        buf = b''
+        for chunk in r.iter_content(4096):
+            buf += chunk or b''
+            if len(buf) > 65536:
+                break
+        r.close()
+        return len(buf) > 2000 and b'<d p=' in buf
+    except Exception:
+        return False
+
+
+def _mirror_dm(name, ep, budget=6.0):
+    """自建镜像弹幕：先查静态库，没有再建表（剧名→eid）后取镜像"""
+    import threading
+    key = (name, ep)
+    hit = _DM_MIRROR_CACHE.get(key)
+    if hit and hit[1] > time.time():
+        return hit[0]
+    N = globals().get('_XMB_NS') or {}
+    if not N or not name:
+        return []
+    out = []
+    try:
+        p = N.get('_dm_pick')
+        if p:
+            got = p(name, ep) or []
+            if got and _dm_ok((got[0] or {}).get('url') or ''):
+                out = [{'name': '自建镜像弹幕', 'url': got[0]['url']}]
+    except Exception:
+        out = []
+    if not out:
+        try:
+            tn = N.get('_title_norm')
+            series = N.get('_DM3_SERIES') or {}
+            if tn and N.get('_dm3_build') and not series.get(tn(name)):
+                th = threading.Thread(target=lambda: N['_dm3_build'](name), daemon=True)
+                th.start()
+                th.join(budget)
+            u = N.get('_dm3_url')(name, ep, '') if N.get('_dm3_url') else ''
+            if u and _dm_ok(u):
+                out = [{'name': '自建镜像弹幕', 'url': u}]
+        except Exception:
+            out = []
+    if out:
+        _DM_MIRROR_CACHE[key] = (out, time.time() + 1800)
+    return out
+
+
 # ================================================================= 官方弹幕
 _DM_SRV = {'port': 0, 'data': {}, 'lock': None}
 
@@ -995,10 +1057,14 @@ class Spider(Spider):
         return rows
 
     def _danmaku(self, name, ep):
-        """返回壳要的 danmaku 列表：官方优先，官方拿不到才用自建库镜像"""
+        """返回壳要的 danmaku 列表：自建镜像优先，镜像没有再退回官方"""
         out = []
         if not name:
             return out
+        try:
+            out.extend(_mirror_dm(name, int(ep or 1)))
+        except Exception:
+            pass
         try:
             rows = self._official_rows(name, ep)
         except Exception:
@@ -1008,19 +1074,9 @@ class Spider(Spider):
             if port:
                 k = self._dm_key(name, ep)
                 _DM_SRV['data'][k] = _dm_xml(rows)
-                out.append({'name': '爱奇艺官方弹幕', 'url': 'http://127.0.0.1:%d/dm/%s.xml' % (port, k)})
-        try:
-            N = globals().get('_XMB_NS') or {}
-            fx = N.get('_dm_pick') or N.get('_dm3_attach')
-            if fx:
-                for d in (fx(name, ep) or []):
-                    u = (d or {}).get('url') or ''
-                    if u and all(u != (o.get('url') or '') for o in out):
-                        if not d.get('name'):
-                            d['name'] = '自建库弹幕'
-                        out.append(d)
-        except Exception:
-            pass
+                u = 'http://127.0.0.1:%d/dm/%s.xml' % (port, k)
+                if all(u != (o.get('url') or '') for o in out):
+                    out.append({'name': '爱奇艺官方弹幕', 'url': u})
         return out
 
     def _xmb_lines(self, vod):
@@ -1158,6 +1214,8 @@ class Spider(Spider):
             import threading
             for _e in (1,):
                 threading.Thread(target=self._official_rows, args=(self._cur_name, _e, 15.0),
+                                 daemon=True).start()
+                threading.Thread(target=_mirror_dm, args=(self._cur_name, _e, 12.0),
                                  daemon=True).start()
         except Exception:
             pass
