@@ -16,6 +16,17 @@
       "timeout": 120
     },
     {
+      "key": "xmb_xf",
+      "name": "🐝小蜜蜂｜线路",
+      "type": 3,
+      "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/xmb.py",
+      "searchable": 0,
+      "quickSearch": 0,
+      "filterable": 0,
+      "changeable": 1,
+      "timeout": 120
+    },
+    {
       "key": "dmghg",
       "name": "🎨动漫共和┃番剧",
       "type": 3,
