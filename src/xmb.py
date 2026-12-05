@@ -29919,7 +29919,16 @@ def _sx_line(name, budget=6.0):
         _ls = _sx_baidu_shares(nm, min(4.5, budget))
     except Exception:
         _ls = []
-    for _pp, _u1 in (_ls or [])[:2]:
+    for _it in (_ls or [])[:2]:
+        # _sx_baidu_shares 返回 [((标签, 链接), 集数)]，兼容老式 (标签, 链接)
+        try:
+            _pp, _u1 = _it[0], _it[1]
+            if isinstance(_pp, (tuple, list)):
+                _u1 = _pp[1]
+        except Exception:
+            continue
+        if not isinstance(_u1, str) or 'pan.baidu.com' not in _u1:
+            continue
         left = budget - (time.time() - t0)
         if left < 2.0:
             break
