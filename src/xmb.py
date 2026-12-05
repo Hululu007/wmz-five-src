@@ -19,7 +19,6 @@
   详情 id：4K k1…，红果 hg-series-v1:/纯数字，网盘 pn|… / pn2|…
 """
 \
-from __future__ import annotations
 \
 _HOST_SPIDER = globals().get('Spider')
 try:
@@ -25257,7 +25256,6 @@ JSON 线路写法（配置里只挂这一条聚合线路即可）：
         {"id": "卡卡",  "name": "卡卡", "type": "kkpan", "site": ["https://www.kkpans.com"]},\
         {"id": "即刻",  "name": "即刻", "type": "jike", "site": ["https://api.uuuka.com"]},\
         {"id": "指南",  "name": "指南", "type": "zhinan", "site": ["https://4kzn.cc"]},\
-        {"id": "双星",  "name": "双星", "type": "shuangxing", "site": ["https://1.star2.cn"]},\
         {"id": "爱盼",  "name": "爱盼", "type": "aipan", "site": ["https://www.aipan.me"]},\
         {"id": "觅盘",  "name": "觅盘", "type": "mipan", "site": ["https://www.mipan.so"]},\
         {"id": "趣盘",  "name": "趣盘", "type": "qupan", "site": ["https://b.funletu.com"]},\
@@ -29904,6 +29902,7 @@ _SX_LINE_CACHE = {}
 \
 \
 def _sx_line(name, budget=6.0):
+    return None  # 用户要求删掉双星线，不再请求 star2.cn
     """双星 → 百度分享 → 集数，带缓存。缓存命中直接返回，保证面板稳定出现。"""
     nm = str(name or '').strip()
     key = _bd_norm(nm)
