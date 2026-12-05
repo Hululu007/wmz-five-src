@@ -28163,10 +28163,21 @@ class BaiduDrive:
             fid = BD_TRANSFER_FID.get(own, "") or self.find_fid(own)
             if not fid:
                 return
-            time.sleep(900.0)                                    
+            time.sleep(45.0)                                    
             self.delete_file(fid)
         t = threading.Thread(target=_run, daemon=True)
         t.start()
+    def _auto_clean(self):
+        def _run():
+            try:
+                time.sleep(3.0)
+                self.clean_temp()
+            except Exception:
+                pass
+        try:
+            threading.Thread(target=_run, daemon=True).start()
+        except Exception:
+            pass
     def play_share(self, share_url, share_path, share_fid=""):
         if not share_url or not share_path:
             return {"parse": 0, "url": "", "msg": "百度线路参数不完整"}
