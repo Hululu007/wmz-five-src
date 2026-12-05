@@ -675,6 +675,63 @@ def _kv_save(key, val):
         pass
 
 
+def _bd_clean(t):
+    t = str(t or '')
+    m = re.search(r'BDUSS\s*[=:]\s*["\']?([A-Za-z0-9_\-~+/=]{20,})', t)
+    s2 = re.search(r'STOKEN\s*[=:]\s*["\']?([0-9a-fA-F]{16,})', t)
+    if m and s2:
+        return 'BDUSS=%s;STOKEN=%s' % (m.group(1).rstrip('='), s2.group(1))
+    return ''
+
+
+def _bd_pick_cookie(extend):
+    """扩展里填 BDUSS/STOKEN，或 {"bd_cookie":"..."}；也能读 /sdcard/mino_bd_cookie.txt"""
+    ck = ''
+    try:
+        e = (extend or '').strip()
+        if e.startswith('{'):
+            obj = json.loads(e)
+            ck = _bd_clean(obj.get('bd_cookie') or obj.get('cookie') or obj.get('bd') or '')
+        if not ck:
+            ck = _bd_clean(e)
+    except Exception:
+        ck = ''
+    if not ck:
+        for f in ('/sdcard/mino_bd_cookie.txt', '/sdcard/Download/mino_bd_cookie.txt'):
+            try:
+                ck = _bd_clean(open(f, encoding='utf-8', errors='ignore').read())
+                if ck:
+                    break
+            except Exception:
+                continue
+    if not ck:
+        ck = _bd_clean(_KV.get('bd_cookie') or '')
+    return ck
+
+
+def _bd_use(ck):
+    """把 cookie 灌进内嵌引擎，并清掉旧的百度缓存"""
+    ck = _bd_clean(ck)
+    if not ck:
+        return ''
+    try:
+        _XMB_NS['BD_COOKIE'] = ck
+    except Exception:
+        pass
+    for k in ('_BD_SCAN_BOX', '_BD_DRIVE_BOX', '_BD_PLAY_CACHE', '_BD_EP_CACHE', '_BD_LINE_CACHE'):
+        try:
+            v = _XMB_NS.get(k)
+            if isinstance(v, dict):
+                v.clear()
+        except Exception:
+            pass
+    try:
+        _KV['bd_cookie'] = ck
+    except Exception:
+        pass
+    return ck
+
+
 class Spider(Spider):
 
     def getName(self):
@@ -683,6 +740,7 @@ class Spider(Spider):
     def init(self, extend=''):
         self.name = 'MINO影视'
         self.extend = extend or ''
+        self._bd_ck = _bd_pick_cookie(self.extend)
         self.host = self._cached_host()
         self.headers = {
             'User-Agent': UA_OKHTTP,
@@ -1083,6 +1141,11 @@ class Spider(Spider):
                 self._xmb_err = 'init:' + str(e)[:30]
             try:
                 s.detail_budget = 20.0
+            except Exception:
+                pass
+            try:
+                if self._bd_ck:
+                    _bd_use(self._bd_ck)
             except Exception:
                 pass
             self._xmb_obj = s
