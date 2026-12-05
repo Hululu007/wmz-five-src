@@ -881,7 +881,7 @@ class Spider(Spider):
         }
         hdr = {'Content-Type': 'application/json; charset=utf-8', 'User-Agent': UA_OKHTTP, 'X-Device-Risk': '0'}
         code, text = self._http(host + '/api/v1/security/init', 'POST', hdr,
-                                json.dumps(payload).encode('utf-8'), timeout=12)
+                                json.dumps(payload).encode('utf-8'), timeout=6)
         j = json.loads(text) if text else {}
         if j.get('code') != 1 or not (j.get('data') or {}).get('server_pub'):
             raise RuntimeError('security/init 失败: %s' % str(text)[:120])
@@ -906,7 +906,7 @@ class Spider(Spider):
         return s
 
     # ------------------------------------------------------------ 业务请求
-    def _api(self, path, params=None, method='GET', retry=True):
+    def _api(self, path, params=None, method='GET', retry=True, timeout=None):
         s = self._session()
         params = params or {}
         now = int(time.time()) + s['offset']
@@ -943,7 +943,8 @@ class Spider(Spider):
             'X-Sign': sign, 'X-App-Version': VERSION_NAME, 'X-Device-Id': self.device_id,
             'X-Device-Risk': '0', 'X-Version-Code': str(VERSION_CODE), 'X-Body-Sha256': bsha,
         }
-        code, text = self._http(url, method, hdr, body.encode('utf-8') if body else None)
+        code, text = self._http(url, method, hdr, body.encode('utf-8') if body else None,
+                                timeout=(timeout or 15))
         if code >= 500:
             raise RuntimeError('网关 %d: %s' % (code, path))
         j = json.loads(text)
@@ -958,19 +959,50 @@ class Spider(Spider):
         rcode = j.get('code')
         if isinstance(rcode, int) and 4600 <= rcode <= 4609 and retry:
             self._session(force=True)
-            return self._api(path, params, method, False)
+            return self._api(path, params, method, False, timeout)
         if rcode != 1:
             raise RuntimeError('接口错误 %s: %s' % (rcode, str(j.get('msg'))[:80]))
         return j.get('data')
 
-    def _api_soft(self, path, params=None, method='GET', tries=2):
+    def _api_soft(self, path, params=None, method='GET', tries=2, timeout=None):
         for i in range(tries):
             try:
-                return self._api(path, params, method)
+                return self._api(path, params, method, timeout=timeout)
             except Exception:
                 if i + 1 >= tries:
                     return None
                 time.sleep(0.4)
+        return None
+
+    def _api_detail(self, vid):
+        """详情接口带墙钟上限：主域名 8 秒不回来就换备用域名再试 5 秒，
+        避免壳详情页 60 秒超时（watchdog 5~7 秒早就过去了）。"""
+        import threading as _th
+        box = {}
+
+        def _call(host=None):
+            _old = getattr(self, 'host', '')
+            try:
+                if host:
+                    self.host = host
+                box['d'] = self._api('/api/v1/video/detail', {'id': vid}, timeout=6)
+            except Exception as e:
+                box['e'] = e
+            finally:
+                if host and isinstance(box.get('d'), dict) is False:
+                    self.host = _old
+
+        t = _th.Thread(target=_call, daemon=True)
+        t.start()
+        t.join(8.0)
+        if isinstance(box.get('d'), dict):
+            return box['d']
+        if str(getattr(self, 'host', '')) != str(FALLBACK_BASE):
+            t2 = _th.Thread(target=_call, args=(FALLBACK_BASE,), daemon=True)
+            t2.start()
+            t2.join(5.0)
+            if isinstance(box.get('d'), dict):
+                return box['d']
         return None
 
     # ------------------------------------------------------------ 数据规整
@@ -1012,7 +1044,7 @@ class Spider(Spider):
         if self._cats:
             return self._cats
         cats = []
-        data = self._api_soft('/api/v1/category/filters', {'type_id': 1}, tries=2)
+        data = self._api_soft('/api/v1/category/filters', {'type_id': 1}, tries=1, timeout=6)
         if isinstance(data, dict):
             for c in (data.get('categories') or []):
                 tid = c.get('type_id')
@@ -1021,9 +1053,13 @@ class Spider(Spider):
                     cats.append({'type_id': str(tid), 'type_name': name})
         if not cats:
             # filters 接口 502 时的降级：用 category/videos 返回的 type_name 反查分类名
+            _tc = time.time()
             for tid in range(1, 31):
+                if time.time() - _tc > 7.0 or len(cats) >= 8:
+                    break
                 d = self._api_soft('/api/v1/category/videos',
-                                   {'type_id': tid, 'sort': 'time', 'page': 1, 'page_size': 1}, tries=1)
+                                   {'type_id': tid, 'sort': 'time', 'page': 1, 'page_size': 1},
+                                   tries=1, timeout=4)
                 if not isinstance(d, dict):
                     continue
                 name = ''
@@ -1055,7 +1091,7 @@ class Spider(Spider):
         items = []
         data = self._api_soft('/api/v1/recommend/labels',
                               {'channel_id': 'home', 'platform': 'android', 'caps': 'h5page'},
-                              tries=1)
+                              tries=1, timeout=6)
         if isinstance(data, list):
             for grp in data:
                 for it in (grp.get('list') or []):
@@ -1067,7 +1103,8 @@ class Spider(Spider):
                     break
         if not items:
             d = self._api_soft('/api/v1/category/videos',
-                               {'type_id': 2, 'sort': 'time', 'page': 1, 'page_size': 24}, tries=1)
+                               {'type_id': 2, 'sort': 'time', 'page': 1, 'page_size': 24},
+                               tries=1, timeout=6)
             if isinstance(d, dict):
                 items = [self._vod_from_video(v) for v in (d.get('videos') or [])
                          if not self._is_duanju(self._vod_from_video(v))]
@@ -1140,7 +1177,7 @@ class Spider(Spider):
             except Exception as e:
                 self._xmb_err = 'init:' + str(e)[:30]
             try:
-                s.detail_budget = 20.0
+                s.detail_budget = 6.0
             except Exception:
                 pass
             try:
@@ -1247,16 +1284,46 @@ class Spider(Spider):
                     out.append({'name': '爱奇艺官方弹幕', 'url': u})
         return out
 
-    def _xmb_lines(self, vod):
+    def _lines_cache_get(self, ck, ttl=21600):
+        hit = getattr(self, '_xmb_cache', {}).get(ck)
+        if hit and time.time() - hit[0] < ttl:
+            return hit
+        try:
+            v = _KV.get('lines:' + ck)
+            if isinstance(v, str) and v:
+                v = json.loads(v)
+            if v and time.time() - float(v[0]) < ttl:
+                if not isinstance(getattr(self, '_xmb_cache', None), dict):
+                    self._xmb_cache = {}
+                self._xmb_cache[ck] = (float(v[0]), v[1], v[2])
+                return self._xmb_cache[ck]
+        except Exception:
+            pass
+        return None
+
+    def _lines_cache_put(self, ck, f, u):
+        try:
+            if not isinstance(getattr(self, '_xmb_cache', None), dict):
+                self._xmb_cache = {}
+            self._xmb_cache[ck] = (time.time(), f, u)
+        except Exception:
+            pass
+        try:
+            _kv_save('lines:' + ck, json.dumps([time.time(), f, u], ensure_ascii=False))
+        except Exception:
+            pass
+
+    def _xmb_lines(self, vod, apply=True):
         x = self._xmb()
         if not x:
             return False
         name = (vod.get('vod_name') or '').strip()
         ck = 'L:' + name + '|' + str(vod.get('vod_year') or '')
-        hit = getattr(self, '_xmb_cache', {}).get(ck)
-        if hit and time.time() - hit[0] < 1800:
-            vod['vod_play_from'] = hit[1]
-            vod['vod_play_url'] = hit[2]
+        hit = self._lines_cache_get(ck)
+        if hit:
+            if apply:
+                vod['vod_play_from'] = hit[1]
+                vod['vod_play_url'] = hit[2]
             return True
         year = str(vod.get('vod_year') or '')
         qs = []
@@ -1268,7 +1335,10 @@ class Spider(Spider):
             if q and q not in qs:
                 qs.append(q)
         cands = []
-        for q in qs[:3]:
+        _dl = time.time() + 9.0
+        for q in qs[:2]:
+            if time.time() > _dl - 5.0:
+                break
             try:
                 r = x.searchContent(q, False, '1') or {}
             except Exception:
@@ -1300,6 +1370,8 @@ class Spider(Spider):
                 break
             if tried >= 2:
                 break
+            if time.time() > _dl:
+                break
             tried += 1
             try:
                 d = x.detailContent([it['vod_id']])
@@ -1315,16 +1387,14 @@ class Spider(Spider):
                 continue
             urls = (v.get('vod_play_url') or '').split('$$$')
             keep = [(f, urls[i] if i < len(urls) else '') for i, f in enumerate(froms)
-                    if ('影探' not in f and '咕噜' not in f)]
+                    if ('影探' not in f and '咕噜' not in f and '分享不可用' not in f)]
             if not keep:
                 continue
             froms = [k[0] for k in keep]
             vod['vod_play_from'] = '$$$'.join(froms)
             vod['vod_play_url'] = '$$$'.join([k[1] for k in keep])
-            if len(froms) >= 6:
-                if not isinstance(getattr(self, '_xmb_cache', None), dict):
-                    self._xmb_cache = {}
-                self._xmb_cache[ck] = (time.time(), vod['vod_play_from'], vod['vod_play_url'])
+            if len(froms) >= 3:
+                self._lines_cache_put(ck, vod['vod_play_from'], vod['vod_play_url'])
             return True
         return False
 
@@ -1332,7 +1402,26 @@ class Spider(Spider):
         vid = str(ids[0] if isinstance(ids, list) else ids)
         if '#' in vid:
             vid = vid.split('#')[0]
-        d = self._api_soft('/api/v1/video/detail', {'id': vid})
+        _dck = 'det:' + vid
+        try:
+            _h0 = _KV.get(_dck)
+            if isinstance(_h0, str) and _h0:
+                _h0 = json.loads(_h0)
+            if isinstance(_h0, list) and len(_h0) >= 2 and time.time() - float(_h0[0]) < 1800:
+                _v0 = _h0[1] or {}
+                try:
+                    _ck0 = 'L:' + (_v0.get('vod_name') or '') + '|' + str(_v0.get('vod_year') or '')
+                    _hl = self._lines_cache_get(_ck0)
+                    if _hl and len([z for z in (_hl[1] or '').split('$$$') if z]) >= 3:
+                        _v0['vod_play_from'] = _hl[1]
+                        _v0['vod_play_url'] = _hl[2]
+                except Exception:
+                    pass
+                self._cur_name = _v0.get('vod_name') or ''
+                return {'list': [_v0]}
+        except Exception:
+            pass
+        d = self._api_detail(vid)
         if not isinstance(d, dict):
             return {'list': []}
         info = d.get('vod_info') or d
@@ -1373,11 +1462,31 @@ class Spider(Spider):
         except Exception:
             pass
         _ln = 0
-        try:
-            self._xmb_lines(vod)
+        _ck = 'L:' + (vod.get('vod_name') or '') + '|' + str(vod.get('vod_year') or '')
+        _hit = self._lines_cache_get(_ck)
+        if _hit:
+            vod['vod_play_from'] = _hit[1]
+            vod['vod_play_url'] = _hit[2]
             _ln = len([z for z in (vod.get('vod_play_from') or '').split('$$$') if z])
-        except Exception as e:
-            self._xmb_err = 'detail:' + str(e)[:30]
+        else:
+            try:
+                import threading as _th
+                _tmp = {'vod_name': vod.get('vod_name') or '', 'vod_year': vod.get('vod_year') or ''}
+                def _merge():
+                    try:
+                        self._xmb_lines(_tmp)
+                    except Exception as _e:
+                        self._xmb_err = 'detail:' + str(_e)[:30]
+                _t = _th.Thread(target=_merge, daemon=True)
+                _t.start()
+                _t.join(2.0)
+                _hit = self._lines_cache_get(_ck)
+                if _hit:
+                    vod['vod_play_from'] = _hit[1]
+                    vod['vod_play_url'] = _hit[2]
+                _ln = len([z for z in (vod.get('vod_play_from') or '').split('$$$') if z])
+            except Exception as e:
+                self._xmb_err = 'detail:' + str(e)[:30]
         self._cur_name = vod.get('vod_name') or ''
         try:
             import threading
@@ -1390,6 +1499,11 @@ class Spider(Spider):
             pass
         _tag = ('L%d' % _ln) if _ln else ('E:' + (self._xmb_err or 'none'))
         vod['vod_remarks'] = ((vod.get('vod_remarks') or '') + ' %s' % _tag).strip()
+        if _ln:
+            try:
+                _kv_save(_dck, json.dumps([time.time(), vod], ensure_ascii=False))
+            except Exception:
+                pass
         return {'list': [vod]}
 
     def searchContent(self, key, quick=False, pg='1'):
@@ -1520,7 +1634,8 @@ class Spider(Spider):
                     data = resp.read(2048)
         except Exception:
             return 'unknown'
-        if code in (401, 403, 404, 410):
+        if code in (401, 403, 404, 410) or 500 <= code < 600:
+            # 5xx（解析服务器 502/503）交出去只会让播放器报“Failed to open”，直接判死换线
             return 'bad'
         if code not in (200, 206) or not data:
             return 'unknown'
@@ -1568,6 +1683,11 @@ class Spider(Spider):
 
     def playerContent(self, flag, id, vipFlags):
         x = getattr(self, '_xmb_obj', None)
+        if not x:
+            try:
+                x = self._xmb()
+            except Exception:
+                x = None
         if x and flag and flag != '正片':
             try:
                 r = x.playerContent(flag, id, vipFlags)
