@@ -1313,10 +1313,49 @@ class Spider(Spider):
         except Exception:
             pass
 
+    _WARM = {}
+
+    def _warm_lines(self, name, year=''):
+        """搜索时预热线路：用户点进详情前，引擎线路已经拼好，面板不会再只有“正片”"""
+        name = (name or '').strip()
+        if not name:
+            return
+        try:
+            if self._lines_cache_get('L:' + name + '|' + str(year or '')):
+                return
+        except Exception:
+            pass
+        try:
+            if time.time() - float(self._WARM.get(name) or 0) < 600:
+                return
+            self._WARM[name] = time.time()
+        except Exception:
+            pass
+
+        def _w():
+            try:
+                self._xmb_lines({'vod_name': name, 'vod_year': year})
+            except Exception:
+                pass
+
+        try:
+            import threading as _th
+            _th.Thread(target=_w, daemon=True).start()
+        except Exception:
+            pass
+
     def _xmb_lines(self, vod, apply=True):
         x = self._xmb()
         if not x:
             return False
+        try:
+            # 默认 13 秒太慢，壳的详情 watchdog 等不到；压到 4 秒先出线路
+            if float(getattr(x, 'DETAIL_WAIT', 13.0) or 13.0) > 6.0:
+                x.DETAIL_WAIT = 6.0
+            if float(getattr(x, 'XF_BUDGET', 6.0) or 6.0) > 5.0:
+                x.XF_BUDGET = 5.0
+        except Exception:
+            pass
         name = (vod.get('vod_name') or '').strip()
         ck = 'L:' + name + '|' + str(vod.get('vod_year') or '')
         hit = self._lines_cache_get(ck)
@@ -1479,7 +1518,7 @@ class Spider(Spider):
                         self._xmb_err = 'detail:' + str(_e)[:30]
                 _t = _th.Thread(target=_merge, daemon=True)
                 _t.start()
-                _t.join(2.0)
+                _t.join(20.0)
                 _hit = self._lines_cache_get(_ck)
                 if _hit:
                     vod['vod_play_from'] = _hit[1]
@@ -1499,7 +1538,7 @@ class Spider(Spider):
             pass
         _tag = ('L%d' % _ln) if _ln else ('E:' + (self._xmb_err or 'none'))
         vod['vod_remarks'] = ((vod.get('vod_remarks') or '') + ' %s' % _tag).strip()
-        if _ln:
+        if _ln >= 3:
             try:
                 _kv_save(_dck, json.dumps([time.time(), vod], ensure_ascii=False))
             except Exception:
@@ -1528,6 +1567,11 @@ class Spider(Spider):
             })
         res = {'list': out, 'page': page, 'limit': len(out), 'total': (d or {}).get('total') or len(out)}
         res['pagecount'] = total_pages if total_pages >= page else page
+        try:
+            for _v in out[:2]:
+                self._warm_lines(_v.get('vod_name'), _v.get('vod_year'))
+        except Exception:
+            pass
         return res
 
     # ------------------------------------------------------------ 播放
