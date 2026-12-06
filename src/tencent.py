@@ -1306,7 +1306,7 @@ def _mino_play(name, ep, li, lname=''):
 
 
 _JZ_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/juice4k.py')
+           'gaijinxiang/wmz-five-src/main/src/jz4k.py')
 _JZ_OBJ = {'o': None}
 _JZ_D = {}
 
