@@ -2424,11 +2424,7 @@ def _xmf_resolve(nm, ep, li):
         r = _jz_play(nm, ep, '自建4K-3')
         if r:
             return r
-    if li == 6:
-        r = _jz_play(nm, ep, '自建4K-4')
-        if r:
-            return r
-    if li in (4, 5):
+    if li in (4, 5, 6, 7):
         r = _mino_play(nm, ep, li, idx=li - 4)
         if r:
             return r
@@ -2436,7 +2432,7 @@ def _xmf_resolve(nm, ep, li):
         r = _yt_play(nm, ep, li)
         if r:
             return r
-    if li in (0, 6):
+    if li == 0:
         r = _yt_play(nm, ep, 1)
         if r:
             return r
@@ -2453,12 +2449,8 @@ def _xmf_resolve(nm, ep, li):
             froms.append(m.group(1))
     if not froms:
         return None
-    if li == 7:
-        order = ([f for f in froms if f == 'jsm3u8']
-                 + [f for f in froms if f != 'jsm3u8'])
-    else:
-        k = max(0, li) % len(froms)
-        order = froms[k:] + froms[:k]
+    k = max(0, li) % len(froms)
+    order = froms[k:] + froms[:k]
     for f in order[:3]:
         try:
             j = _xjs.loads(_xmf_get(
