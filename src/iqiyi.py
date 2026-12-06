@@ -2361,7 +2361,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['小蜜蜂·官方', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '蓝光4K【推荐】', '4K', '蓝光', '小艺', '蓝光4K·二线', '4K·二线', '蓝光·二线', '小艺·二线', '蓝光4K·三线', '4K·三线', '蓝光·三线']
+_XMF_LINES = ['小蜜蜂·官方', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '蓝光4K【推荐】', '4K', '蓝光', '小艺']
 _XV = {}
 
 
@@ -2605,6 +2605,19 @@ def _xmf_resolve(nm, ep, li):
     return None
 
 
+def _dedup_lines(froms, urls):
+    """详情页线路去重：同名或同播放地址组的线路只保留第一条"""
+    seen_n, seen_u, nf, nu = set(), set(), [], []
+    for f, u in zip(froms, urls):
+        f, u = (f or '').strip(), (u or '').strip()
+        if not f or not u:
+            continue
+        if f in seen_n or u in seen_u:
+            continue
+        seen_n.add(f); seen_u.add(u); nf.append(f); nu.append(u)
+    return nf, nu
+
+
 def _xmf_patch_detail(self, ids):
     r = _XMF_ORIG_DETAIL(self, ids)
     try:
@@ -2624,8 +2637,9 @@ def _xmf_patch_detail(self, ids):
                 parts.append('#'.join(
                     '%s$XMF|%s|%d|%d' % (t, nm, k + 1, li)
                     for k, t in enumerate(eps)))
-            it['vod_play_from'] = '$$$'.join(_XMF_LINES)
-            it['vod_play_url'] = '$$$'.join(parts)
+            _fl, _ul = _dedup_lines(_XMF_LINES, parts)
+            it['vod_play_from'] = '$$$'.join(_fl)
+            it['vod_play_url'] = '$$$'.join(_ul)
     except Exception:
         pass
     return r
