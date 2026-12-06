@@ -307,15 +307,8 @@ def _xmf_resolve(nm, ep, li):
         r = _jz_play(nm, ep, '自建4K-3')
         if r:
             return r
-    # 影探接口不可用时的兜底：橘汁 → 全网
     try:
-        r = _jz_play(nm, ep, '自建4K-3')
-        if r:
-            return r
-    except Exception:
-        pass
-    try:
-        r = _mino_play(nm, ep, 0, idx=0)
+        r = _yt_play(nm, ep, 1)
         if r:
             return r
     except Exception:

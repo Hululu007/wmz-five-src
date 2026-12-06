@@ -2670,15 +2670,8 @@ def _xmf_resolve(nm, ep, li):
         r = _jz_play(nm, ep, '自建4K-3')
         if r:
             return r
-    # 影探接口不可用时的兜底：橘汁 → 全网
     try:
-        r = _jz_play(nm, ep, '自建4K-3')
-        if r:
-            return r
-    except Exception:
-        pass
-    try:
-        r = _mino_play(nm, ep, 0, idx=0)
+        r = _yt_play(nm, ep, 1)
         if r:
             return r
     except Exception:
@@ -2720,14 +2713,9 @@ def _xmf_patch_detail(self, ids):
         if nm and eps:
             parts = []
             for li in range(len(_XMF_LINES)):
-                if li == 2:
-                    parts.append('#'.join(
-                        '%s$ORIG|%s|%s' % (t, orig_from, raw)
-                        for t, raw in zip(eps, raw_segs)))
-                else:
-                    parts.append('#'.join(
-                        '%s$XMF|%s|%d|%d' % (t, nm, k + 1, li)
-                        for k, t in enumerate(eps)))
+                parts.append('#'.join(
+                    '%s$XMF|%s|%d|%d' % (t, nm, k + 1, li)
+                    for k, t in enumerate(eps)))
             _fl, _ul = _dedup_lines(_XMF_LINES, parts)
             it['vod_play_from'] = '$$$'.join(_fl)
             it['vod_play_url'] = '$$$'.join(_ul)

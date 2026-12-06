@@ -297,7 +297,7 @@ class Spider:
         return False
 
     _YT_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-               'gaijinxiang/wmz-five-src/main/src/yt4k.py')
+               'gaijinxiang/wmz-five-src/main/src/ytpro.py')
     _LINE_NAMES = (('高码云', '影探·高码云·4K'),
                    ('联通云', '影探·联通云·4K'),
                    ('移动云', '影探·移动云·4K'))
@@ -744,9 +744,7 @@ class Spider:
         for mn_name, mn_url in self._mn_pack(title):
             play_from.append(mn_name)
             play_url.append(mn_url)
-        if own_from:
-            play_from.append('小蜜蜂·官方')
-            play_url.append(own_url[0])
+        # 官方线已按要求删除
         if yf:
             play_from += list(yf)
             play_url += list(yu)

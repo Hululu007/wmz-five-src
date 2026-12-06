@@ -310,14 +310,14 @@ class Spider:
         try:
             src = None
             try:
-                src = self.getCache('yt_src2')
+                src = self.getCache('ytp_src')
             except Exception:
                 src = None
             if not isinstance(src, str) or len(src) < 5000:
                 req = urllib.request.Request(self._YT_URL, headers={'User-Agent': self.ua})
                 src = urllib.request.urlopen(req, timeout=30).read().decode('utf-8', 'ignore')
                 try:
-                    self.setCache('yt_src2', src)
+                    self.setCache('ytp_src', src)
                 except Exception:
                     pass
             ns = {'__name__': 'yt_emb'}
@@ -744,7 +744,7 @@ class Spider:
         for mn_name, mn_url in self._mn_pack(title):
             play_from.append(mn_name)
             play_url.append(mn_url)
-        # 官方线按要求移除
+        # 官方线已按要求删除
         if yf:
             play_from += list(yf)
             play_url += list(yu)
