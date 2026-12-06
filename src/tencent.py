@@ -1107,3 +1107,121 @@ def _episode_title(item, index):
         title = title[:40] + "…"
     order = "%02d" % (index + 1)
     return ("%s %s" % (order, title)).strip()
+
+# ==================== 小蜜蜂线路桥（替换官方平台自有线路） ====================
+import urllib.request as _xrq
+import urllib.parse as _xup
+import json as _xjs
+
+_XMF_HOST = 'https://www.xmfyy.com'
+_XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
+_XMF_LINES = [
+    '小蜜蜂·官方', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K',
+    '小山·蓝光4K【推荐】', '小山·4K', '小山·1080P', '河豚·蓝光4K', '河豚·K蓝光',
+    '云帧享·4K', '小腾·4K', '小艺·4K', '小酷·4K', '小哔·4K', '蓝光4K',
+]
+_XV = {}
+
+
+def _xmf_get(u, ref=None):
+    r = _xrq.Request(u, headers={
+        'User-Agent': _XMFUA,
+        'Referer': ref or (_XMF_HOST + '/'),
+        'Accept-Encoding': 'identity'})
+    return _xrq.urlopen(r, timeout=10).read().decode('utf-8', 'ignore')
+
+
+def _xmf_vid(nm):
+    if not nm:
+        return ''
+    if nm in _XV:
+        return _XV[nm]
+    vid = ''
+    try:
+        h = _xmf_get('%s/search?keyword=%s&sort=hits&page=1'
+                     % (_XMF_HOST, _xup.quote(nm)))
+        m = re.search(r'href="/detail/(\d+)\.html"', h)
+        if m:
+            vid = m.group(1)
+    except Exception:
+        vid = ''
+    _XV[nm] = vid
+    return vid
+
+
+def _xmf_resolve(nm, ep, li):
+    vid = _xmf_vid(nm)
+    if not vid:
+        return None
+    try:
+        d = _xmf_get('%s/detail/%s.html' % (_XMF_HOST, vid))
+    except Exception:
+        return None
+    froms = []
+    for m in re.finditer(r'/vodplay/%s-([A-Za-z0-9_]+)-%d\.html' % (vid, int(ep)), d):
+        if m.group(1) not in froms:
+            froms.append(m.group(1))
+    if not froms:
+        return None
+    k = int(li) % len(froms)
+    order = froms[k:] + froms[:k]
+    for f in order[:3]:
+        try:
+            j = _xjs.loads(_xmf_get(
+                '%s/api/play-url?vodId=%s&playFrom=%s&index=%d'
+                % (_XMF_HOST, vid, _xup.quote(f), int(ep)),
+                '%s/vodplay/%s-%s-%d.html' % (_XMF_HOST, vid, f, int(ep))))
+            if j.get('code') == 200 and j.get('url'):
+                return {'parse': 1 if j.get('mode') == 'iframe' else 0,
+                        'url': j['url'],
+                        'header': {'User-Agent': _XMFUA,
+                                   'Referer': '%s/vodplay/%s-%s-%d.html'
+                                              % (_XMF_HOST, vid, f, int(ep))}}
+        except Exception:
+            continue
+    return None
+
+
+def _xmf_patch_detail(self, ids):
+    r = _XMF_ORIG_DETAIL(self, ids)
+    try:
+        it = (r.get('list') or [{}])[0]
+        nm = str(it.get('vod_name') or '').replace('|', ' ')
+        old = (it.get('vod_play_url') or '').split('$$$')[0]
+        eps = []
+        for k, seg in enumerate([s for s in old.split('#') if s], 1):
+            t = seg.split('$')[0] if '$' in seg else seg
+            t = re.sub(r'\s+', ' ', t).strip()
+            if not re.search(r'\d', t):
+                t = '第%d集' % k
+            eps.append(t)
+        if nm and eps:
+            parts = []
+            for li in range(len(_XMF_LINES)):
+                parts.append('#'.join(
+                    '%s$XMF|%s|%d|%d' % (t, nm, k + 1, li)
+                    for k, t in enumerate(eps)))
+            it['vod_play_from'] = '$$$'.join(_XMF_LINES)
+            it['vod_play_url'] = '$$$'.join(parts)
+    except Exception:
+        pass
+    return r
+
+
+def _xmf_patch_play(self, flag, id, vipFlags):
+    try:
+        if isinstance(id, str) and id.startswith('XMF|'):
+            _, nm, ep, li = id.split('|', 3)
+            r = _xmf_resolve(nm, int(ep), int(li))
+            if r:
+                return r
+    except Exception:
+        pass
+    return _XMF_ORIG_PLAY(self, flag, id, vipFlags)
+
+
+_XMF_ORIG_DETAIL = Spider.detailContent
+_XMF_ORIG_PLAY = Spider.playerContent
+Spider.detailContent = _xmf_patch_detail
+Spider.playerContent = _xmf_patch_play
