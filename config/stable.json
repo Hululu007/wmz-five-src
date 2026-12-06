@@ -8,7 +8,7 @@
       "key": "xiaomifeng",
       "name": "🐝小蜜蜂",
       "type": 3,
-      "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/xmf_home17.py",
+      "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/xmf_home18.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0,
@@ -436,20 +436,8 @@
   ],
   "danmaku": [
     {
-      "name": "弹幕A",
-      "url": "https://danmu.14812910.xyz/87654321"
-    },
-    {
-      "name": "弹幕B",
-      "url": "https://fjf0417.dpdns.org/87654321"
-    },
-    {
-      "name": "弹幕C",
-      "url": "https://dm.stardm.us.kg/87654321"
-    },
-    {
-      "name": "弹幕D",
-      "url": "https://danmuapi-ten-iota.vercel.app"
+      "name": "小蜜蜂弹幕",
+      "url": "http://127.0.0.1:9800/"
     }
   ]
 }
