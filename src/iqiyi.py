@@ -2395,7 +2395,97 @@ def _xmf_vid(nm):
     return vid
 
 
+_YT_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+           'gaijinxiang/wmz-five-src/main/src/yt4k.py')
+_YT_OBJ = {'o': None}
+_YT_D = {}
+
+
+def _yt_obj():
+    if _YT_OBJ['o'] is not None:
+        return _YT_OBJ['o'] or None
+    _YT_OBJ['o'] = False
+    try:
+        src = _xmf_get(_YT_URL)
+        ns = {'__name__': 'yt_emb'}
+        exec(compile(src, 'yt_emb.py', 'exec'), ns)
+        o = ns['Spider']()
+        try:
+            o.init('')
+        except Exception:
+            pass
+        _YT_OBJ['o'] = o
+        return o
+    except Exception:
+        return None
+
+
+def _yt_lines(name):
+    if name in _YT_D:
+        return _YT_D[name]
+    yt = _yt_obj()
+    if not yt or not name:
+        return None
+    try:
+        r = yt.searchContent(name, False, '1') or {}
+        best = None
+        for it in (r.get('list') or [])[:6]:
+            if str(it.get('vod_name') or '').strip() == name:
+                best = it
+                break
+        if best is None and (r.get('list') or []):
+            best = r['list'][0]
+        if not best:
+            return None
+        d = (yt.detailContent([best.get('vod_id')]) or {}).get('list') or [{}]
+        v = d[0]
+        froms = (v.get('vod_play_from') or '').split('$$$')
+        urls = (v.get('vod_play_url') or '').split('$$$')
+        out = [(f, u) for f, u in zip(froms, urls) if f and u]
+        if out:
+            _YT_D[name] = out
+        return out or None
+    except Exception:
+        return None
+
+
+def _yt_play(name, ep, li):
+    lines = _yt_lines(name)
+    if not lines:
+        return None
+    try:
+        f, u = lines[(int(li) - 1) % len(lines)]
+    except Exception:
+        f, u = lines[0]
+    segs = [s for s in str(u).split('#') if s]
+    if not segs:
+        return None
+    k = min(max(int(ep), 1), len(segs)) - 1
+    seg = segs[k].split('$', 1)[-1]
+    yt = _yt_obj()
+    if not yt:
+        return None
+    try:
+        r = yt.playerContent(f, seg, None) or {}
+        if str(r.get('url') or '').startswith('http'):
+            r.setdefault('parse', 0)
+            r.setdefault('jx', 0)
+            return r
+    except Exception:
+        pass
+    return None
+
+
 def _xmf_resolve(nm, ep, li):
+    try:
+        li = int(li)
+    except Exception:
+        li = 0
+    # 0 号线路 = 小蜜蜂官方；1 号起走影探真 4K
+    if li > 0:
+        r = _yt_play(nm, ep, li)
+        if r:
+            return r
     vid = _xmf_vid(nm)
     if not vid:
         return None
@@ -2409,7 +2499,7 @@ def _xmf_resolve(nm, ep, li):
             froms.append(m.group(1))
     if not froms:
         return None
-    k = int(li) % len(froms)
+    k = max(0, li) % len(froms)
     order = froms[k:] + froms[:k]
     for f in order[:3]:
         try:
@@ -2425,6 +2515,13 @@ def _xmf_resolve(nm, ep, li):
                                               % (_XMF_HOST, vid, f, int(ep))}}
         except Exception:
             continue
+    # 小蜜蜂没这片的兜底：整条转影探高码云
+    try:
+        r = _yt_play(nm, ep, li if li > 0 else 1)
+        if r:
+            return r
+    except Exception:
+        pass
     return None
 
 
