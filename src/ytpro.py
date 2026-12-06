@@ -1468,8 +1468,9 @@ class Spider(BaseSpider):
                     return {'parse': 0, 'url': '', 'msg': '直链已过期，请再点一次（自动重换）'}
             # 解剖代理（对齐网盘搜索.py）：本地嗅探真实容器+剥伪装头后出流，
             # 播放器看到的 Content-Type 永远是魔数验出来的真身
+            # 用户要求：直出远程固定地址，不套本地 127.0.0.1 代理
             try:
-                pxy = _NxDissect.instance().register(hit[1])
+                pxy = None
                 if pxy:
                     return {'parse': 0, 'url': pxy,
                             'header': {'User-Agent': 'okhttp/4.12.0', 'Accept': '*/*'}}
