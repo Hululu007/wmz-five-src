@@ -263,35 +263,30 @@ def _jz_play(name, ep):
     lines = _jz_lines(name)
     if not lines:
         return None
-    pick = None
-    for pref in ('自建4K-4', '自建4K-3', '自建4K'):
+    order = []
+    for pref in ('自建4K-3', '自建4K-4', '自建4K'):
         for f, u in lines:
-            if f == pref:
-                pick = (f, u)
-                break
-        if pick:
-            break
-    if not pick:
-        for f, u in lines:
-            if '4K' in f.upper() or '4k' in f:
-                pick = (f, u)
-                break
-    if not pick:
-        return None
-    segs = [s for s in str(pick[1]).split('#') if s]
-    if not segs:
-        return None
-    k = min(max(int(ep), 1), len(segs)) - 1
-    seg = segs[k].split('$', 1)[-1]
+            if f == pref and (f, u) not in order:
+                order.append((f, u))
+    for f, u in lines:
+        if '4K' in f.upper() and (f, u) not in order:
+            order.append((f, u))
     o = _jz_obj()
-    try:
-        r = o.playerContent(pick[0], seg, None) or {}
-        if str(r.get('url') or '').startswith('http'):
-            r.setdefault('parse', 0)
-            r.setdefault('jx', 0)
-            return r
-    except Exception:
-        pass
+    for f, u in order:
+        segs = [s for s in str(u).split('#') if s]
+        if not segs:
+            continue
+        k = min(max(int(ep), 1), len(segs)) - 1
+        seg = segs[k].split('$', 1)[-1]
+        try:
+            r = o.playerContent(f, seg, None) or {}
+            url = str(r.get('url') or '')
+            if url.startswith('http') and len(url) > 25 and 'iqiyi.com' not in url:
+                r.setdefault('parse', 0)
+                r.setdefault('jx', 0)
+                return r
+        except Exception:
+            continue
     return None
 
 
