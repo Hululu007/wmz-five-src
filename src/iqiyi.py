@@ -2482,10 +2482,10 @@ def _xmf_resolve(nm, ep, li):
     except Exception:
         li = 0
     # 0 号线路 = 小蜜蜂官方；1 号起走影探真 4K
-    if li > 0:
-        r = _yt_play(nm, ep, li)
-        if r:
-            return r
+    # 15 条线路全部走 4K 源，0 号也走影探高码云
+    r = _yt_play(nm, ep, li if li > 0 else 1)
+    if r:
+        return r
     vid = _xmf_vid(nm)
     if not vid:
         return None
