@@ -2392,7 +2392,7 @@ def _xmf_vid(nm):
 
 
 _YT_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/yt4k.py')
+           'gaijinxiang/wmz-five-src/main/src/ytpro.py')
 _YT_OBJ = {'o': None}
 _YT_D = {}
 
