@@ -718,6 +718,24 @@ class Spider(BaseSpider):
                 ]
         return {"class": classes, "filters": filters}
 
+    def homeVideoContent(self):
+        try:
+            cs = (self.homeContent(False).get('class') or [])
+            tid = ''
+            for c in cs:
+                if c.get('type_name') in ('电视剧', '电视'):
+                    tid = c.get('type_id') or ''
+                    break
+            if not tid:
+                tid = (cs[1].get('type_id') if len(cs) > 1
+                       else (cs[0].get('type_id') if cs else ''))
+            if not tid:
+                return {'list': []}
+            r = self.categoryContent(tid, '1', False, {})
+            return {'list': (r.get('list') or [])[:30]}
+        except Exception:
+            return {'list': []}
+
     def categoryContent(self, tid, pg, filter, extend):
         cid = str(tid or "").strip()
         if cid not in CHANNEL_IDS:

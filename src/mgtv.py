@@ -368,7 +368,11 @@ class Spider:
         return {'class': [{'type_id': c, 'type_name': n} for c, n in CH], 'filters': {}}
 
     def homeVideoContent(self):
-        return {'list': []}
+        try:
+            r = self.categoryContent('2', 1, False, {})
+            return {'list': (r.get('list') or [])[:30]}
+        except Exception:
+            return {'list': []}
 
     def categoryContent(self, tid, pg, filter, extend):
         pg = int(pg) if str(pg).isdigit() else 1
