@@ -560,7 +560,16 @@ class _NxDissect(object):
                 daemon_threads = True
                 allow_reuse_address = True
 
-            self._srv = _S(("127.0.0.1", 0), _H)
+            # 固定端口：播放地址稳定成 http://127.0.0.1:39201/d/xxx
+            self._srv = None
+            for _p in (39201, 39202, 39203, 39204):
+                try:
+                    self._srv = _S(("127.0.0.1", _p), _H)
+                    break
+                except Exception:
+                    self._srv = None
+            if self._srv is None:
+                self._srv = _S(("127.0.0.1", 0), _H)
             self._port = self._srv.server_address[1]
             threading.Thread(target=self._srv.serve_forever,
                              kwargs={"poll_interval": 0.3}, daemon=True).start()
