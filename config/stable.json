@@ -433,5 +433,9 @@
   ],
   "ads": [
     "static-mozai.4gtv.tv"
-  ]
+  ],
+  "danmaku": {
+    "api": "https://danmu.14812910.xyz/87654321",
+    "key": ""
+  }
 }
