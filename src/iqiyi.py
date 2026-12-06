@@ -2379,7 +2379,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['橘汁·自建4K', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '小腾·4K', '小艺·4K', '小酷·4K', '小芒·4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '小蜜蜂·官方', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '橘汁·自建4K']
 _XV = {}
 
 
@@ -2658,53 +2658,20 @@ def _xmf_resolve(nm, ep, li):
         li = int(li)
     except Exception:
         li = 0
-    if li == 0:
+    if li in (0, 1):
+        r = _mino_play(nm, ep, li, idx=li)
+        if r:
+            return r
+    if 3 <= li <= 5:
+        r = _yt_play(nm, ep, li - 2)
+        if r:
+            return r
+    if li == 6:
         r = _jz_play(nm, ep, '自建4K-3')
         if r:
             return r
-    if li in (4, 5, 6, 7):
-        r = _mino_play(nm, ep, li, idx=li - 4)
-        if r:
-            return r
-    if 1 <= li <= 3:
-        r = _yt_play(nm, ep, li)
-        if r:
-            return r
-    if li == 0:
+    try:
         r = _yt_play(nm, ep, 1)
-        if r:
-            return r
-    vid = _xmf_vid(nm)
-    if not vid:
-        return None
-    try:
-        d = _xmf_get('%s/detail/%s.html' % (_XMF_HOST, vid))
-    except Exception:
-        return None
-    froms = []
-    for m in re.finditer(r'/vodplay/%s-([A-Za-z0-9_]+)-%d\.html' % (vid, int(ep)), d):
-        if m.group(1) not in froms:
-            froms.append(m.group(1))
-    if not froms:
-        return None
-    k = max(0, li) % len(froms)
-    order = froms[k:] + froms[:k]
-    for f in order[:3]:
-        try:
-            j = _xjs.loads(_xmf_get(
-                '%s/api/play-url?vodId=%s&playFrom=%s&index=%d'
-                % (_XMF_HOST, vid, _xup.quote(f), int(ep)),
-                '%s/vodplay/%s-%s-%d.html' % (_XMF_HOST, vid, f, int(ep))))
-            if j.get('code') == 200 and j.get('url'):
-                return {'parse': 1 if j.get('mode') == 'iframe' else 0,
-                        'url': j['url'],
-                        'header': {'User-Agent': _XMFUA,
-                                   'Referer': '%s/vodplay/%s-%s-%d.html'
-                                              % (_XMF_HOST, vid, f, int(ep))}}
-        except Exception:
-            continue
-    try:
-        r = _yt_play(nm, ep, li if 1 <= li <= 3 else 1)
         if r:
             return r
     except Exception:
@@ -2732,6 +2699,10 @@ def _xmf_patch_detail(self, ids):
         it = (r.get('list') or [{}])[0]
         nm = str(it.get('vod_name') or '').replace('|', ' ')
         old = (it.get('vod_play_url') or '').split('$$$')[0]
+        orig_from = ((it.get('vod_play_from') or '').split('$$$') or [''])[0]
+        raw_segs = []
+        for seg in [x for x in old.split('#') if x]:
+            raw_segs.append(seg.split('$', 1)[-1] if '$' in seg else seg)
         eps = []
         for k, seg in enumerate([s for s in old.split('#') if s], 1):
             t = seg.split('$')[0] if '$' in seg else seg
@@ -2742,9 +2713,14 @@ def _xmf_patch_detail(self, ids):
         if nm and eps:
             parts = []
             for li in range(len(_XMF_LINES)):
-                parts.append('#'.join(
-                    '%s$XMF|%s|%d|%d' % (t, nm, k + 1, li)
-                    for k, t in enumerate(eps)))
+                if li == 2:
+                    parts.append('#'.join(
+                        '%s$ORIG|%s|%s' % (t, orig_from, raw)
+                        for t, raw in zip(eps, raw_segs)))
+                else:
+                    parts.append('#'.join(
+                        '%s$XMF|%s|%d|%d' % (t, nm, k + 1, li)
+                        for k, t in enumerate(eps)))
             _fl, _ul = _dedup_lines(_XMF_LINES, parts)
             it['vod_play_from'] = '$$$'.join(_fl)
             it['vod_play_url'] = '$$$'.join(_ul)
@@ -2754,6 +2730,14 @@ def _xmf_patch_detail(self, ids):
 
 
 def _xmf_patch_play(self, flag, id, vipFlags):
+    try:
+        if isinstance(id, str) and id.startswith('ORIG|'):
+            parts = id.split('|', 2)
+            of = parts[1] if len(parts) > 1 else ''
+            oid = parts[2] if len(parts) > 2 else ''
+            return _XMF_ORIG_PLAY(self, of, oid, vipFlags)
+    except Exception:
+        pass
     try:
         if isinstance(id, str) and id.startswith('XMF|'):
             _, nm, ep, li = id.split('|', 3)
