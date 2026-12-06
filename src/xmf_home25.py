@@ -756,34 +756,19 @@ class Spider:
         own_url = list(play_url)
         yf, yu = self._yt_lines(title)
         play_from, play_url = [], []
-        mn_items = []
-        try:
-            mn_items = self._mn_pack(title)
-        except Exception:
-            mn_items = []
-        for mn_name, mn_url in mn_items:
+        for mn_name, mn_url in self._mn_pack(title):
             play_from.append(mn_name)
             play_url.append(mn_url)
         # 官方线已按要求删除
-        jz_items = []
-        try:
-            jz_items = self._jz_pack(title)
-        except Exception:
-            jz_items = []
         if yf:
             play_from += list(yf)
             play_url += list(yu)
-        else:
-            _fallback = (mn_items[0][1] if mn_items
-                         else (jz_items[0][1] if jz_items else ''))
-            for _nm in ('影探·高码云·4K', '影探·联通云·4K',
-                        '影探·移动云·4K', '影探·天翼云·4K'):
-                if _fallback:
-                    play_from.append(_nm)
-                    play_url.append(_fallback)
-        for jn, ju in jz_items:
-            play_from.append(jn)
-            play_url.append(ju)
+        try:
+            for jn, ju in self._jz_pack(title):
+                play_from.append(jn)
+                play_url.append(ju)
+        except Exception:
+            pass
         if not play_from:
             play_from = ['提示']
             play_url = ['提示$' + self.host + '/detail/{0}.html'.format(vid)]

@@ -332,9 +332,6 @@ def _xmf_resolve(nm, ep, li):
         r = _jz_play(nm, ep, '自建4K-3')
         if r:
             return r
-    r = _mino_play(nm, ep, 0, idx=0)
-    if r:
-        return r
     return None
 
 
