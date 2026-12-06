@@ -2238,14 +2238,187 @@ def _yt_play(name, ep, li):
     return None
 
 
+_MINO_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+             'gaijinxiang/wmz-five-src/main/src/mino_lib.py')
+_MINO_OBJ = {'o': None}
+_MINO_D = {}
+
+
+def _mino_obj():
+    if _MINO_OBJ['o'] is not None:
+        return _MINO_OBJ['o'] or None
+    _MINO_OBJ['o'] = False
+    try:
+        src = _xmf_get(_MINO_URL)
+        ns = {'__name__': 'mino_emb'}
+        exec(compile(src, 'mino_emb.py', 'exec'), ns)
+        o = ns['Spider']()
+        try:
+            o.init('')
+        except Exception:
+            pass
+        _MINO_OBJ['o'] = o
+        return o
+    except Exception:
+        return None
+
+
+def _mino_lines(name):
+    if name in _MINO_D:
+        return _MINO_D[name]
+    o = _mino_obj()
+    if not o or not name:
+        return None
+    try:
+        r = o.searchContent(name, False, '1') or {}
+        best = None
+        for it in (r.get('list') or [])[:6]:
+            if str(it.get('vod_name') or '').strip() == name:
+                best = it
+                break
+        if best is None and (r.get('list') or []):
+            best = r['list'][0]
+        if not best:
+            return None
+        d = (o.detailContent([best.get('vod_id')]) or {}).get('list') or [{}]
+        v = d[0]
+        froms = (v.get('vod_play_from') or '').split('$$$')
+        urls = (v.get('vod_play_url') or '').split('$$$')
+        out = [(f, u) for f, u in zip(froms, urls) if f and u]
+        if out:
+            _MINO_D[name] = out
+        return out or None
+    except Exception:
+        return None
+
+
+def _mino_play(name, ep, li, lname):
+    lines = _mino_lines(name)
+    if not lines:
+        return None
+    idx = None
+    key = ''
+    for w in ('小艺', '小腾', '小芒', '小酷', '小哔', '蓝光', '4K', '1080'):
+        if w in str(lname):
+            key = w
+            break
+    if key:
+        for i, (f, _u) in enumerate(lines):
+            if key in f:
+                idx = i
+                break
+    if idx is None:
+        idx = (max(int(li), 0) - 3) % len(lines)
+    f, u = lines[idx]
+    segs = [s for s in str(u).split('#') if s]
+    if not segs:
+        return None
+    k = min(max(int(ep), 1), len(segs)) - 1
+    seg = segs[k].split('$', 1)[-1]
+    o = _mino_obj()
+    if not o:
+        return None
+    try:
+        r = o.playerContent(f, seg, None) or {}
+        if str(r.get('url') or '').startswith('http'):
+            r.setdefault('parse', 0)
+            r.setdefault('jx', 0)
+            return r
+    except Exception:
+        pass
+    return None
+
+
+_MINO_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+             'gaijinxiang/wmz-five-src/main/src/mino_x.py')
+_MIN_OBJ = {'o': None}
+_MIN_D = {}
+
+
+def _mino_obj():
+    if _MIN_OBJ['o'] is not None:
+        return _MIN_OBJ['o'] or None
+    _MIN_OBJ['o'] = False
+    try:
+        src = _xmf_get(_MINO_URL)
+        ns = {'__name__': 'mino_emb'}
+        exec(compile(src, 'mino_emb.py', 'exec'), ns)
+        o = ns['Spider']()
+        try:
+            o.init('')
+        except Exception:
+            pass
+        _MIN_OBJ['o'] = o
+        return o
+    except Exception:
+        return None
+
+
+def _mino_lines(name):
+    if name in _MIN_D:
+        return _MIN_D[name]
+    o = _mino_obj()
+    if not o or not name:
+        return None
+    try:
+        r = o.searchContent(name, False, '1') or {}
+        best = None
+        for it in (r.get('list') or [])[:6]:
+            if str(it.get('vod_name') or '').strip() == name:
+                best = it
+                break
+        if best is None and (r.get('list') or []):
+            best = r['list'][0]
+        if not best:
+            return None
+        d = (o.detailContent([best.get('vod_id')]) or {}).get('list') or [{}]
+        v = d[0]
+        froms = (v.get('vod_play_from') or '').split('$$$')
+        urls = (v.get('vod_play_url') or '').split('$$$')
+        out = [(f, u) for f, u in zip(froms, urls) if f and u]
+        if out:
+            _MIN_D[name] = out
+        return out or None
+    except Exception:
+        return None
+
+
+def _mino_play(name, ep, idx):
+    lines = _mino_lines(name)
+    if not lines:
+        return None
+    f, u = lines[int(idx) % len(lines)]
+    segs = [s for s in str(u).split('#') if s]
+    if not segs:
+        return None
+    k = min(max(int(ep), 1), len(segs)) - 1
+    seg = segs[k].split('$', 1)[-1]
+    o = _mino_obj()
+    try:
+        r = o.playerContent(f, seg, None) or {}
+        if str(r.get('url') or '').startswith('http'):
+            r.setdefault('parse', 0)
+            r.setdefault('jx', 0)
+            return r
+    except Exception:
+        pass
+    return None
+
+
 def _xmf_resolve(nm, ep, li):
     try:
         li = int(li)
     except Exception:
         li = 0
     # 0 号线路 = 小蜜蜂官方；1 号起走影探真 4K
-    # 15 条线路全部走 4K 源，0 号也走影探高码云
-    r = _yt_play(nm, ep, li if li > 0 else 1)
+    lname = _XMF_LINES[li] if 0 <= li < len(_XMF_LINES) else ''
+    # 第 4 条起走 MINO 蓝光/小艺/小腾/小芒/小酷/小哔 对应线路
+    if li >= 3:
+        r = _mino_play(nm, ep, li, lname)
+        if r:
+            return r
+    # 前 3 条走影探 4K
+    r = _yt_play(nm, ep, (li % 3) + 1)
     if r:
         return r
     vid = _xmf_vid(nm)
