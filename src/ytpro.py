@@ -205,11 +205,12 @@ def _dec_ep(raw):
 #   {"code":200,"url":"https://baidu.con/<前16位key>/<base64密文>"}
 #   解密 = AES-CBC(key=path前16位, iv=同key) + PKCS7。
 YT_CMS_HOST = 'http://cms.lyyytv.cn' 
+# 解析接口固定写死这两条（用户要求）：4kzj pid=10 主力，fys pid=16 备用
 YT_PARSE_APIS = (
+    'http://4kzj.lyyytv.cn/api/index?appid=10001&videoUrl=',
     'http://fys.lyyytv.cn/api/index?appid=10001&videoUrl=',
-    'http://yjy.lyyytv.cn/api/index?appid=10001&videoUrl=',
 )
-YT_PARSE_COMBOS = ((0, 13), (1, 9), (0, 7), (1, 7), (0, 5), (1, 5), (0, 8), (1, 8))
+YT_PARSE_COMBOS = ((0, 10), (1, 16), (0, 16), (1, 10))
 YT_PARSE_HEADERS = {'User-Agent': 'okhttp/4.12.0', 'Accept-Encoding': 'identity'}
 YT_PLAYER_HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 '
