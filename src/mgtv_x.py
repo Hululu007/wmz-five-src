@@ -16,7 +16,7 @@ CH = [('2', '电视剧'), ('3', '电影'), ('1', '综艺'),
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['小蜜蜂·官方', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '小山·蓝光4K【推荐】', '小山·4K', '小山·1080P', '河豚·蓝光4K', '河豚·K蓝光', '云帧享·4K', '小腾·4K', '小艺·4K', '小酷·4K', '小哔·4K', '蓝光4K']
+_XMF_LINES = ['小蜜蜂·官方', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '蓝光4K【推荐】', '4K', '蓝光', '小艺', '1080-5', '1080-6', '1080P-2', '蓝光4K·二线', '4K·二线', '蓝光·二线', '小艺·二线']
 _XV = {}
 
 
@@ -185,18 +185,7 @@ def _mino_play(name, ep, li, lname=''):
     lines = _mino_lines(name)
     if not lines:
         return None
-    idx = -1
-    key = str(lname or '')
-    for kw in ('蓝光4K', '蓝光', '小腾', '小艺', '小芒', '小酷', '小哔', '4K', '1080'):
-        if kw in key:
-            for i, it in enumerate(lines):
-                if kw in str(it[0]):
-                    idx = i
-                    break
-            if idx >= 0:
-                break
-    if idx < 0:
-        idx = (int(li) - 3) % len(lines)
+    idx = (int(li) - 3) % len(lines)
     f, u = lines[idx]
     segs = [s for s in str(u).split('#') if s]
     if not segs:
