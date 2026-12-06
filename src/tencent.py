@@ -1134,7 +1134,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '橘汁·自建4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '影探·天翼云·4K', '橘汁·自建4K']
 _XV = {}
 
 
@@ -1197,13 +1197,27 @@ def _yt_lines(name):
         return None
     try:
         r = yt.searchContent(name, False, '1') or {}
+        cands = r.get('list') or []
+
+        def _k(t):
+            t = re.sub(r'[（(].*?[）)]', '', str(t or ''))
+            t = re.sub(r'第[一二三四五六七八九十\d]+[季部篇]', '', t)
+            return re.sub(r'[\s·\-—:：]', '', t).lower()
+
+        key = _k(name)
         best = None
-        for it in (r.get('list') or [])[:6]:
-            if str(it.get('vod_name') or '').strip() == name:
+        for it in cands[:10]:
+            if _k(it.get('vod_name')) == key:
                 best = it
                 break
-        if best is None and (r.get('list') or []):
-            best = r['list'][0]
+        if best is None and key:
+            for it in cands[:10]:
+                a = _k(it.get('vod_name'))
+                if a and (key in a or a in key):
+                    best = it
+                    break
+        if best is None and cands:
+            best = cands[0]
         if not best:
             return None
         d = (yt.detailContent([best.get('vod_id')]) or {}).get('list') or [{}]
@@ -1219,14 +1233,22 @@ def _yt_lines(name):
         return None
 
 
-def _yt_play(name, ep, li):
+def _yt_play(name, ep, li, want=''):
     lines = _yt_lines(name)
     if not lines:
         return None
-    try:
-        f, u = lines[(int(li) - 1) % len(lines)]
-    except Exception:
-        f, u = lines[0]
+    pick = None
+    if want:
+        for f, u in lines:
+            if want in str(f):
+                pick = (f, u)
+                break
+    if pick is None:
+        try:
+            pick = lines[(int(li) - 1) % len(lines)]
+        except Exception:
+            pick = lines[0]
+    f, u = pick
     segs = [s for s in str(u).split('#') if s]
     if not segs:
         return None
@@ -1417,20 +1439,17 @@ def _xmf_resolve(nm, ep, li):
         r = _mino_play(nm, ep, li, idx=li)
         if r:
             return r
-    if 2 <= li <= 4:
-        r = _yt_play(nm, ep, li - 1)
+    if 2 <= li <= 5:
+        r = _yt_play(nm, ep, li - 1, ('高码云', '联通云', '移动云', '天翼云')[li - 2])
         if r:
             return r
-    if li == 5:
         r = _jz_play(nm, ep, '自建4K-3')
         if r:
             return r
-    try:
-        r = _yt_play(nm, ep, 1)
+    if li == 6:
+        r = _jz_play(nm, ep, '自建4K-3')
         if r:
             return r
-    except Exception:
-        pass
     return None
 
 

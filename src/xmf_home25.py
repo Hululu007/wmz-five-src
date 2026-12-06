@@ -300,7 +300,8 @@ class Spider:
                'gaijinxiang/wmz-five-src/main/src/ytpro.py')
     _LINE_NAMES = (('高码云', '影探·高码云·4K'),
                    ('联通云', '影探·联通云·4K'),
-                   ('移动云', '影探·移动云·4K'))
+                   ('移动云', '影探·移动云·4K'),
+                   ('天翼云', '影探·天翼云·4K'))
 
     def _yt(self):
         obj = getattr(self, '_yt_obj', None)
@@ -372,13 +373,27 @@ class Spider:
             return []
         try:
             r = o.searchContent(name, False, '1') or {}
+            cands = r.get('list') or []
+
+            def _kk(t):
+                t = re.sub(r'[（(].*?[）)]', '', str(t or ''))
+                t = re.sub(r'第[一二三四五六七八九十\d]+[季部篇]', '', t)
+                return re.sub(r'[\s·\-—:：]', '', t).lower()
+
+            key = _kk(name)
             best = None
-            for it in (r.get('list') or [])[:6]:
-                if self._clean(it.get('vod_name') or '') == name:
+            for it in cands[:10]:
+                if _kk(it.get('vod_name')) == key:
                     best = it
                     break
-            if best is None and (r.get('list') or []):
-                best = r['list'][0]
+            if best is None and key:
+                for it in cands[:10]:
+                    a = _kk(it.get('vod_name'))
+                    if a and (key in a or a in key):
+                        best = it
+                        break
+            if best is None and cands:
+                best = cands[0]
             if not best:
                 return []
             d = o.detailContent([best.get('vod_id')]) or {}
