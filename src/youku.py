@@ -2123,7 +2123,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['小蜜蜂·官方', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '蓝光4K【推荐】', '4K', '蓝光', '小艺']
+_XMF_LINES = ['橘汁·自建4K', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '蓝光4K【推荐】', '4K', '蓝光', '小艺']
 _XV = {}
 
 
@@ -2312,12 +2312,106 @@ def _mino_play(name, ep, li, lname=''):
     return None
 
 
+_JZ_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+           'gaijinxiang/wmz-five-src/main/src/juice4k.py')
+_JZ_OBJ = {'o': None}
+_JZ_D = {}
+
+
+def _jz_obj():
+    if _JZ_OBJ['o'] is not None:
+        return _JZ_OBJ['o'] or None
+    _JZ_OBJ['o'] = False
+    try:
+        src = _xmf_get(_JZ_URL)
+        ns = {'__name__': 'jz_emb'}
+        exec(compile(src, 'jz_emb.py', 'exec'), ns)
+        o = ns['Spider']()
+        try:
+            o.init('')
+        except Exception:
+            pass
+        _JZ_OBJ['o'] = o
+        return o
+    except Exception:
+        return None
+
+
+def _jz_lines(name):
+    if name in _JZ_D:
+        return _JZ_D[name]
+    o = _jz_obj()
+    if not o or not name:
+        return None
+    try:
+        r = o.searchContent(name, False, '1') or {}
+        best = None
+        for it in (r.get('list') or [])[:6]:
+            if str(it.get('vod_name') or '').strip() == name:
+                best = it
+                break
+        if best is None and (r.get('list') or []):
+            best = r['list'][0]
+        if not best:
+            return None
+        d = (o.detailContent([best.get('vod_id')]) or {}).get('list') or [{}]
+        v = d[0]
+        froms = (v.get('vod_play_from') or '').split('$$$')
+        urls = (v.get('vod_play_url') or '').split('$$$')
+        out = [(f, u) for f, u in zip(froms, urls) if f and u]
+        if out:
+            _JZ_D[name] = out
+        return out or None
+    except Exception:
+        return None
+
+
+def _jz_play(name, ep):
+    lines = _jz_lines(name)
+    if not lines:
+        return None
+    pick = None
+    for pref in ('自建4K-4', '自建4K-3', '自建4K'):
+        for f, u in lines:
+            if f == pref:
+                pick = (f, u)
+                break
+        if pick:
+            break
+    if not pick:
+        for f, u in lines:
+            if '4K' in f.upper() or '4k' in f:
+                pick = (f, u)
+                break
+    if not pick:
+        return None
+    segs = [s for s in str(pick[1]).split('#') if s]
+    if not segs:
+        return None
+    k = min(max(int(ep), 1), len(segs)) - 1
+    seg = segs[k].split('$', 1)[-1]
+    o = _jz_obj()
+    try:
+        r = o.playerContent(pick[0], seg, None) or {}
+        if str(r.get('url') or '').startswith('http'):
+            r.setdefault('parse', 0)
+            r.setdefault('jx', 0)
+            return r
+    except Exception:
+        pass
+    return None
+
+
 def _xmf_resolve(nm, ep, li):
     try:
         li = int(li)
     except Exception:
         li = 0
-    # 0 号线路 = 小蜜蜂官方；1 号起走影探真 4K
+    # 0 号线路 = 橘汁·自建4K；1 号起走影探真 4K
+    if li == 0:
+        r = _jz_play(nm, ep)
+        if r:
+            return r
     lname = _XMF_LINES[li] if 0 <= li < len(_XMF_LINES) else ''
     # 第 4 条起走 MINO 蓝光/小艺/小腾/小芒/小酷/小哔 对应线路
     if li >= 3:
