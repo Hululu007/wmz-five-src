@@ -8,7 +8,7 @@
       "key": "xiaomifeng",
       "name": "🐝小蜜蜂",
       "type": 3,
-      "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/xmf_home14.py",
+      "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/xmf_home15.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0,
@@ -433,6 +433,5 @@
   ],
   "ads": [
     "static-mozai.4gtv.tv"
-  ],
-  "danmaku": "https://danmu.14812910.xyz/87654321"
+  ]
 }
