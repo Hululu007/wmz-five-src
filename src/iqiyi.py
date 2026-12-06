@@ -2691,8 +2691,12 @@ def _xmf_resolve(nm, ep, li):
             froms.append(m.group(1))
     if not froms:
         return None
-    k = 1 if li == 7 else max(0, li) % len(froms)
-    order = froms[k:] + froms[:k]
+    if li == 7:
+        order = ([f for f in froms if f == 'jsm3u8']
+                 + [f for f in froms if f != 'jsm3u8'])
+    else:
+        k = max(0, li) % len(froms)
+        order = froms[k:] + froms[:k]
     for f in order[:3]:
         try:
             j = _xjs.loads(_xmf_get(
