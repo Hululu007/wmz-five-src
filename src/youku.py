@@ -2141,7 +2141,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['橘汁·自建4K', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '蓝光4K【推荐】', '4K', '蓝光', '小艺']
+_XMF_LINES = ['橘汁·自建4K', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '小腾·4K', '小艺·4K', '小酷·4K', '小芒·4K']
 _XV = {}
 
 
@@ -2307,11 +2307,11 @@ def _mino_lines(name):
         return None
 
 
-def _mino_play(name, ep, li, lname=''):
+def _mino_play(name, ep, li, lname='', idx=None):
     lines = _mino_lines(name)
     if not lines:
         return None
-    idx = (int(li) - 3) % len(lines)
+    idx = (int(idx) if idx is not None else (int(li) - 3)) % len(lines)
     f, u = lines[idx]
     segs = [s for s in str(u).split('#') if s]
     if not segs:
@@ -2384,14 +2384,14 @@ def _jz_lines(name):
         return None
 
 
-def _jz_play(name, ep):
+def _jz_play(name, ep, pref='自建4K-3'):
     lines = _jz_lines(name)
     if not lines:
         return None
     order = []
-    for pref in ('自建4K-3', '自建4K-4', '自建4K'):
+    for want in (pref, '自建4K-3', '自建4K-4', '自建4K'):
         for f, u in lines:
-            if f == pref and (f, u) not in order:
+            if f == want and (f, u) not in order:
                 order.append((f, u))
     for f, u in lines:
         if '4K' in f.upper() and (f, u) not in order:
@@ -2420,21 +2420,26 @@ def _xmf_resolve(nm, ep, li):
         li = int(li)
     except Exception:
         li = 0
-    # 0 号线路 = 橘汁·自建4K；1 号起走影探真 4K
     if li == 0:
-        r = _jz_play(nm, ep)
+        r = _jz_play(nm, ep, '自建4K-3')
         if r:
             return r
-    lname = _XMF_LINES[li] if 0 <= li < len(_XMF_LINES) else ''
-    # 第 4 条起走 MINO 蓝光/小艺/小腾/小芒/小酷/小哔 对应线路
-    if li >= 3:
-        r = _mino_play(nm, ep, li, lname)
+    if li == 6:
+        r = _jz_play(nm, ep, '自建4K-4')
         if r:
             return r
-    # 前 3 条走影探 4K
-    r = _yt_play(nm, ep, (li % 3) + 1)
-    if r:
-        return r
+    if li in (4, 5):
+        r = _mino_play(nm, ep, li, idx=li - 4)
+        if r:
+            return r
+    if 1 <= li <= 3:
+        r = _yt_play(nm, ep, li)
+        if r:
+            return r
+    if li in (0, 6):
+        r = _yt_play(nm, ep, 1)
+        if r:
+            return r
     vid = _xmf_vid(nm)
     if not vid:
         return None
@@ -2448,7 +2453,7 @@ def _xmf_resolve(nm, ep, li):
             froms.append(m.group(1))
     if not froms:
         return None
-    k = max(0, li) % len(froms)
+    k = 1 if li == 7 else max(0, li) % len(froms)
     order = froms[k:] + froms[:k]
     for f in order[:3]:
         try:
@@ -2464,14 +2469,14 @@ def _xmf_resolve(nm, ep, li):
                                               % (_XMF_HOST, vid, f, int(ep))}}
         except Exception:
             continue
-    # 小蜜蜂没这片的兜底：整条转影探高码云
     try:
-        r = _yt_play(nm, ep, li if li > 0 else 1)
+        r = _yt_play(nm, ep, li if 1 <= li <= 3 else 1)
         if r:
             return r
     except Exception:
         pass
     return None
+
 
 
 def _dedup_lines(froms, urls):
