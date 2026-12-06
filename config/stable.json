@@ -434,8 +434,22 @@
   "ads": [
     "static-mozai.4gtv.tv"
   ],
-  "danmaku": {
-    "api": "https://danmu.14812910.xyz/87654321",
-    "key": ""
-  }
+  "danmaku": [
+    {
+      "name": "弹幕A",
+      "url": "https://danmu.14812910.xyz/87654321"
+    },
+    {
+      "name": "弹幕B",
+      "url": "https://fjf0417.dpdns.org/87654321"
+    },
+    {
+      "name": "弹幕C",
+      "url": "https://dm.stardm.us.kg/87654321"
+    },
+    {
+      "name": "弹幕D",
+      "url": "https://danmuapi-ten-iota.vercel.app"
+    }
+  ]
 }
