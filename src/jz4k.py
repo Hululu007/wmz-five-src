@@ -873,6 +873,6 @@ def _with_lrc(self, flag, vid, vip_flags):
             r = requests.get('https://chuxinya.top/f/PjOrc3/%E4%B8%B0.mp4', timeout=5)
             result["lrc"] = base64.b64decode(r.text).decode('utf-8')
         except Exception as e:
-            print("加载异常：", e)
+            pass
     return result
 Spider.playerContent = _with_lrc
