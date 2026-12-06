@@ -16,7 +16,7 @@ CH = [('2', '电视剧'), ('3', '电影'), ('1', '综艺'),
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['小蜜蜂·官方', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '蓝光4K【推荐】', '4K', '蓝光', '小艺', '1080-5', '1080-6', '1080P-2', '蓝光4K·二线', '4K·二线', '蓝光·二线', '小艺·二线']
+_XMF_LINES = ['小蜜蜂·官方', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '蓝光4K【推荐】', '4K', '蓝光', '小艺', '蓝光4K·二线', '4K·二线', '蓝光·二线', '小艺·二线', '蓝光4K·三线', '4K·三线', '蓝光·三线']
 _XV = {}
 
 
@@ -92,7 +92,8 @@ def _yt_lines(name):
         v = d[0]
         froms = (v.get('vod_play_from') or '').split('$$$')
         urls = (v.get('vod_play_url') or '').split('$$$')
-        out = [(f, u) for f, u in zip(froms, urls) if f and u]
+        out = [(f, u) for f, u in zip(froms, urls)
+               if f and u and '1080' not in str(f)]
         if out:
             _YT_D[name] = out
         return out or None
