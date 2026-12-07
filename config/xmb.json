@@ -215,17 +215,6 @@
       "quickSearch": 1,
       "filterable": 1,
       "timeout": 60
-    },
-    {
-      "key": "cy_muou",
-      "name": "🎭木偶｜4K网盘",
-      "type": 3,
-      "api": "csp_MuOu4K",
-      "jar": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/jar/cy_spider.jar",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1,
-      "timeout": 60
     }
   ],
   "lives": [
