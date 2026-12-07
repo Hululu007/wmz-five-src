@@ -51,7 +51,8 @@ PAN_RES = [
     ("夸克", re.compile(r"https?://pan\.quark\.cn/s/[0-9a-zA-Z]+(?:\?pwd=\w+)?")),
 ]
 
-SITE = {'id': '双星', 'name': '双星', 'type': 'webshare', 'site': []}
+SITE = {'id': '双星', 'name': '双星', 'type': 'webshare',
+        'site': ['https://1.star2.cn', 'https://2.star2.cn', 'https://star2.cn']}
 
 
 def make_session(ua=MOBILE_UA):
@@ -940,6 +941,96 @@ class LocalStreamProxy:
                 pass
 
 
+SX_CATES = [{'v': 'dj', 'n': '短剧'}, {'v': 'ju', 'n': '国剧'},
+            {'v': 'zy', 'n': '综艺'}, {'v': 'mv', 'n': '电影'},
+            {'v': 'rh', 'n': '韩日'}, {'v': 'ym', 'n': '英美'},
+            {'v': 'wj', 'n': '外剧'}, {'v': 'dm', 'n': '动漫'}]
+
+
+def sx_parse_list(html):
+    """双星列表页: <ul class="erx-list"> -> <li class="item"> -> <a href>标题</a>"""
+    vods = []
+    if not html:
+        return vods
+    i = html.find('<ul class="erx-list">')
+    if i < 0:
+        return vods
+    j = html.find('</ul>', i)
+    chunk = html[i:] if j < 0 else html[i:j]
+    for item in chunk.split('<li class="item">')[1:]:
+        a = item.find('<a href="')
+        if a < 0:
+            continue
+        a += 9
+        q = item.find('"', a)
+        if q < 0:
+            continue
+        href = item[a:q]
+        gt = item.find('>', q)
+        end = item.find('</a>', gt) if gt > 0 else -1
+        if gt < 0 or end < 0:
+            continue
+        title = re.sub(r'【[^】]*】', '', item[gt + 1:end]).strip()
+        remark = ''
+        k = item.find('<span class="erx-num-font time">')
+        if k > 0:
+            gt2 = item.find('>', k + 31)
+            e2 = item.find('</span>', gt2 + 1) if gt2 > 0 else -1
+            if gt2 > 0 and e2 > gt2:
+                remark = item[gt2 + 1:e2].strip()
+        if title and href:
+            vods.append({'vod_id': href, 'vod_name': title, 'vod_pic': '',
+                         'vod_remarks': remark})
+    return vods
+
+
+def sx_category(site, tid, pg):
+    base = site.get('url') or SITE['site'][0]
+    url = base.rstrip('/') + '/' + str(tid) + '_' + str(pg)
+    return sx_parse_list(http_get(site['session'], url, timeout=10))
+
+
+def sx_search(site, key, pg=1):
+    base = site.get('url') or SITE['site'][0]
+    url = base.rstrip('/') + '/search/?keyword=' + quote(str(key))
+    return sx_parse_list(http_get(site['session'], url, timeout=10))
+
+
+def sx_detail(site, path):
+    """详情页: <h1>片名</h1> + 下载按钮 <a class="dlipp-dl-btn" href="网盘链接">"""
+    base = site.get('url') or SITE['site'][0]
+    url = path if str(path).startswith('http') else base.rstrip('/') + str(path)
+    html = http_get(site['session'], url, timeout=10)
+    title = ''
+    pans = {}
+    if not html:
+        return title, pans, html
+    i = html.find('<h1')
+    if i >= 0:
+        gt = html.find('>', i)
+        e = html.find('</h1>', gt)
+        if gt >= 0 and e > gt:
+            title = re.sub(r'【[^】]*】', '', html[gt + 1:e]).strip()
+            title = re.sub(r'\.(全集)?$', '', title).strip()
+    for m in re.finditer(r'dlipp-dl-btn', html):
+        a = html.find('href="', m.end())
+        if a < 0 or a - m.end() > 260:
+            continue
+        a += 6
+        q = html.find('"', a)
+        if q < 0:
+            continue
+        link = html[a:q].strip()
+        for name, rx in PAN_RES:
+            if rx.search(link):
+                pans.setdefault(name, [])
+                if link not in pans[name]:
+                    pans[name].append(link)
+    if not pans:
+        pans = _extract_pans(html) or {}
+    return title, pans, html
+
+
 FILTERS_WEBSHARE = {
     "cateId": [{"n": "电影", "v": "1"}, {"n": "剧集", "v": "2"}, {"n": "综艺", "v": "3"},
                {"n": "动漫", "v": "4"}, {"n": "纪录片", "v": "5"}, {"n": "短剧", "v": "26"}],
@@ -1261,16 +1352,10 @@ class Spider(Spider):
         return SITE["name"]
 
     def homeContent(self, filter):
-        classes = [{"type_id": c["v"], "type_name": c["n"]} for c in FILTERS_WEBSHARE["cateId"]]
+        classes = [{"type_id": c["v"], "type_name": c["n"]} for c in SX_CATES]
         res = {"class": classes}
         if filter:
-            f = FILTERS_WEBSHARE
-            rows = [{"key": "cateId", "name": "分类", "value": f["cateId"]},
-                    {"key": "by", "name": "排序", "value": f["by"]},
-                    {"key": "class", "name": "类型", "value": f["class"]},
-                    {"key": "area", "name": "地区", "value": f["area"]},
-                    {"key": "year", "name": "年份", "value": f["year"]},
-                    {"key": "quark", "name": "夸克", "value": [{"n": "不限", "v": "0"}, {"n": "仅夸克免登", "v": "1"}]}]
+            rows = [{"key": "quark", "name": "夸克", "value": [{"n": "不限", "v": "0"}, {"n": "仅夸克免登", "v": "1"}]}]
             res["filters"] = {c["type_id"]: rows for c in classes}
         return res
 
@@ -1284,7 +1369,7 @@ class Spider(Spider):
         if str(tid) != str(SITE["id"]) and not ext.get("cateId"):
             ext["cateId"] = tid
         try:
-            vods = maccms_category(self.site, tid, pg, ext)
+            vods = sx_category(self.site, tid, pg)
         except Exception:
             vods = []
         if vods and str(ext.get("quark")) == "1":
@@ -1297,7 +1382,7 @@ class Spider(Spider):
         pg = int(pg or 1)
         _ensure_url(self.site)
         try:
-            vods = maccms_search(self.site, key, pg)
+            vods = sx_search(self.site, key)
         except Exception:
             vods = []
         for v in vods:
@@ -1321,9 +1406,11 @@ class Spider(Spider):
         _, real_id = vod_id.split("@", 1)
         _ensure_url(self.site)
         try:
-            pans, raw_html = maccms_detail_pans(self.site, real_id)
+            title, pans, raw_html = sx_detail(self.site, real_id)
             soup = BeautifulSoup(raw_html, "html.parser") if BeautifulSoup else None
-            title = (soup.select_one("h1") or soup.select_one("title")).get_text(strip=True) if soup else ""
+            if not title and soup:
+                h = soup.select_one("h1") or soup.select_one("title")
+                title = h.get_text(strip=True) if h else ""
             pic = ""
             content = ""
             if soup:
@@ -1345,7 +1432,7 @@ class Spider(Spider):
         if ent and time.time() - ent[1] < 1800:
             return ent[0]
         try:
-            pans, _ = maccms_detail_pans(self.site, real_id)
+            _t, pans, _h = sx_detail(self.site, real_id)
             links = pans.get("夸克") or []
         except Exception:
             links = []

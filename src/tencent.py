@@ -1134,7 +1134,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '片帝·4K', '橘汁·自建4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '片帝·4K', '橘汁·自建4K', '双星·4K网盘']
 _XV = {}
 
 
@@ -1503,6 +1503,94 @@ def _pd_play(name, ep):
     return None
 
 
+_SX_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+           'gaijinxiang/wmz-five-src/main/src/webshare_sx.py')
+_SX_OBJ = {'o': None}
+_SX_PROBE = {}
+
+
+def _sx_obj():
+    if _SX_OBJ['o'] is not None:
+        return _SX_OBJ['o'] or None
+    _SX_OBJ['o'] = False
+    try:
+        src = _xmf_get(_SX_URL)
+        ns = {'__name__': 'sx_emb'}
+        exec(compile(src, 'sx_emb.py', 'exec'), ns)
+        o = ns['Spider']()
+        try:
+            o.init('')
+        except Exception:
+            pass
+        _SX_OBJ['o'] = o
+        return o
+    except Exception:
+        return None
+
+
+def _sx_hit(nm):
+    """双星有没有这部片子；有才在详情页挂第 4 条线"""
+    ent = _SX_PROBE.get(nm)
+    if ent and time.time() - ent[1] < 600:
+        return ent[0]
+    o = _sx_obj()
+    ok = False
+    if o:
+        try:
+            r = o.searchContent(nm, False, '1') or {}
+            for it in (r.get('list') or [])[:6]:
+                if re.sub(r'\s+', '', str(it.get('vod_name') or '')) == re.sub(r'\s+', '', nm):
+                    ok = True
+                    break
+            if not ok and (r.get('list') or []):
+                ok = True
+        except Exception:
+            ok = False
+    _SX_PROBE[nm] = (ok, time.time())
+    return ok
+
+
+def _sx_play(nm, ep):
+    o = _sx_obj()
+    if not o:
+        return None
+    try:
+        r = o.searchContent(nm, False, '1') or {}
+        it = None
+        key = re.sub(r'\s+', '', nm)
+        for x in (r.get('list') or [])[:6]:
+            if re.sub(r'\s+', '', str(x.get('vod_name') or '')) == key:
+                it = x
+                break
+        if it is None and (r.get('list') or []):
+            it = r['list'][0]
+        if not it:
+            return None
+        d = o.detailContent([it['vod_id']]) or {}
+        v = (d.get('list') or [None])[0]
+        if not v:
+            return None
+        frs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
+        urs = (v.get('vod_play_url') or '').split('$$$')
+        for f, u in zip(frs, urs):
+            segs = [x for x in str(u).split('#') if x]
+            if not segs:
+                continue
+            k = min(max(int(ep), 1), len(segs)) - 1
+            seg = segs[k].split('$', 1)[-1]
+            try:
+                res = o.playerContent(f, seg, None) or {}
+            except Exception:
+                continue
+            if str(res.get('url') or '').startswith('http'):
+                res.setdefault('parse', 0)
+                res.setdefault('jx', 0)
+                return res
+    except Exception:
+        pass
+    return None
+
+
 def _xmf_resolve(nm, ep, li):
     try:
         li = int(li)
@@ -1519,6 +1607,8 @@ def _xmf_resolve(nm, ep, li):
         return _jz_play(nm, ep, '自建4K-3')
     if li == 3:
         return _jz_play(nm, ep, '自建4K-3')
+    if li == 4:
+        return _sx_play(nm, ep)
     return None
 
 
@@ -1556,6 +1646,8 @@ def _xmf_patch_detail(self, ids):
         if nm and eps:
             parts = []
             for li in range(len(_XMF_LINES)):
+                if li == 4 and not _sx_hit(nm):
+                    continue
                 parts.append('#'.join(
                     '%s$XMF|%s|%d|%d' % (t, nm, k + 1, li)
                     for k, t in enumerate(eps)))
