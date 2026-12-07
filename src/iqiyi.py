@@ -2832,19 +2832,30 @@ def _xmf_resolve(nm, ep, li):
         li = int(li)
     except Exception:
         li = 0
-    if li in (0, 1):
-        r = _mino_play(nm, ep, li, idx=li)
-        if r:
-            return r
-    if li == 2:
-        r = _pd_play(nm, ep)
-        if r:
-            return r
-        return _jz_play(nm, ep, '自建4K-3')
-    if li == 3:
-        return _jz_play(nm, ep, '自建4K-3')
-    if li == 4:
-        return _hj_play(nm, ep)
+    # 每条线「自己的源优先，其余源兜底」，避免某站缺片就只剩空线
+    chains = {
+        0: ('mn0', 'pd', 'jz', 'hj'),
+        1: ('mn1', 'pd', 'jz', 'hj'),
+        2: ('pd', 'jz', 'mn1', 'hj'),
+        3: ('jz', 'pd', 'hj', 'mn1'),
+        4: ('hj', 'pd', 'jz', 'mn1'),
+    }
+    for src in chains.get(li, ('pd', 'jz', 'hj', 'mn1')):
+        try:
+            if src == 'mn0':
+                r = _mino_play(nm, ep, 0, idx=0)
+            elif src == 'mn1':
+                r = _mino_play(nm, ep, 1, idx=1)
+            elif src == 'pd':
+                r = _pd_play(nm, ep)
+            elif src == 'jz':
+                r = _jz_play(nm, ep, '自建4K-3')
+            else:
+                r = _hj_play(nm, ep)
+            if r and str(r.get('url') or '').startswith('http'):
+                return r
+        except Exception:
+            continue
     return None
 
 

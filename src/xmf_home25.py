@@ -946,6 +946,24 @@ class Spider:
                     play_url.append(su)
         except Exception:
             pass
+        # 缺哪条就补占位线，播放时按「自己的源优先、其余源兜底」解析，避免某站缺片直接空线
+        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '片帝·4K', '橘汁·自建4K', '花卷·夸克4K']
+        _lbls = []
+        for _u in play_url:
+            _segs = [x for x in str(_u).split('#') if x]
+            _lb = [(x.split('$')[0] if '$' in x else '') for x in _segs]
+            if len(_lb) > len(_lbls):
+                _lbls = _lb
+        if not _lbls:
+            _lbls = ['第%d集' % i for i in range(1, 41)]
+        for _li, _nmx in enumerate(_canon):
+            if _nmx in play_from:
+                continue
+            _t = str(title).replace('|', ' ')
+            play_from.append(_nmx)
+            play_url.append('#'.join(
+                '%s$XM|%d|%s|%d' % ((lb or ('第%d集' % (i + 1))), _li, _t, i + 1)
+                for i, lb in enumerate(_lbls)))
         if not play_from:
             play_from = ['提示']
             play_url = ['提示$' + self.host + '/detail/{0}.html'.format(vid)]
@@ -1066,8 +1084,62 @@ class Spider:
             pass
         return r
 
+    def _chain(self, nm, ep, li):
+        """按线序取包：自己的源优先，其余源兜底"""
+        try:
+            ep = int(ep)
+        except Exception:
+            ep = 1
+        try:
+            mn = self._mn_pack(nm) or []
+        except Exception:
+            mn = []
+        try:
+            pd = self._pd_pack(nm) or []
+        except Exception:
+            pd = []
+        try:
+            jz = self._jz_pack(nm) or []
+        except Exception:
+            jz = []
+        try:
+            hj = self._hj_pack(nm, ['第%d集' % i for i in range(1, 61)]) or []
+        except Exception:
+            hj = []
+        pool = {'mn0': mn[0:1], 'mn1': mn[1:2], 'pd': pd, 'jz': jz, 'hj': hj}
+        chains = {0: ('mn0', 'pd', 'jz', 'hj'), 1: ('mn1', 'pd', 'jz', 'hj'),
+                  2: ('pd', 'jz', 'mn1', 'hj'), 3: ('jz', 'pd', 'hj', 'mn1'),
+                  4: ('hj', 'pd', 'jz', 'mn1')}
+        for k in chains.get(li, chains[3]):
+            for name, url in pool.get(k, []):
+                segs = [x for x in str(url).split('#') if x]
+                if not segs:
+                    continue
+                seg = segs[min(max(ep, 1), len(segs)) - 1]
+                tok = seg.split('$', 1)[-1] if '$' in seg else seg
+                try:
+                    r = self._player(name, tok, None)
+                except Exception:
+                    r = None
+                if isinstance(r, dict) and str(r.get('url') or '').startswith('http'):
+                    return r
+        return None
+
     def _player(self, flag, id, vipFlags):
         flag = str(flag or '')
+        if str(id).startswith('XM|'):
+            try:
+                parts = str(id).split('|', 3)
+                li = int(parts[1]) if len(parts) > 1 and str(parts[1]).isdigit() else 0
+                nm = parts[2] if len(parts) > 2 else (getattr(self, '_cur', '') or '')
+                ep = parts[3] if len(parts) > 3 else '1'
+                r = self._chain(nm, ep, li)
+                if r:
+                    return r
+                return {'parse': 0, 'url': '', 'jx': 0,
+                        'msg': '该片在 5 个源都没找到，换一集或换片试试'}
+            except Exception:
+                return {'parse': 0, 'url': '', 'jx': 0, 'msg': '线路解析异常'}
         if flag.startswith('JZ|') or '|' in flag and flag.startswith('JZ'):
             pass
         if str(id).startswith('MN|') or flag.startswith('全网·'):
