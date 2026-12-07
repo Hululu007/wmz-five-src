@@ -525,8 +525,149 @@ def _hj_play(nm, ep):
 
 
 
+_MO_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+           'gaijinxiang/wmz-five-src/main/src/muou_pan.py')
+_MO_OBJ = {'o': None}
+
+
+def _mo_obj():
+    if _MO_OBJ['o'] is not None:
+        return _MO_OBJ['o'] or None
+    _MO_OBJ['o'] = False
+    try:
+        src = _xmf_get(_MO_URL)
+        ns = {'__name__': 'mo_emb'}
+        exec(compile(src, 'mo_emb.py', 'exec'), ns)
+        o = ns['Spider']()
+        try:
+            o.init('')
+        except Exception:
+            pass
+        _MO_OBJ['o'] = o
+        return o
+    except Exception:
+        return None
+
+
+_MO_D = {}
+_MO_TTL = 180
+
+
+def _mo_detail(nm):
+    """木偶详情按片名缓存：返回 (对象, 线路名, 各线路选集串)"""
+    now = time.time()
+    c = _MO_D.get(nm)
+    if c and now - c[0] < _MO_TTL:
+        return c[1], c[2], c[3]
+    o = _mo_obj()
+    if not o:
+        return None, [], []
+    cands = [nm]
+    m = re.search(r'《([^》]{1,30})》', nm)
+    if m:
+        cands.append(m.group(1).strip())
+    t = re.split(r'[，,。：:！!？?\s]+', nm)[0].strip()
+    if t and t not in cands:
+        cands.append(t)
+    lst = []
+    for cn in cands:
+        try:
+            r = o.searchContent(cn, False, '1')
+        except Exception:
+            r = None
+        if isinstance(r, dict) and (r.get('list') or []):
+            lst = r.get('list') or []
+            break
+    if not lst:
+        _MO_D[nm] = (now, None, [], [])
+        return None, [], []
+    key = re.sub(r'\s+', '', nm)
+    # 同名优先，其余按搜索序依次试；只要哪条真出了夸克/UC 链接就用它
+    order = [it for it in lst[:6]
+             if re.sub(r'\s+', '', str(it.get('vod_name') or '')) == key]
+    order += [it for it in lst[:6] if it not in order]
+    v = None
+    for it in order:
+        try:
+            d = o.detailContent([it['vod_id']]) or {}
+            cand = (d.get('list') or [None])[0]
+        except Exception:
+            cand = None
+        if cand and '木偶·' in str(cand.get('vod_play_from') or ''):
+            v = cand
+            break
+    if not v:
+        _MO_D[nm] = (now, None, [], [])
+        return None, [], []
+    frs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
+    urs = (v.get('vod_play_url') or '').split('$$$')
+    if len(_MO_D) > 40:
+        _MO_D.clear()
+    _MO_D[nm] = (now, o, frs, urs)
+    return o, frs, urs
+
+
+def _mo_line_list(nm):
+    """木偶两条线：[(显示名, 线路代码, 集数)]"""
+    def _pick(frs, urs):
+        out = []
+        for f, u in zip(frs, urs):
+            if '夸克' in str(f):
+                code = 'm0'
+            elif 'UC' in str(f):
+                code = 'm1'
+            else:
+                continue
+            n = len([x for x in str(u).split('#') if x])
+            if n:
+                out.append((str(f), code, n))
+        return out
+    o, frs, urs = _mo_detail(nm)
+    out = _pick(frs, urs)
+    if not out:
+        # 详情页偶尔被站点限流拿到「提示」页，清缓存再抓一次
+        try:
+            _MO_D.pop(nm, None)
+            o, frs, urs = _mo_detail(nm)
+            out = _pick(frs, urs)
+        except Exception:
+            out = []
+    return out
+
+
+def _mo_play(nm, ep, code):
+    o, frs, urs = _mo_detail(nm)
+    if not frs:
+        return None
+    want = '夸克' if code == 'm0' else 'UC'
+    for f, u in zip(frs, urs):
+        if want not in str(f):
+            continue
+        segs = [x for x in str(u).split('#') if x]
+        if not segs:
+            continue
+        k = min(max(int(ep), 1), len(segs)) - 1
+        seg = segs[k].split('$', 1)[-1]
+        try:
+            res = o.playerContent(f, seg, None) or {}
+        except Exception:
+            continue
+        if str(res.get('url') or '').startswith('http'):
+            res.setdefault('parse', 0)
+            res.setdefault('jx', 0)
+            return res
+    return None
+
+
+
 def _xmf_resolve(nm, ep, li):
     code = str(li or '')
+    if code in ('m0', 'm1'):
+        # 木偶：夸克 / UC 各一条，只走木偶自家源
+        try:
+            return _mo_play(nm, ep, code)
+        except Exception:
+            return None
     if code.startswith('h'):
         try:
             return _hj_play_idx(nm, ep, int(code[1:]))

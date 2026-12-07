@@ -578,6 +578,139 @@ class Spider:
                 return res
         return None
 
+    _MO_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+               'gaijinxiang/wmz-five-src/main/src/muou_pan.py')
+
+    def _mo(self):
+        obj = getattr(self, '_mo_obj', None)
+        if obj is not None:
+            return obj or None
+        self._mo_obj = False
+        try:
+            src = None
+            try:
+                src = self.getCache('mo_src')
+            except Exception:
+                src = None
+            if not isinstance(src, str) or len(src) < 2000:
+                req = urllib.request.Request(self._MO_URL, headers={'User-Agent': self.ua})
+                src = urllib.request.urlopen(req, timeout=30).read().decode('utf-8', 'ignore')
+                try:
+                    self.setCache('mo_src', src)
+                except Exception:
+                    pass
+            ns = {'__name__': 'mo_emb'}
+            exec(compile(src, 'mo_emb.py', 'exec'), ns)
+            o = ns['Spider']()
+            try:
+                o.init('')
+            except Exception:
+                pass
+            self._mo_obj = o
+            return o
+        except Exception:
+            return None
+
+    _MO_CACHE = {}
+
+    def _mo_det(self, name):
+        """木偶详情（按片名缓存 180 秒）：(对象, 线路名, 各线路选集串)"""
+        key = str(name)
+        c = self._MO_CACHE.get(key)
+        if c and time.time() - c[0] < 180:
+            return c[1], c[2], c[3]
+        o = self._mo()
+        if not o:
+            return None, [], []
+        cands = [str(name)]
+        m = re.search(r'《([^》]{1,30})》', str(name))
+        if m:
+            cands.append(m.group(1).strip())
+        tt = re.split(r'[，,。：:！!？?\s]+', str(name))[0].strip()
+        if tt and tt not in cands:
+            cands.append(tt)
+        lst = []
+        for cn in cands:
+            try:
+                r = o.searchContent(cn, False, '1')
+            except Exception:
+                r = None
+            if isinstance(r, dict) and (r.get('list') or []):
+                lst = r.get('list') or []
+                break
+        if not lst:
+            self._MO_CACHE[key] = (time.time(), None, [], [])
+            return None, [], []
+        kk = re.sub(r'[\s·\-—:：]', '', str(name)).lower()
+        order = [it for it in lst[:6]
+                 if re.sub(r'[\s·\-—:：]', '', str(it.get('vod_name') or '')).lower() == kk]
+        order += [it for it in lst[:6] if it not in order]
+        v = None
+        for it in order:
+            try:
+                d = o.detailContent([it['vod_id']]) or {}
+                cand = (d.get('list') or [None])[0]
+            except Exception:
+                cand = None
+            if cand and '木偶·' in str(cand.get('vod_play_from') or ''):
+                v = cand
+                break
+        if not v:
+            self._MO_CACHE[key] = (time.time(), None, [], [])
+            return None, [], []
+        frs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
+        urs = (v.get('vod_play_url') or '').split('$$$')
+        if len(self._MO_CACHE) > 40:
+            self._MO_CACHE.clear()
+        self._MO_CACHE[key] = (time.time(), o, frs, urs)
+        return o, frs, urs
+
+    def _mo_lines(self, name):
+        """木偶两条线：[(显示名, 线路代码, 集数)]"""
+        def _pick(frs, urs):
+            out = []
+            for f, u in zip(frs, urs):
+                code = 'm0' if '夸克' in str(f) else ('m1' if 'UC' in str(f) else '')
+                if not code:
+                    continue
+                n = len([x for x in str(u).split('#') if x])
+                if n:
+                    out.append((str(f), code, n))
+            return out
+        o, frs, urs = self._mo_det(name)
+        out = _pick(frs, urs)
+        if not out:
+            try:
+                self._MO_CACHE.pop(str(name), None)
+                o, frs, urs = self._mo_det(name)
+                out = _pick(frs, urs)
+            except Exception:
+                out = []
+        return out
+
+    def _mo_idx(self, name, ep, code):
+        o, frs, urs = self._mo_det(name)
+        if not frs:
+            return None
+        want = '夸克' if code == 'm0' else 'UC'
+        for f, u in zip(frs, urs):
+            if want not in str(f):
+                continue
+            segs = [x for x in str(u).split('#') if x]
+            if not segs:
+                continue
+            k = min(max(int(ep), 1), len(segs)) - 1
+            seg = segs[k].split('$', 1)[-1]
+            try:
+                res = o.playerContent(f, seg, None) or {}
+            except Exception:
+                continue
+            if str(res.get('url') or '').startswith('http'):
+                res.setdefault('parse', 0)
+                res.setdefault('jx', 0)
+                return res
+        return None
+
     def _jz_pack(self, name):
         """返回 [(显示线路名, 每集 id 串)]，两条橘汁 4K 线路"""
         o = self._jz()
@@ -1020,10 +1153,19 @@ class Spider:
             play_url.append('#'.join(
                 '%s$XM|4|%s|%d' % ((lb or ('第%d集' % (i + 1))), _t, i + 1)
                 for i, lb in enumerate(_lbls)))
+        # 木偶：夸克 4K + UC 4K（紧挨花卷后面）
+        try:
+            _mox = self._mo_lines(title)
+        except Exception:
+            _mox = []
+        for _label, _code, _cnt in _mox:
+            play_from.append(_label)
+            play_url.append('#'.join(
+                '第%d集$XM|%s|%s|%d' % (k, _code, _t, k) for k in range(1, _cnt + 1)))
         # 线序对齐四平台：全网 / 小酷 / 片帝 / 橘汁 / 花卷(可能多条)
         _order = {n: i for i, n in enumerate(_canon)}
         _def_order = lambda n: (_order[n] if n in _order else
-                                (4.5 if str(n).startswith('花卷·') else 99.0))
+                                (4.5 if str(n).startswith('花卷·') else (5.0 if '木偶·夸克' in str(n) else (5.2 if '木偶·UC' in str(n) else 99.0))))
         if play_from:
             _pairs = sorted(zip(play_from, play_url), key=lambda p: _def_order(p[0]))
             play_from = [p[0] for p in _pairs]
@@ -1173,6 +1315,11 @@ class Spider:
         if str(li).startswith('h'):
             try:
                 return self._hj_idx(nm, ep, int(str(li)[1:]))
+            except Exception:
+                return None
+        if str(li) in ('m0', 'm1'):
+            try:
+                return self._mo_idx(nm, ep, str(li))
             except Exception:
                 return None
         pool = {'mn0': mn[0:1], 'mn1': mn[1:2], 'pd': pd, 'jz': jz, 'hj': hj}
