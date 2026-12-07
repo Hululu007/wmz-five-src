@@ -824,17 +824,19 @@ class Spider:
             play_from.append(mn_name)
             play_url.append(mn_url)
         try:
-            for jn, ju in self._jz_pack(title):
-                play_from.append(jn)
-                play_url.append(ju)
-        except Exception:
-            pass
-        try:
             for pn, pu in self._pd_pack(title):
                 if pn in play_from:
                     continue
                 play_from.append(pn)
                 play_url.append(pu)
+        except Exception:
+            pass
+        try:
+            for jn, ju in self._jz_pack(title):
+                if jn in play_from:
+                    continue
+                play_from.append(jn)
+                play_url.append(ju)
         except Exception:
             pass
         if not play_from:
