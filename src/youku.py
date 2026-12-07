@@ -2141,7 +2141,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '影探·高码云·4K', '影探·联通云·4K', '影探·移动云·4K', '影探·天翼云·4K', '橘汁·自建4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '橘汁·自建4K']
 _XV = {}
 
 
@@ -2446,18 +2446,10 @@ def _xmf_resolve(nm, ep, li):
         r = _mino_play(nm, ep, li, idx=li)
         if r:
             return r
-    if 2 <= li <= 5:
-        r = _yt_play(nm, ep, li - 1, ('高码云', '联通云', '移动云', '天翼云')[li - 2])
-        if r:
-            return r
-        r = _jz_play(nm, ep, '自建4K-3')
-        if r:
-            return r
-    if li == 6:
-        r = _jz_play(nm, ep, '自建4K-3')
-        if r:
-            return r
-    return None
+    r = _jz_play(nm, ep, '自建4K-3')
+    if r:
+        return r
+    return _mino_play(nm, ep, li % 2, idx=li % 2)
 
 
 

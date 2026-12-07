@@ -754,15 +754,10 @@ class Spider:
         # 官方 m3u8 线永远放第一条兜底（壳里能直接播），其后才是以前的 4K 线路
         own_from = list(play_from)
         own_url = list(play_url)
-        yf, yu = self._yt_lines(title)
         play_from, play_url = [], []
         for mn_name, mn_url in self._mn_pack(title):
             play_from.append(mn_name)
             play_url.append(mn_url)
-        # 官方线已按要求删除
-        if yf:
-            play_from += list(yf)
-            play_url += list(yu)
         try:
             for jn, ju in self._jz_pack(title):
                 play_from.append(jn)
