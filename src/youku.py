@@ -2141,7 +2141,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '橘汁·自建4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '片帝·4K', '橘汁·自建4K']
 _XV = {}
 
 
@@ -2437,6 +2437,79 @@ def _jz_play(name, ep, pref='自建4K-3'):
     return None
 
 
+
+_PD_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+           'gaijinxiang/wmz-five-src/main/src/pd4k.py')
+_PD_OBJ = {'o': None}
+_PD_D = {}
+
+
+def _pd_obj():
+    if _PD_OBJ['o'] is not None:
+        return _PD_OBJ['o'] or None
+    _PD_OBJ['o'] = False
+    try:
+        src = _xmf_get(_PD_URL)
+        ns = {'__name__': 'pd_emb'}
+        exec(compile(src, 'pd_emb.py', 'exec'), ns)
+        o = ns['Pd']()
+        _PD_OBJ['o'] = o
+        return o
+    except Exception:
+        return None
+
+
+def _pd_lines(name):
+    if name in _PD_D:
+        return _PD_D[name]
+    o = _pd_obj()
+    if not o or not name:
+        return None
+    try:
+        vid = o.search(name)
+        if not vid:
+            return None
+        froms, urls = o.lines(vid)
+        out = [(f, u) for f, u in zip(froms, urls) if f and u]
+        if out:
+            _PD_D[name] = out
+        return out or None
+    except Exception:
+        return None
+
+
+def _pd_play(name, ep):
+    lines = _pd_lines(name)
+    if not lines:
+        return None
+    order = []
+    for want in ('4K官方', '官方'):
+        for f, u in lines:
+            if want in f and '专享' not in f and (f, u) not in order:
+                order.append((f, u))
+    for f, u in lines:
+        if '4K' in f.upper() and '专享' not in f and (f, u) not in order:
+            order.append((f, u))
+    o = _pd_obj()
+    for f, u in order:
+        segs = [s for s in str(u).split('#') if s]
+        if not segs:
+            continue
+        k = min(max(int(ep), 1), len(segs)) - 1
+        eid = segs[k].split('$', 1)[-1]
+        if '@@' not in eid:
+            continue
+        tok, lid = eid.split('@@', 1)
+        try:
+            url = o.play(tok, lid)
+            if url.startswith('http') and len(url) > 25:
+                return {'parse': 0, 'url': url, 'jx': 0,
+                        'header': {'User-Agent': o.ua}}
+        except Exception:
+            continue
+    return None
+
+
 def _xmf_resolve(nm, ep, li):
     try:
         li = int(li)
@@ -2446,10 +2519,14 @@ def _xmf_resolve(nm, ep, li):
         r = _mino_play(nm, ep, li, idx=li)
         if r:
             return r
-    r = _jz_play(nm, ep, '自建4K-3')
-    if r:
-        return r
-    return _mino_play(nm, ep, li % 2, idx=li % 2)
+    if li == 2:
+        r = _pd_play(nm, ep)
+        if r:
+            return r
+        return _jz_play(nm, ep, '自建4K-3')
+    if li == 3:
+        return _jz_play(nm, ep, '自建4K-3')
+    return None
 
 
 

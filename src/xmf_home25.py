@@ -366,6 +366,71 @@ class Spider:
         except Exception:
             return None
 
+    _PD_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+               'gaijinxiang/wmz-five-src/main/src/pd4k.py')
+
+    def _pd(self):
+        obj = getattr(self, '_pd_obj', None)
+        if obj is not None:
+            return obj or None
+        self._pd_obj = False
+        try:
+            src = None
+            try:
+                src = self.getCache('pd_src')
+            except Exception:
+                src = None
+            if not isinstance(src, str) or len(src) < 3000:
+                req = urllib.request.Request(self._PD_URL, headers={'User-Agent': self.ua})
+                src = urllib.request.urlopen(req, timeout=30).read().decode('utf-8', 'ignore')
+                try:
+                    self.setCache('pd_src', src)
+                except Exception:
+                    pass
+            ns = {'__name__': 'pd_emb'}
+            exec(compile(src, 'pd_emb.py', 'exec'), ns)
+            o = ns['Pd']()
+            self._pd_obj = o
+            return o
+        except Exception:
+            return None
+
+    def _pd_pack(self, name):
+        """片帝 · 4K 官方C 线路包"""
+        if not name:
+            return []
+        o = self._pd()
+        if not o:
+            return []
+        try:
+            vid = o.search(name)
+            if not vid:
+                return []
+            froms, urls = o.lines(vid)
+        except Exception:
+            return []
+        pick = None
+        for f, u in zip(froms, urls):
+            if '专享' in f:
+                continue
+            if '4K官方' in f:
+                pick = (f, u)
+                break
+        if pick is None:
+            for f, u in zip(froms, urls):
+                if '4K' in f.upper() and '专享' not in f:
+                    pick = (f, u)
+                    break
+        if not pick:
+            return []
+        u = pick[1]
+        eps = []
+        for seg in [x for x in u.split('#') if x]:
+            t = seg.split('$')[0] if '$' in seg else ''
+            val = seg.split('$', 1)[-1]
+            eps.append('%s$PD|%s' % (t or '', val))
+        return [('片帝·4K', '#'.join(eps))] if eps else []
+
     def _jz_pack(self, name):
         """返回 [(显示线路名, 每集 id 串)]，两条橘汁 4K 线路"""
         o = self._jz()
@@ -764,6 +829,14 @@ class Spider:
                 play_url.append(ju)
         except Exception:
             pass
+        try:
+            for pn, pu in self._pd_pack(title):
+                if pn in play_from:
+                    continue
+                play_from.append(pn)
+                play_url.append(pu)
+        except Exception:
+            pass
         if not play_from:
             play_from = ['提示']
             play_url = ['提示$' + self.host + '/detail/{0}.html'.format(vid)]
@@ -900,6 +973,19 @@ class Spider:
                         r.setdefault('parse', 0)
                         r.setdefault('jx', 0)
                         return r
+            except Exception:
+                pass
+        if str(id).startswith('PD|') or flag.startswith('片帝·'):
+            try:
+                seg = str(id).split('|', 1)[1]
+                if '@@' in seg:
+                    tok, lid = seg.split('@@', 1)
+                    o = self._pd()
+                    if o:
+                        url = o.play(tok, lid)
+                        if str(url).startswith('http'):
+                            return {'parse': 0, 'url': url, 'jx': 0,
+                                    'header': {'User-Agent': o.ua}}
             except Exception:
                 pass
         if str(id).startswith('JZ|') or flag.startswith('橘汁·'):
