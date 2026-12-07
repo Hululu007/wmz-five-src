@@ -2379,7 +2379,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '片帝·4K', '橘汁·自建4K', '双星·4K网盘']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '片帝·4K', '橘汁·自建4K', '花卷·夸克4K']
 _XV = {}
 
 
@@ -2748,94 +2748,80 @@ def _pd_play(name, ep):
     return None
 
 
-_SX_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/webshare_sx.py')
-_SX_OBJ = {'o': None}
-_SX_PROBE = {}
+_HJ_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+           'gaijinxiang/wmz-five-src/main/src/quark_huajuan.py')
+_HJ_OBJ = {'o': None}
 
 
-def _sx_obj():
-    if _SX_OBJ['o'] is not None:
-        return _SX_OBJ['o'] or None
-    _SX_OBJ['o'] = False
+def _hj_obj():
+    if _HJ_OBJ['o'] is not None:
+        return _HJ_OBJ['o'] or None
+    _HJ_OBJ['o'] = False
     try:
-        src = _xmf_get(_SX_URL)
-        ns = {'__name__': 'sx_emb'}
-        exec(compile(src, 'sx_emb.py', 'exec'), ns)
+        src = _xmf_get(_HJ_URL)
+        ns = {'__name__': 'hj_emb'}
+        exec(compile(src, 'hj_emb.py', 'exec'), ns)
         o = ns['Spider']()
         try:
             o.init('')
         except Exception:
             pass
-        _SX_OBJ['o'] = o
+        _HJ_OBJ['o'] = o
         return o
     except Exception:
         return None
 
 
-def _sx_hit(nm):
-    """双星有没有这部片子。
-    True=搜到；False=站点正常应答但没这部；None=站点没应答/网络异常（此时仍挂线，交给播放兜底）"""
-    ent = _SX_PROBE.get(nm)
-    if ent and time.time() - ent[1] < 600:
-        return ent[0]
-    o = _sx_obj()
-    ok = None
-    if o:
-        try:
-            r = o.searchContent(nm, False, '1')
-            if isinstance(r, dict) and 'list' in r:
-                lst = r.get('list') or []
-                ok = False
-                key = re.sub(r'\s+', '', nm)
-                for it in lst[:6]:
-                    if re.sub(r'\s+', '', str(it.get('vod_name') or '')) == key:
-                        ok = True
-                        break
-                if not ok and lst:
-                    ok = True
-        except Exception:
-            ok = None
-    _SX_PROBE[nm] = (ok, time.time())
-    return ok
-
-
-def _sx_play(nm, ep):
-    o = _sx_obj()
+def _hj_play(nm, ep):
+    """花卷·夸克4K：夸克分享走游客直链，免登录"""
+    o = _hj_obj()
     if not o:
         return None
     try:
-        r = o.searchContent(nm, False, '1') or {}
-        it = None
-        key = re.sub(r'\s+', '', nm)
-        for x in (r.get('list') or [])[:6]:
-            if re.sub(r'\s+', '', str(x.get('vod_name') or '')) == key:
-                it = x
+        cands = [nm]
+        m = re.search(r'《([^》]{1,30})》', nm)
+        if m:
+            cands.append(m.group(1).strip())
+        t = re.split(r'[，,。：:！!？?\s]+', nm)[0].strip()
+        if t and t not in cands:
+            cands.append(t)
+        lst = []
+        for cn in cands:
+            r = o.searchContent(cn, False, '1')
+            if isinstance(r, dict) and (r.get('list') or []):
+                lst = r.get('list') or []
                 break
-        if it is None and (r.get('list') or []):
-            it = r['list'][0]
-        if not it:
+        if not lst:
             return None
-        d = o.detailContent([it['vod_id']]) or {}
+        key = re.sub(r'\s+', '', nm)
+        pick = None
+        for it in lst[:6]:
+            if re.sub(r'\s+', '', str(it.get('vod_name') or '')) == key:
+                pick = it
+                break
+        if pick is None:
+            pick = lst[0]
+        d = o.detailContent([pick['vod_id']]) or {}
         v = (d.get('list') or [None])[0]
         if not v:
             return None
         frs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
         urs = (v.get('vod_play_url') or '').split('$$$')
+        best = None
         for f, u in zip(frs, urs):
-            segs = [x for x in str(u).split('#') if x]
-            if not segs:
-                continue
-            k = min(max(int(ep), 1), len(segs)) - 1
-            seg = segs[k].split('$', 1)[-1]
-            try:
-                res = o.playerContent(f, seg, None) or {}
-            except Exception:
-                continue
-            if str(res.get('url') or '').startswith('http'):
-                res.setdefault('parse', 0)
-                res.setdefault('jx', 0)
-                return res
+            n = len([x for x in str(u).split('#') if x])
+            if n and (best is None or n > best[0]):
+                best = (n, f, u)
+        if not best:
+            return None
+        segs = [x for x in str(best[2]).split('#') if x]
+        k = min(max(int(ep), 1), len(segs)) - 1
+        seg = segs[k].split('$', 1)[-1]
+        res = o.playerContent(best[1], seg, None) or {}
+        if str(res.get('url') or '').startswith('http'):
+            res.setdefault('parse', 0)
+            res.setdefault('jx', 0)
+            return res
     except Exception:
         pass
     return None
@@ -2858,7 +2844,7 @@ def _xmf_resolve(nm, ep, li):
     if li == 3:
         return _jz_play(nm, ep, '自建4K-3')
     if li == 4:
-        return _sx_play(nm, ep)
+        return _hj_play(nm, ep)
     return None
 
 
@@ -2896,8 +2882,6 @@ def _xmf_patch_detail(self, ids):
         if nm and eps:
             parts = []
             for li in range(len(_XMF_LINES)):
-                if li == 4 and _sx_hit(nm) is False:
-                    continue
                 parts.append('#'.join(
                     '%s$XMF|%s|%d|%d' % (t, nm, k + 1, li)
                     for k, t in enumerate(eps)))

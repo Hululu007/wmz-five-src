@@ -431,60 +431,67 @@ class Spider:
             eps.append('%s$PD|%s' % (t or '', val))
         return [('片帝·4K', '#'.join(eps))] if eps else []
 
-    _SX_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-               'gaijinxiang/wmz-five-src/main/src/webshare_sx.py')
+    _HJ_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+               'gaijinxiang/wmz-five-src/main/src/quark_huajuan.py')
 
-    def _sx(self):
-        obj = getattr(self, '_sx_obj', None)
+    def _hj(self):
+        obj = getattr(self, '_hj_obj', None)
         if obj is not None:
             return obj or None
-        self._sx_obj = False
+        self._hj_obj = False
         try:
             src = None
             try:
-                src = self.getCache('sx_src')
+                src = self.getCache('hj_src')
             except Exception:
                 src = None
             if not isinstance(src, str) or len(src) < 2000:
-                req = urllib.request.Request(self._SX_URL, headers={'User-Agent': self.ua})
+                req = urllib.request.Request(self._HJ_URL, headers={'User-Agent': self.ua})
                 src = urllib.request.urlopen(req, timeout=30).read().decode('utf-8', 'ignore')
                 try:
-                    self.setCache('sx_src', src)
+                    self.setCache('hj_src', src)
                 except Exception:
                     pass
-            ns = {'__name__': 'sx_emb'}
-            exec(compile(src, 'sx_emb.py', 'exec'), ns)
-            self._sx_ns = ns
+            ns = {'__name__': 'hj_emb'}
+            exec(compile(src, 'hj_emb.py', 'exec'), ns)
             o = ns['Spider']()
             try:
                 o.init('')
             except Exception:
                 pass
-            self._sx_obj = o
+            self._hj_obj = o
             return o
         except Exception:
             return None
 
-    def _sx_pack(self, name, labels):
-        """双星 · 4K网盘：详情页不联网，按官方集数占位，播放时再解析"""
+    def _hj_pack(self, name, labels):
+        """花卷·夸克4K：详情页不联网，按官方集数占位"""
         if not name or not labels:
             return []
         eps = []
         for i, t in enumerate(labels):
-            eps.append('%s$SX|%d|%s' % (t or ('第%d集' % (i + 1)), i + 1, name))
-        return [('双星·4K网盘', '#'.join(eps))] if eps else []
+            eps.append('%s$HJ|%d|%s' % (t or ('第%d集' % (i + 1)), i + 1, name))
+        return [('花卷·夸克4K', '#'.join(eps))] if eps else []
 
-    def _sx_resolve(self, name, ep):
-        """按片名+集号去双星解析：搜索 -> 详情 -> 首条夸克分享 -> 第 ep 个文件"""
-        o = self._sx()
-        ns = getattr(self, '_sx_ns', None)
-        if not o or not isinstance(ns, dict):
+    def _hj_resolve(self, name, ep):
+        """按片名+集号去花卷取夸克直链（游客模式，免登录）"""
+        o = self._hj()
+        if not o:
             return None
         try:
-            r = o.searchContent(name, False, '1')
-            if not isinstance(r, dict):
-                return None
-            lst = r.get('list') or []
+            cands = [str(name)]
+            m = re.search(r'《([^》]{1,30})》', str(name))
+            if m:
+                cands.append(m.group(1).strip())
+            tt = re.split(r'[，,。：:！!？?\s]+', str(name))[0].strip()
+            if tt and tt not in cands:
+                cands.append(tt)
+            lst = []
+            for cn in cands:
+                r = o.searchContent(cn, False, '1')
+                if isinstance(r, dict) and (r.get('list') or []):
+                    lst = r.get('list') or []
+                    break
             if not lst:
                 return None
             key = re.sub(r'[\s·\-—:：]', '', str(name)).lower()
@@ -496,20 +503,23 @@ class Spider:
                     break
             if pick is None:
                 pick = lst[0]
-            path = str(pick.get('vod_id') or '').split('@', 1)[-1]
-            _t, pans, _h = ns['sx_detail'](o.site, path)
-            links = (pans or {}).get('夸克') or []
-            if not links:
+            d = o.detailContent([pick['vod_id']]) or {}
+            v = (d.get('list') or [None])[0]
+            if not v:
                 return None
-            items = o.quark.list_videos(links[0], limit=400)
-            if not items:
+            frs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
+            urs = (v.get('vod_play_url') or '').split('$$$')
+            best = None
+            for f, u in zip(frs, urs):
+                n = len([x for x in str(u).split('#') if x])
+                if n and (best is None or n > best[0]):
+                    best = (n, f, u)
+            if not best:
                 return None
-            k = min(max(int(ep), 1), len(items)) - 1
-            it = items[k]
-            res = o.playerContent('夸克无限%d集#1' % len(items),
-                                  'Q~%s__%s+%s+%s' % (it['file_name'], it['fid'],
-                                                     it['pwd_id'], it['share_fid_token']),
-                                  None) or {}
+            segs = [x for x in str(best[2]).split('#') if x]
+            k = min(max(int(ep), 1), len(segs)) - 1
+            seg = segs[k].split('$', 1)[-1]
+            res = o.playerContent(best[1], seg, None) or {}
             if str(res.get('url') or '').startswith('http'):
                 res.setdefault('parse', 0)
                 res.setdefault('jx', 0)
@@ -929,7 +939,7 @@ class Spider:
         try:
             if play_url:
                 _lbl = [x.split('$')[0] for x in str(play_url[0]).split('#') if x]
-                for sn, su in self._sx_pack(title, _lbl):
+                for sn, su in self._hj_pack(title, _lbl):
                     if sn in play_from:
                         continue
                     play_from.append(sn)
@@ -1087,19 +1097,19 @@ class Spider:
                                     'header': {'User-Agent': o.ua}}
             except Exception:
                 pass
-        if str(id).startswith('SX|') or flag.startswith('双星·'):
+        if str(id).startswith('HJ|') or flag.startswith('花卷·'):
             ep, nm = '1', ''
             try:
                 parts = str(id).split('|', 2)
                 ep = parts[1] if len(parts) > 1 else '1'
                 nm = parts[2] if len(parts) > 2 else ''
-                r = self._sx_resolve(nm, ep)
+                r = self._hj_resolve(nm, ep)
                 if r:
                     return r
             except Exception:
                 pass
             return {'parse': 0, 'url': '', 'jx': 0,
-                    'msg': '双星未解析到地址（站点没应答或该片无夸克分享）'}
+                    'msg': '花卷未解析到地址（搜索无此片或无夸克分享）'}
         if str(id).startswith('JZ|') or flag.startswith('橘汁·'):
             try:
                 parts = str(id).split('|', 2)
