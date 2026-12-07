@@ -5,6 +5,7 @@ import re
 import json
 import urllib.request
 import urllib.parse
+import time
 
 UA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
@@ -409,41 +410,90 @@ def _hj_obj():
         return None
 
 
-def _hj_play(nm, ep):
-    """花卷·夸克4K：夸克分享走游客直链，免登录"""
+_HJ_D = {}
+_HJ_TTL = 180
+
+
+def _hj_detail(nm):
+    """花卷详情按片名缓存：返回 (对象, 线路名列表, 各线路选集串)"""
+    now = time.time()
+    c = _HJ_D.get(nm)
+    if c and now - c[0] < _HJ_TTL:
+        return c[1], c[2], c[3]
     o = _hj_obj()
     if not o:
-        return None
-    try:
-        cands = [nm]
-        m = re.search(r'《([^》]{1,30})》', nm)
-        if m:
-            cands.append(m.group(1).strip())
-        t = re.split(r'[，,。：:！!？?\s]+', nm)[0].strip()
-        if t and t not in cands:
-            cands.append(t)
-        lst = []
-        for cn in cands:
+        return None, [], []
+    cands = [nm]
+    m = re.search(r'《([^》]{1,30})》', nm)
+    if m:
+        cands.append(m.group(1).strip())
+    t = re.split(r'[，,。：:！!？?\s]+', nm)[0].strip()
+    if t and t not in cands:
+        cands.append(t)
+    lst = []
+    for cn in cands:
+        try:
             r = o.searchContent(cn, False, '1')
-            if isinstance(r, dict) and (r.get('list') or []):
-                lst = r.get('list') or []
-                break
-        if not lst:
-            return None
-        key = re.sub(r'\s+', '', nm)
-        pick = None
-        for it in lst[:6]:
-            if re.sub(r'\s+', '', str(it.get('vod_name') or '')) == key:
-                pick = it
-                break
-        if pick is None:
-            pick = lst[0]
+        except Exception:
+            r = None
+        if isinstance(r, dict) and (r.get('list') or []):
+            lst = r.get('list') or []
+            break
+    if not lst:
+        _HJ_D[nm] = (now, None, [], [])
+        return None, [], []
+    key = re.sub(r'\s+', '', nm)
+    pick = None
+    for it in lst[:6]:
+        if re.sub(r'\s+', '', str(it.get('vod_name') or '')) == key:
+            pick = it
+            break
+    if pick is None:
+        pick = lst[0]
+    try:
         d = o.detailContent([pick['vod_id']]) or {}
         v = (d.get('list') or [None])[0]
-        if not v:
-            return None
-        frs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
-        urs = (v.get('vod_play_url') or '').split('$$$')
+    except Exception:
+        v = None
+    if not v:
+        _HJ_D[nm] = (now, None, [], [])
+        return None, [], []
+    frs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
+    urs = (v.get('vod_play_url') or '').split('$$$')
+    if len(_HJ_D) > 40:
+        _HJ_D.clear()
+    _HJ_D[nm] = (now, o, frs, urs)
+    return o, frs, urs
+
+
+def _hj_line_list(nm):
+    """花卷内这部片的所有线路：[(显示名, 线路下标, 集数)]"""
+    o, frs, urs = _hj_detail(nm)
+    out = []
+    if not frs:
+        return out
+    multi = len(frs) > 1
+    for i, (f, u) in enumerate(zip(frs, urs)):
+        n = len([x for x in str(u).split('#') if x])
+        if not n:
+            continue
+        base = re.sub(r'\s+', '', str(f)) or '夸克无限'
+        tail = ''
+        if multi and ('#' not in base and '第' not in base):
+            tail = '#%d' % (i + 1)
+        label = '花卷·%s%s' % (base, tail)
+        out.append((label, i, n))
+    return out
+
+
+def _hj_play_idx(nm, ep, idx=None):
+    o, frs, urs = _hj_detail(nm)
+    if not frs:
+        return None
+    cand = []
+    if idx is not None and 0 <= idx < len(frs):
+        cand = [(frs[idx], urs[idx] if idx < len(urs) else '')]
+    if not cand or not str(cand[0][1]):
         best = None
         for f, u in zip(frs, urs):
             n = len([x for x in str(u).split('#') if x])
@@ -451,20 +501,37 @@ def _hj_play(nm, ep):
                 best = (n, f, u)
         if not best:
             return None
-        segs = [x for x in str(best[2]).split('#') if x]
+        cand = [(best[1], best[2])]
+    for f, u in cand:
+        segs = [x for x in str(u).split('#') if x]
+        if not segs:
+            continue
         k = min(max(int(ep), 1), len(segs)) - 1
         seg = segs[k].split('$', 1)[-1]
-        res = o.playerContent(best[1], seg, None) or {}
+        try:
+            res = o.playerContent(f, seg, None) or {}
+        except Exception:
+            continue
         if str(res.get('url') or '').startswith('http'):
             res.setdefault('parse', 0)
             res.setdefault('jx', 0)
             return res
-    except Exception:
-        pass
     return None
 
 
+def _hj_play(nm, ep):
+    """花卷·夸克无限（只走花卷自家源）"""
+    return _hj_play_idx(nm, ep, None)
+
+
+
 def _xmf_resolve(nm, ep, li):
+    code = str(li or '')
+    if code.startswith('h'):
+        try:
+            return _hj_play_idx(nm, ep, int(code[1:]))
+        except Exception:
+            return None
     try:
         li = int(li)
     except Exception:
@@ -567,12 +634,27 @@ class Spider:
         if eps <= 0:
             eps = 40
         parts = []
-        for li in range(len(_XMF_LINES)):
+        names = []
+        for li in range(len(_XMF_LINES) - 1):
+            names.append(_XMF_LINES[li])
             parts.append('#'.join(
                 '第%d集$XMF|%s|%d|%d' % (k, nm, k, li) for k in range(1, eps + 1)))
+        try:
+            hjx = _hj_line_list(nm)
+        except Exception:
+            hjx = []
+        if hjx:
+            for label, idx, cnt in hjx:
+                names.append(label)
+                parts.append('#'.join(
+                    '第%d集$XMF|%s|%d|h%d' % (k, nm, k, idx) for k in range(1, cnt + 1)))
+        else:
+            names.append(_XMF_LINES[-1])
+            parts.append('#'.join(
+                '第%d集$XMF|%s|%d|4' % (k, nm, k) for k in range(1, eps + 1)))
         item = {'vod_id': 'mg|' + nm, 'vod_name': nm, 'vod_pic': pic,
                 'vod_content': '', 'vod_remarks': '%d集' % eps,
-                'vod_play_from': '$$$'.join(_XMF_LINES),
+                'vod_play_from': '$$$'.join(names),
                 'vod_play_url': '$$$'.join(parts)}
         return {'list': [item]}
 
@@ -580,7 +662,7 @@ class Spider:
         try:
             if isinstance(id, str) and id.startswith('XMF|'):
                 _, nm, ep, li = id.split('|', 3)
-                r = _xmf_resolve(nm, int(ep), int(li))
+                r = _xmf_resolve(nm, int(ep), li)
                 if r:
                     return r
         except Exception:

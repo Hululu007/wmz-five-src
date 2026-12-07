@@ -19,6 +19,7 @@ import urllib.request
 import base64
 import urllib.parse
 import urllib.error
+import time
 import html as _html
 
 
@@ -473,42 +474,86 @@ class Spider:
             eps.append('%s$HJ|%d|%s' % (t or ('第%d集' % (i + 1)), i + 1, name))
         return [('花卷·夸克无限4K', '#'.join(eps))] if eps else []
 
-    def _hj_resolve(self, name, ep):
-        """按片名+集号去花卷取夸克直链（游客模式，免登录）"""
+    _HJ_CACHE = {}
+
+    def _hj_det(self, name):
+        """花卷详情（按片名缓存 180 秒）：(对象, 线路名, 各线路选集串)"""
+        key = str(name)
+        c = self._HJ_CACHE.get(key)
+        if c and time.time() - c[0] < 180:
+            return c[1], c[2], c[3]
         o = self._hj()
         if not o:
-            return None
-        try:
-            cands = [str(name)]
-            m = re.search(r'《([^》]{1,30})》', str(name))
-            if m:
-                cands.append(m.group(1).strip())
-            tt = re.split(r'[，,。：:！!？?\s]+', str(name))[0].strip()
-            if tt and tt not in cands:
-                cands.append(tt)
-            lst = []
-            for cn in cands:
+            return None, [], []
+        cands = [str(name)]
+        m = re.search(r'《([^》]{1,30})》', str(name))
+        if m:
+            cands.append(m.group(1).strip())
+        tt = re.split(r'[，,。：:！!？?\s]+', str(name))[0].strip()
+        if tt and tt not in cands:
+            cands.append(tt)
+        lst = []
+        for cn in cands:
+            try:
                 r = o.searchContent(cn, False, '1')
-                if isinstance(r, dict) and (r.get('list') or []):
-                    lst = r.get('list') or []
-                    break
-            if not lst:
-                return None
-            key = re.sub(r'[\s·\-—:：]', '', str(name)).lower()
-            pick = None
-            for it in lst[:6]:
-                nm = re.sub(r'[\s·\-—:：]', '', str(it.get('vod_name') or '')).lower()
-                if nm == key:
-                    pick = it
-                    break
-            if pick is None:
-                pick = lst[0]
+            except Exception:
+                r = None
+            if isinstance(r, dict) and (r.get('list') or []):
+                lst = r.get('list') or []
+                break
+        if not lst:
+            self._HJ_CACHE[key] = (time.time(), None, [], [])
+            return None, [], []
+        kk = re.sub(r'[\s·\-—:：]', '', str(name)).lower()
+        pick = None
+        for it in lst[:6]:
+            nm = re.sub(r'[\s·\-—:：]', '', str(it.get('vod_name') or '')).lower()
+            if nm == kk or (kk and (kk in nm or nm in kk)):
+                pick = it
+                break
+        if pick is None:
+            pick = lst[0]
+        try:
             d = o.detailContent([pick['vod_id']]) or {}
             v = (d.get('list') or [None])[0]
-            if not v:
-                return None
-            frs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
-            urs = (v.get('vod_play_url') or '').split('$$$')
+        except Exception:
+            v = None
+        if not v:
+            self._HJ_CACHE[key] = (time.time(), None, [], [])
+            return None, [], []
+        frs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
+        urs = (v.get('vod_play_url') or '').split('$$$')
+        if len(self._HJ_CACHE) > 40:
+            self._HJ_CACHE.clear()
+        self._HJ_CACHE[key] = (time.time(), o, frs, urs)
+        return o, frs, urs
+
+    def _hj_lines(self, name):
+        """花卷内该片的全部线路：[(显示名, 线路下标, 集数)]"""
+        o, frs, urs = self._hj_det(name)
+        out = []
+        if not frs:
+            return out
+        multi = len(frs) > 1
+        for i, (f, u) in enumerate(zip(frs, urs)):
+            n = len([x for x in str(u).split('#') if x])
+            if not n:
+                continue
+            base = re.sub(r'\s+', '', str(f)) or '夸克无限'
+            tail = ''
+            if multi and ('#' not in base and '第' not in base):
+                tail = '#%d' % (i + 1)
+            out.append(('花卷·%s%s' % (base, tail), i, n))
+        return out
+
+    def _hj_idx(self, name, ep, idx=None):
+        o, frs, urs = self._hj_det(name)
+        if not frs:
+            return None
+        cand = []
+        if idx is not None and 0 <= idx < len(frs):
+            cand = [(frs[idx], urs[idx] if idx < len(urs) else '')]
+        if not cand or not str(cand[0][1]):
             best = None
             for f, u in zip(frs, urs):
                 n = len([x for x in str(u).split('#') if x])
@@ -516,16 +561,21 @@ class Spider:
                     best = (n, f, u)
             if not best:
                 return None
-            segs = [x for x in str(best[2]).split('#') if x]
+            cand = [(best[1], best[2])]
+        for f, u in cand:
+            segs = [x for x in str(u).split('#') if x]
+            if not segs:
+                continue
             k = min(max(int(ep), 1), len(segs)) - 1
             seg = segs[k].split('$', 1)[-1]
-            res = o.playerContent(best[1], seg, None) or {}
+            try:
+                res = o.playerContent(f, seg, None) or {}
+            except Exception:
+                continue
             if str(res.get('url') or '').startswith('http'):
                 res.setdefault('parse', 0)
                 res.setdefault('jx', 0)
                 return res
-        except Exception:
-            return None
         return None
 
     def _jz_pack(self, name):
@@ -936,18 +986,8 @@ class Spider:
                 play_url.append(ju)
         except Exception:
             pass
-        try:
-            if play_url:
-                _lbl = [x.split('$')[0] for x in str(play_url[0]).split('#') if x]
-                for sn, su in self._hj_pack(title, _lbl):
-                    if sn in play_from:
-                        continue
-                    play_from.append(sn)
-                    play_url.append(su)
-        except Exception:
-            pass
         # 缺哪条就补占位线，播放时按「自己的源优先、其余源兜底」解析，避免某站缺片直接空线
-        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '片帝·4K', '橘汁·自建4K', '花卷·夸克无限4K']
+        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '片帝·4K', '橘汁·自建4K']
         _lbls = []
         for _u in play_url:
             _segs = [x for x in str(_u).split('#') if x]
@@ -964,10 +1004,28 @@ class Spider:
             play_url.append('#'.join(
                 '%s$XM|%d|%s|%d' % ((lb or ('第%d集' % (i + 1))), _li, _t, i + 1)
                 for i, lb in enumerate(_lbls)))
-        # 线序对齐四平台：全网 / 小酷 / 片帝 / 橘汁 / 花卷
+        # 花卷：把站内该片的全部线路逐条导出（夸克无限#1 / #2 …），每条只走花卷自家源
+        _t = str(title).replace('|', ' ')
+        try:
+            _hjx = self._hj_lines(title)
+        except Exception:
+            _hjx = []
+        if _hjx:
+            for _label, _idx, _cnt in _hjx:
+                play_from.append(_label)
+                play_url.append('#'.join(
+                    '第%d集$XM|h%d|%s|%d' % (k, _idx, _t, k) for k in range(1, _cnt + 1)))
+        else:
+            play_from.append('花卷·夸克无限4K')
+            play_url.append('#'.join(
+                '%s$XM|4|%s|%d' % ((lb or ('第%d集' % (i + 1))), _t, i + 1)
+                for i, lb in enumerate(_lbls)))
+        # 线序对齐四平台：全网 / 小酷 / 片帝 / 橘汁 / 花卷(可能多条)
         _order = {n: i for i, n in enumerate(_canon)}
+        _def_order = lambda n: (_order[n] if n in _order else
+                                (4.5 if str(n).startswith('花卷·') else 99.0))
         if play_from:
-            _pairs = sorted(zip(play_from, play_url), key=lambda p: _order.get(p[0], 99))
+            _pairs = sorted(zip(play_from, play_url), key=lambda p: _def_order(p[0]))
             play_from = [p[0] for p in _pairs]
             play_url = [p[1] for p in _pairs]
         if not play_from:
@@ -1112,6 +1170,11 @@ class Spider:
             hj = self._hj_pack(nm, ['第%d集' % i for i in range(1, 61)]) or []
         except Exception:
             hj = []
+        if str(li).startswith('h'):
+            try:
+                return self._hj_idx(nm, ep, int(str(li)[1:]))
+            except Exception:
+                return None
         pool = {'mn0': mn[0:1], 'mn1': mn[1:2], 'pd': pd, 'jz': jz, 'hj': hj}
         chains = {0: ('mn0', 'pd', 'jz'), 1: ('mn1', 'pd', 'jz'),
                   2: ('pd', 'jz', 'mn1'), 3: ('jz', 'pd', 'mn1'),
@@ -1136,7 +1199,7 @@ class Spider:
         if str(id).startswith('XM|'):
             try:
                 parts = str(id).split('|', 3)
-                li = int(parts[1]) if len(parts) > 1 and str(parts[1]).isdigit() else 0
+                li = parts[1] if len(parts) > 1 else '0'
                 nm = parts[2] if len(parts) > 2 else (getattr(self, '_cur', '') or '')
                 ep = parts[3] if len(parts) > 3 else '1'
                 r = self._chain(nm, ep, li)
