@@ -471,7 +471,7 @@ class Spider:
         eps = []
         for i, t in enumerate(labels):
             eps.append('%s$HJ|%d|%s' % (t or ('第%d集' % (i + 1)), i + 1, name))
-        return [('花卷·夸克4K', '#'.join(eps))] if eps else []
+        return [('花卷·夸克无限4K', '#'.join(eps))] if eps else []
 
     def _hj_resolve(self, name, ep):
         """按片名+集号去花卷取夸克直链（游客模式，免登录）"""
@@ -947,7 +947,7 @@ class Spider:
         except Exception:
             pass
         # 缺哪条就补占位线，播放时按「自己的源优先、其余源兜底」解析，避免某站缺片直接空线
-        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '片帝·4K', '橘汁·自建4K', '花卷·夸克4K']
+        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '片帝·4K', '橘汁·自建4K', '花卷·夸克无限4K']
         _lbls = []
         for _u in play_url:
             _segs = [x for x in str(_u).split('#') if x]
@@ -964,6 +964,12 @@ class Spider:
             play_url.append('#'.join(
                 '%s$XM|%d|%s|%d' % ((lb or ('第%d集' % (i + 1))), _li, _t, i + 1)
                 for i, lb in enumerate(_lbls)))
+        # 线序对齐四平台：全网 / 小酷 / 片帝 / 橘汁 / 花卷
+        _order = {n: i for i, n in enumerate(_canon)}
+        if play_from:
+            _pairs = sorted(zip(play_from, play_url), key=lambda p: _order.get(p[0], 99))
+            play_from = [p[0] for p in _pairs]
+            play_url = [p[1] for p in _pairs]
         if not play_from:
             play_from = ['提示']
             play_url = ['提示$' + self.host + '/detail/{0}.html'.format(vid)]
@@ -1107,9 +1113,9 @@ class Spider:
         except Exception:
             hj = []
         pool = {'mn0': mn[0:1], 'mn1': mn[1:2], 'pd': pd, 'jz': jz, 'hj': hj}
-        chains = {0: ('mn0', 'pd', 'jz', 'hj'), 1: ('mn1', 'pd', 'jz', 'hj'),
-                  2: ('pd', 'jz', 'mn1', 'hj'), 3: ('jz', 'pd', 'hj', 'mn1'),
-                  4: ('hj', 'pd', 'jz', 'mn1')}
+        chains = {0: ('mn0', 'pd', 'jz'), 1: ('mn1', 'pd', 'jz'),
+                  2: ('pd', 'jz', 'mn1'), 3: ('jz', 'pd', 'mn1'),
+                  4: ('hj',)}
         for k in chains.get(li, chains[3]):
             for name, url in pool.get(k, []):
                 segs = [x for x in str(url).split('#') if x]

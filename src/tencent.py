@@ -1134,7 +1134,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '片帝·4K', '橘汁·自建4K', '花卷·夸克4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '片帝·4K', '橘汁·自建4K', '花卷·夸克无限4K']
 _XV = {}
 
 
@@ -1589,11 +1589,11 @@ def _xmf_resolve(nm, ep, li):
         li = 0
     # 每条线「自己的源优先，其余源兜底」，避免某站缺片就只剩空线
     chains = {
-        0: ('mn0', 'pd', 'jz', 'hj'),
-        1: ('mn1', 'pd', 'jz', 'hj'),
-        2: ('pd', 'jz', 'mn1', 'hj'),
-        3: ('jz', 'pd', 'hj', 'mn1'),
-        4: ('hj', 'pd', 'jz', 'mn1'),
+        0: ('mn0', 'pd', 'jz'),
+        1: ('mn1', 'pd', 'jz'),
+        2: ('pd', 'jz', 'mn1'),
+        3: ('jz', 'pd', 'mn1'),
+        4: ('hj',),
     }
     for src in chains.get(li, ('pd', 'jz', 'hj', 'mn1')):
         try:
