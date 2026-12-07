@@ -993,7 +993,10 @@ def sx_category(site, tid, pg):
 def sx_search(site, key, pg=1):
     base = site.get('url') or SITE['site'][0]
     url = base.rstrip('/') + '/search/?keyword=' + quote(str(key))
-    return sx_parse_list(http_get(site['session'], url, timeout=10))
+    html = http_get(site['session'], url, timeout=10)
+    if not html or '<ul class="erx-list">' not in html and '<li' not in html:
+        return None
+    return sx_parse_list(html)
 
 
 def sx_detail(site, path):

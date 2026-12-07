@@ -1529,23 +1529,28 @@ def _sx_obj():
 
 
 def _sx_hit(nm):
-    """双星有没有这部片子；有才在详情页挂第 4 条线"""
+    """双星有没有这部片子。
+    True=搜到；False=站点正常应答但没这部；None=站点没应答/网络异常（此时仍挂线，交给播放兜底）"""
     ent = _SX_PROBE.get(nm)
     if ent and time.time() - ent[1] < 600:
         return ent[0]
     o = _sx_obj()
-    ok = False
+    ok = None
     if o:
         try:
-            r = o.searchContent(nm, False, '1') or {}
-            for it in (r.get('list') or [])[:6]:
-                if re.sub(r'\s+', '', str(it.get('vod_name') or '')) == re.sub(r'\s+', '', nm):
+            r = o.searchContent(nm, False, '1')
+            if isinstance(r, dict) and 'list' in r:
+                lst = r.get('list') or []
+                ok = False
+                key = re.sub(r'\s+', '', nm)
+                for it in lst[:6]:
+                    if re.sub(r'\s+', '', str(it.get('vod_name') or '')) == key:
+                        ok = True
+                        break
+                if not ok and lst:
                     ok = True
-                    break
-            if not ok and (r.get('list') or []):
-                ok = True
         except Exception:
-            ok = False
+            ok = None
     _SX_PROBE[nm] = (ok, time.time())
     return ok
 
@@ -1646,7 +1651,7 @@ def _xmf_patch_detail(self, ids):
         if nm and eps:
             parts = []
             for li in range(len(_XMF_LINES)):
-                if li == 4 and not _sx_hit(nm):
+                if li == 4 and _sx_hit(nm) is False:
                     continue
                 parts.append('#'.join(
                     '%s$XMF|%s|%d|%d' % (t, nm, k + 1, li)
