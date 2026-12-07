@@ -206,30 +206,6 @@
       "timeout": 60
     },
     {
-      "key": "cy_gulu4k",
-      "name": "咕噜·4K",
-      "type": 3,
-      "api": "csp_Gulu",
-      "jar": "https://www.gitlink.org.cn/attachments/entries/get_file?download_url=https://www.gitlink.org.cn/api/cykj/cy/raw/spider.jar?ref=master",
-      "group": "4K",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1,
-      "timeout": 60
-    },
-    {
-      "key": "cy_muou4k",
-      "name": "木偶·4K",
-      "type": 3,
-      "api": "csp_MuOu4K",
-      "jar": "https://www.gitlink.org.cn/attachments/entries/get_file?download_url=https://www.gitlink.org.cn/api/cykj/cy/raw/spider.jar?ref=master",
-      "group": "4K",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1,
-      "timeout": 60
-    },
-    {
       "key": "cy_gulu2",
       "name": "🕊咕噜｜4K(初忆)",
       "type": 3,
