@@ -1847,12 +1847,11 @@ class Spider:
             except Exception:
                 pass
         if str(li) == '4':
+            # 双星这条只走双星自己的源，不再借用花卷
             try:
-                _r = self._sx_idx(nm, ep)
-                if _r:
-                    return _r
+                return self._sx_idx(nm, ep) or None
             except Exception:
-                pass
+                return None
         try:
             mn = self._mn_pack(nm) or []
         except Exception:
@@ -1888,7 +1887,9 @@ class Spider:
                 segs = [x for x in str(url).split('#') if x]
                 if not segs:
                     continue
-                seg = segs[min(max(ep, 1), len(segs)) - 1]
+                if ep < 1 or ep > len(segs):
+                    continue
+                seg = segs[ep - 1]
                 tok = seg.split('$', 1)[-1] if '$' in seg else seg
                 try:
                     r = self._player(name, tok, None)
