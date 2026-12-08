@@ -2891,6 +2891,7 @@ _SX_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
            'gaijinxiang/wmz-five-src/main/src/webshare_sx.py')
 _SX_OBJ = {'o': None}
 _SX_D = {}
+_SX_DOWN = [0.0]
 
 
 def _sx_obj():
@@ -2918,15 +2919,21 @@ def _sx_det(nm):
     c = _SX_D.get(nm)
     if c and now - c[0] < 180:
         return c[1], c[2], c[3]
+    # 双星整站 503 时，10 分钟内直接跳过，避免每次详情页都干等十几秒
+    if now - _SX_DOWN[0] < 600:
+        return None, [], []
     o = _sx_obj()
     if not o:
         return None, [], []
+    _t0 = now
     try:
         r = o.searchContent(nm, False, '1') or {}
     except Exception:
         return None, [], []
     lst = r.get('list') or []
     if not lst:
+        if time.time() - _t0 > 6:
+            _SX_DOWN[0] = time.time()
         _SX_D[nm] = (now, None, [], [])
         return None, [], []
     key = re.sub(r'\s+', '', nm)

@@ -751,15 +751,20 @@ class Spider:
         c = self._SX_CACHE.get(key)
         if c and time.time() - c[0] < 180:
             return c[1], c[2], c[3]
+        if time.time() - getattr(self, '_sx_down_at', 0) < 600:
+            return None, [], []
         o = self._sx()
         if not o:
             return None, [], []
+        _t0 = time.time()
         try:
             r = o.searchContent(str(name), False, '1') or {}
         except Exception:
             return None, [], []
         lst = r.get('list') or []
         if not lst:
+            if time.time() - _t0 > 6:
+                self._sx_down_at = time.time()
             self._SX_CACHE[key] = (time.time(), None, [], [])
             return None, [], []
         kk = re.sub(r'[\s·\-—:：]', '', str(name)).lower()
