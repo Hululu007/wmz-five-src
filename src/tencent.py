@@ -1134,7 +1134,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '片帝·4K', '橘汁·自建4K', '花卷·夸克无限4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '华谊·蓝光4K', '橘汁·自建4K', '花卷·夸克无限4K']
 _XV = {}
 
 
@@ -1898,6 +1898,110 @@ def _mo_play(nm, ep, code):
 
 
 
+# ---------------- 华谊影视（HyProto）：详情页第 3 条「华谊·蓝光4K」 ----------------
+# 华谊是 app 专用 protobuf 接口（RSA 握手 + AES 签名），逻辑全在 src/hy4k.py，
+# 这里按需拉下来挂进详情页；取不到就自动退回片帝，不空线。
+_HY_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+           'gaijinxiang/wmz-five-src/main/src/hy4k.py')
+_HY_OBJ = {'o': None}
+_HY_D = {}
+_HY_DOWN = [0.0]
+_HY_NOISE = re.compile(r"[\u300a\u300b\u3008\u3009()\uff08\uff09\\[\\]\u3010\u3011:\uff1a\u00b7,\uff0c\u3001!\uff01?\uff1f'\"\u201c\u201d\u2018\u2019\s]")
+
+
+def _hy_obj():
+    if _HY_OBJ['o'] is not None:
+        return _HY_OBJ['o'] or None
+    _HY_OBJ['o'] = False
+    try:
+        src = _xmf_get(_HY_URL)
+        ns = {'__name__': 'hy_emb'}
+        exec(compile(src, 'hy_emb.py', 'exec'), ns)
+        _HY_OBJ['o'] = ns['Hy']()
+        return _HY_OBJ['o']
+    except Exception:
+        return None
+
+
+def _hy_norm(text):
+    return _HY_NOISE.sub('', str(text or '')).lower()
+
+
+def _hy_vid(name):
+    if not name:
+        return ''
+    if time.time() < _HY_DOWN[0]:
+        return ''
+    o = _hy_obj()
+    if not o:
+        return ''
+    try:
+        hits = o.search(name) or []
+    except Exception:
+        _HY_DOWN[0] = time.time() + 600   # 整站挂了就 10 分钟内别再试，详情页别卡住
+        return ''
+    target = _hy_norm(name)
+    best, score0 = '', 0.0
+    for vid, title in hits:
+        other = _hy_norm(title)
+        if not other:
+            continue
+        if other == target:
+            return str(vid)
+        if target and (target in other or other in target):
+            hit = min(len(target), len(other)) / float(max(len(target), len(other)))
+            if hit >= 0.82 and hit > score0:
+                best, score0 = str(vid), hit
+    return best
+
+
+def _hy_lines(name):
+    """华谊搜索结果 -> (线路名, [(集名, path, src)])，优先 4K/蓝光那条。"""
+    if name in _HY_D:
+        return _HY_D[name]
+    vid = _hy_vid(name)
+    if not vid:
+        return None
+    o = _hy_obj()
+    try:
+        lines = o.lines(vid) or []
+    except Exception:
+        return None
+    if not lines:
+        return None
+    pick = [kv for kv in lines
+            if any(k in str(kv[0]).lower() for k in ('4k', '2160', '\u84dd\u5149', '\u8d85\u6e05', 'hdr'))]
+    seg = pick[0] if pick else lines[0]
+    eps = [e for e in seg[1] if e[1]]
+    if not eps:
+        return None
+    _HY_D[name] = (seg[0], eps)
+    while len(_HY_D) > 40:
+        _HY_D.pop(next(iter(_HY_D)), None)
+    return _HY_D[name]
+
+
+def _hy_play(name, ep):
+    got = _hy_lines(name)
+    if not got:
+        return None
+    _, eps = got
+    k = min(max(int(ep), 1), len(eps)) - 1
+    _, path, src = eps[k]
+    o = _hy_obj()
+    if not o or not path:
+        return None
+    try:
+        url = o.play(src, path)
+    except Exception:
+        return None
+    url = str(url or '')
+    if not url.startswith('http') or '***' in url:
+        return None
+    return {'parse': 0, 'url': url, 'jx': 0,
+            'header': {'User-Agent': 'okhttp/3.12.1'}}
+
+
 def _xmf_resolve(nm, ep, li):
     code = str(li or '')
     if code in ('m0', 'm1'):
@@ -1920,7 +2024,7 @@ def _xmf_resolve(nm, ep, li):
     chains = {
         0: ('mn0', 'pd', 'jz'),
         1: ('mn1', 'pd', 'jz'),
-        2: ('pd', 'jz', 'mn1'),
+        2: ('hy', 'pd', 'jz', 'mn1'),
         3: ('jz', 'pd', 'mn1'),
         4: ('sx', 'hj'),
     }
@@ -1930,6 +2034,8 @@ def _xmf_resolve(nm, ep, li):
                 r = _mino_play(nm, ep, 0, idx=0)
             elif src == 'mn1':
                 r = _mino_play(nm, ep, 1, idx=1)
+            elif src == 'hy':
+                r = _hy_play(nm, ep)
             elif src == 'pd':
                 r = _pd_play(nm, ep)
             elif src == 'jz':
