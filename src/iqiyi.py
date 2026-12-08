@@ -3578,9 +3578,15 @@ def _kf_play(name, ep):
 def _xmf_resolve(nm, ep, li):
     code = str(li or '')
     if code in ('m0', 'm1'):
-        # 木偶：夸克 / UC 各一条，只走木偶自家源
+        # 木偶：夸克 / UC 各一条；木偶是 H.265 4K，解不了就退花卷 H.264，别黑屏
         try:
-            return _mo_play(nm, ep, code)
+            r = _mo_play(nm, ep, code)
+            if r:
+                return r
+        except Exception:
+            pass
+        try:
+            return _hj_play(nm, ep) or None
         except Exception:
             return None
     if code.startswith('h'):

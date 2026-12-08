@@ -1064,6 +1064,35 @@ class Spider:
                 out = []
         return out
 
+    _MO_H264 = {}
+
+    def _mo_h264(self, url, header):
+        """读前 8KB 判断容器里的视频编码：HEVC/H.265 多数盒子解不了，直接判死换线"""
+        u = str(url or '')
+        if not u.startswith('http'):
+            return False
+        if u in self._MO_H264:
+            return self._MO_H264[u]
+        ok = True
+        try:
+            h = dict(header or {})
+            h['Range'] = 'bytes=0-8191'
+            req = urllib.request.Request(u, headers=h)
+            with urllib.request.urlopen(req, timeout=12) as r:
+                head = r.read(8192) or b''
+            if b'V_MPEGH' in head or b'HEVC' in head or b'hvc1' in head or b'hev1' in head:
+                ok = False
+            elif b'V_MPEG4' in head or b'AVC' in head or b'avc1' in head:
+                ok = True
+            else:
+                ok = True
+        except Exception:
+            ok = True
+        if len(self._MO_H264) > 200:
+            self._MO_H264.clear()
+        self._MO_H264[u] = ok
+        return ok
+
     def _mo_idx(self, name, ep, code):
         o, frs, urs = self._mo_det(name)
         if not frs:
@@ -1083,6 +1112,8 @@ class Spider:
             try:
                 res = o.playerContent(f, seg, None) or {}
             except Exception:
+                continue
+            if str(res.get('url') or '') and not self._mo_h264(str(res.get('url')), res.get('header') or {}):
                 continue
             if str(res.get('url') or '').startswith('http'):
                 res.setdefault('parse', 0)
@@ -1889,9 +1920,20 @@ class Spider:
                 return None
         if str(li) in ('m0', 'm1'):
             try:
-                return self._mo_idx(nm, ep, str(li))
+                r = self._mo_idx(nm, ep, str(li))
+                if r:
+                    return r
             except Exception:
-                return None
+                r = None
+            # 木偶是 H.265 4K，盒子解不了时退花卷（H.264 1080）同集，别让用户看黑屏
+            try:
+                for _i in range(0, 4):
+                    _r = self._hj_idx(nm, ep, _i)
+                    if _r:
+                        return _r
+            except Exception:
+                pass
+            return None
         pool = {'mn0': mn[0:1], 'mn1': mn[1:2], 'pd': pd, 'jz': jz, 'hj': hj}
         chains = {0: ('mn0', 'pd', 'jz'), 1: ('mn1', 'pd', 'jz'),
                   2: ('pd', 'jz', 'mn1'), 3: ('jz', 'pd', 'mn1'),
