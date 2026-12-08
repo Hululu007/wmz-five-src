@@ -1646,6 +1646,8 @@ class Spider:
                 '%s$XM|%d|%s|%d' % ((lb or ('第%d集' % (i + 1))), _li, _t, i + 1)
                 for i, lb in enumerate(_lbls)))
         for mn_name, mn_url in (_box.get('mn') or []):
+            if mn_name in play_from:
+                continue
             play_from.append(mn_name)
             play_url.append(mn_url)
         for pn, pu in (_box.get('pd') or []):
@@ -1706,8 +1708,14 @@ class Spider:
                                 (4.5 if (str(n).startswith('花卷·') or str(n).startswith('双星·')) else (5.0 if '木偶·夸克' in str(n) else (5.2 if '木偶·UC' in str(n) else 99.0))))
         if play_from:
             _pairs = sorted(zip(play_from, play_url), key=lambda p: _def_order(p[0]))
-            play_from = [p[0] for p in _pairs]
-            play_url = [p[1] for p in _pairs]
+            _keep, _seen2 = [], set()
+            for _f, _u in _pairs:
+                if _f in _seen2:
+                    continue
+                _seen2.add(_f)
+                _keep.append((_f, _u))
+            play_from = [p[0] for p in _keep]
+            play_url = [p[1] for p in _keep]
         if not play_from:
             play_from = ['提示']
             play_url = ['提示$' + self.host + '/detail/{0}.html'.format(vid)]
