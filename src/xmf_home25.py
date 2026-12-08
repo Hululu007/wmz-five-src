@@ -1587,59 +1587,72 @@ class Spider:
         own_from = list(play_from)
         own_url = list(play_url)
         play_from, play_url = [], []
-        for mn_name, mn_url in self._mn_pack(title):
+        # ---- 并行拉各条线路，4 秒封顶：谁没回来就先占位，详情页不等它 ----
+        _t0 = time.time()
+        _box = {}
+        _dtc = getattr(self, '_detc', None)
+        if _dtc is None:
+            _dtc = self._detc = {}
+        _hit = _dtc.get(title)
+        if _hit and _hit[0] > time.time():
+            _box.update(_hit[1])
+
+        def _job(key, fn):
+            try:
+                _box[key] = fn() or []
+            except Exception:
+                _box[key] = []
+
+        _js = []
+        if 'mn' not in _box:
+            _js.append(threading.Thread(target=_job, args=('mn', lambda: self._mn_pack(title))))
+        if 'pd' not in _box:
+            _js.append(threading.Thread(target=_job, args=('pd', lambda: self._pd_pack(title))))
+        if 'jz' not in _box:
+            _js.append(threading.Thread(target=_job, args=('jz', lambda: self._jz_pack(title))))
+        if 'sx' not in _box:
+            _js.append(threading.Thread(target=_job, args=('sx', lambda: self._sx_lines(title))))
+        if 'hj' not in _box:
+            _js.append(threading.Thread(target=_job, args=('hj', lambda: self._hj_lines(title))))
+        if 'mo' not in _box:
+            _js.append(threading.Thread(target=_job, args=('mo', lambda: self._mo_lines(title))))
+        for _j in _js:
+            _j.daemon = True
+            _j.start()
+        _dl = 4.0
+        for _j in _js:
+            _left = _dl - (time.time() - _t0)
+            if _left <= 0:
+                break
+            _j.join(_left)
+
+        for mn_name, mn_url in (_box.get('mn') or []):
             play_from.append(mn_name)
             play_url.append(mn_url)
-        try:
-            for pn, pu in self._pd_pack(title):
-                if pn in play_from:
-                    continue
-                play_from.append(pn)
-                play_url.append(pu)
-        except Exception:
-            pass
-        try:
-            for jn, ju in self._jz_pack(title):
-                if jn in play_from:
-                    continue
-                play_from.append(jn)
-                play_url.append(ju)
-        except Exception:
-            pass
-        # 缺哪条就补占位线，播放时按「自己的源优先、其余源兜底」解析，避免某站缺片直接空线
-        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K']
-        _lbls = []
-        for _u in play_url:
-            _segs = [x for x in str(_u).split('#') if x]
-            _lb = [(x.split('$')[0] if '$' in x else '') for x in _segs]
-            if len(_lb) > len(_lbls):
-                _lbls = _lb
-        if not _lbls:
-            _lbls = ['第%d集' % i for i in range(1, 41)]
-        for _li, _nmx in enumerate(_canon):
-            if _nmx in play_from:
+        for pn, pu in (_box.get('pd') or []):
+            if pn in play_from:
                 continue
-            _t = str(title).replace('|', ' ')
-            play_from.append(_nmx)
-            play_url.append('#'.join(
-                '%s$XM|%d|%s|%d' % ((lb or ('第%d集' % (i + 1))), _li, _t, i + 1)
-                for i, lb in enumerate(_lbls)))
-        # 双星：夸克一条；双星取不到才退回花卷的站内线路
+            play_from.append(pn)
+            play_url.append(pu)
+        for jn, ju in (_box.get('jz') or []):
+            if jn in play_from:
+                continue
+            play_from.append(jn)
+            play_url.append(ju)
         _t = str(title).replace('|', ' ')
-        try:
-            _sxx = self._sx_lines(title)
-        except Exception:
-            _sxx = []
+        _sxx = _box.get('sx') or []
         if _sxx:
             for _label, _idx, _cnt in _sxx:
                 play_from.append(_label)
                 play_url.append('#'.join(
                     '%s$XM|4|%s|%d' % ((lb or ('第%d集' % (k + 1))), _t, k + 1)
                     for k, lb in enumerate(_lbls)))
-        try:
-            _hjx = self._hj_lines(title)
-        except Exception:
-            _hjx = []
+        else:
+            play_from.append('双星·夸克4K')
+            play_url.append('#'.join(
+                '%s$XM|4|%s|%d' % ((lb or ('第%d集' % (k + 1))), _t, k + 1)
+                for k, lb in enumerate(_lbls)))
+        _hjx = _box.get('hj') or []
         if _hjx:
             for _label, _idx, _cnt in _hjx:
                 play_from.append(_label)
@@ -1649,18 +1662,25 @@ class Spider:
         else:
             play_from.append('花卷·夸克无限4K')
             play_url.append('#'.join(
-                '%s$XM|4|%s|%d' % ((lb or ('第%d集' % (i + 1))), _t, i + 1)
-                for i, lb in enumerate(_lbls)))
-        # 木偶：夸克 4K + UC 4K（紧挨花卷后面）
-        try:
-            _mox = self._mo_lines(title)
-        except Exception:
-            _mox = []
-        for _label, _code, _cnt in _mox:
-            play_from.append(_label)
-            play_url.append('#'.join(
-                '%s$XM|%s|%s|%d' % ((lb or ('第%d集' % (k + 1))), _code, _t, k + 1)
+                '%s$XM|4|%s|%d' % ((lb or ('第%d集' % (k + 1))), _t, k + 1)
                 for k, lb in enumerate(_lbls)))
+        _mox = _box.get('mo') or []
+        if _mox:
+            for _label, _code, _cnt in _mox:
+                play_from.append(_label)
+                play_url.append('#'.join(
+                    '%s$XM|%s|%s|%d' % ((lb or ('第%d集' % (k + 1))), _code, _t, k + 1)
+                    for k, lb in enumerate(_lbls)))
+        else:
+            for _label, _code in (('木偶·夸克4K', 'm0'), ('木偶·UC4K', 'm1')):
+                play_from.append(_label)
+                play_url.append('#'.join(
+                    '%s$XM|%s|%s|%d' % ((lb or ('第%d集' % (k + 1))), _code, _t, k + 1)
+                    for k, lb in enumerate(_lbls)))
+        _dtc[title] = (time.time() + 600, dict(_box))
+        while len(_dtc) > 30:
+            _dtc.pop(next(iter(_dtc)), None)
+
         # 线序对齐四平台：全网 / 小酷 / 片帝 / 橘汁 / 花卷(可能多条)
         _order = {n: i for i, n in enumerate(_canon)}
         _def_order = lambda n: (_order[n] if n in _order else
