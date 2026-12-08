@@ -1626,19 +1626,20 @@ class Spider:
                 for i, lb in enumerate(_lbls)))
         # 双星：夸克一条；双星取不到才退回花卷的站内线路
         _t = str(title).replace('|', ' ')
-        _sxx = []
+        try:
+            _sxx = self._sx_lines(title)
+        except Exception:
+            _sxx = []
         if _sxx:
             for _label, _idx, _cnt in _sxx:
                 play_from.append(_label)
                 play_url.append('#'.join(
                     '第%d集$XM|4|%s|%d' % (k, _t, k) for k in range(1, _cnt + 1)))
         try:
-            _hjx = [] if _sxx else self._hj_lines(title)
+            _hjx = self._hj_lines(title)
         except Exception:
             _hjx = []
-        if _sxx:
-            pass
-        elif _hjx:
+        if _hjx:
             for _label, _idx, _cnt in _hjx:
                 play_from.append(_label)
                 play_url.append('#'.join(
