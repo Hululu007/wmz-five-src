@@ -564,7 +564,10 @@ class Spider:
         if not got:
             return None
         flag, eps = got
-        k = min(max(int(ep), 1), len(eps)) - 1
+        _epi = int(ep)
+        if _epi < 1 or _epi > len(eps):
+            return None
+        k = _epi - 1
         cl = self._kf()
         if not cl:
             return None
@@ -666,7 +669,10 @@ class Spider:
         if not got:
             return None
         flag, eps = got
-        k = min(max(int(ep), 1), len(eps)) - 1
+        _epi = int(ep)
+        if _epi < 1 or _epi > len(eps):
+            return None
+        k = _epi - 1
         o = self._ht()
         if not o:
             return None
@@ -766,7 +772,10 @@ class Spider:
         eps = self._hy_pick(name)
         if not eps:
             return None
-        k = min(max(int(ep), 1), len(eps)) - 1
+        _epi = int(ep)
+        if _epi < 1 or _epi > len(eps):
+            return None
+        k = _epi - 1
         _, path, src = eps[k]
         o = self._hy()
         if not o or not path:
@@ -915,7 +924,10 @@ class Spider:
             segs = [x for x in str(u).split('#') if x]
             if not segs:
                 continue
-            k = min(max(int(ep), 1), len(segs)) - 1
+            _epi = int(ep)
+            if _epi < 1 or _epi > len(segs):
+                return None
+            k = _epi - 1
             seg = segs[k].split('$', 1)[-1]
             try:
                 res = o.playerContent(f, seg, None) or {}
@@ -1048,7 +1060,10 @@ class Spider:
             segs = [x for x in str(u).split('#') if x]
             if not segs:
                 continue
-            k = min(max(int(ep), 1), len(segs)) - 1
+            _epi = int(ep)
+            if _epi < 1 or _epi > len(segs):
+                return None
+            k = _epi - 1
             seg = segs[k].split('$', 1)[-1]
             try:
                 res = o.playerContent(f, seg, None) or {}
@@ -1159,7 +1174,10 @@ class Spider:
         if not best:
             return None
         segs, f = best
-        k = min(max(int(ep), 1), len(segs)) - 1
+        _epi = int(ep)
+        if _epi < 1 or _epi > len(segs):
+            return None
+        k = _epi - 1
         seg = segs[k].split('$', 1)[-1]
         try:
             res = o.playerContent(f, seg, None) or {}

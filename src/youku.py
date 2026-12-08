@@ -2259,7 +2259,10 @@ def _yt_play(name, ep, li, want=''):
     segs = [s for s in str(u).split('#') if s]
     if not segs:
         return None
-    k = min(max(int(ep), 1), len(segs)) - 1
+    _epi = int(ep)
+    if _epi < 1 or _epi > len(segs):
+        return None
+    k = _epi - 1
     seg = segs[k].split('$', 1)[-1]
     yt = _yt_obj()
     if not yt:
@@ -2338,7 +2341,10 @@ def _mino_play(name, ep, li, lname='', idx=None):
     segs = [s for s in str(u).split('#') if s]
     if not segs:
         return None
-    k = min(max(int(ep), 1), len(segs)) - 1
+    _epi = int(ep)
+    if _epi < 1 or _epi > len(segs):
+        return None
+    k = _epi - 1
     seg = segs[k].split('$', 1)[-1]
     o = _mino_obj()
     try:
@@ -2471,7 +2477,10 @@ def _jz_play(name, ep, pref='自建4K-4'):
         segs = [s for s in str(u).split('#') if s]
         if not segs:
             continue
-        k = min(max(int(ep), 1), len(segs)) - 1
+        _epi = int(ep)
+        if _epi < 1 or _epi > len(segs):
+            return None
+        k = _epi - 1
         seg = segs[k].split('$', 1)[-1]
         try:
             r = o.playerContent(f, seg, None) or {}
@@ -2544,7 +2553,10 @@ def _pd_play(name, ep):
         segs = [s for s in str(u).split('#') if s]
         if not segs:
             continue
-        k = min(max(int(ep), 1), len(segs)) - 1
+        _epi = int(ep)
+        if _epi < 1 or _epi > len(segs):
+            return None
+        k = _epi - 1
         eid = segs[k].split('$', 1)[-1]
         if '@@' not in eid:
             continue
@@ -2679,7 +2691,10 @@ def _hj_play_idx(nm, ep, idx=None):
         segs = [x for x in str(u).split('#') if x]
         if not segs:
             continue
-        k = min(max(int(ep), 1), len(segs)) - 1
+        _epi = int(ep)
+        if _epi < 1 or _epi > len(segs):
+            return None
+        k = _epi - 1
         seg = segs[k].split('$', 1)[-1]
         try:
             res = o.playerContent(f, seg, None) or {}
@@ -2802,7 +2817,10 @@ def _sx_play_idx(nm, ep, idx=None):
         segs = [x for x in str(u).split('#') if x]
         if not segs:
             continue
-        k = min(max(int(ep), 1), len(segs)) - 1
+        _epi = int(ep)
+        if _epi < 1 or _epi > len(segs):
+            return None
+        k = _epi - 1
         seg = segs[k].split('$', 1)[-1]
         try:
             res = o.playerContent(f, seg, None) or {}
@@ -2940,7 +2958,10 @@ def _mo_play(nm, ep, code):
         segs = [x for x in str(u).split('#') if x]
         if not segs:
             continue
-        k = min(max(int(ep), 1), len(segs)) - 1
+        _epi = int(ep)
+        if _epi < 1 or _epi > len(segs):
+            return None
+        k = _epi - 1
         seg = segs[k].split('$', 1)[-1]
         try:
             res = o.playerContent(f, seg, None) or {}
@@ -3046,7 +3067,10 @@ def _hy_play(name, ep):
     if not got:
         return None
     _, eps = got
-    k = min(max(int(ep), 1), len(eps)) - 1
+    _epi = int(ep)
+    if _epi < 1 or _epi > len(eps):
+        return None
+    k = _epi - 1
     _, path, src = eps[k]
     o = _hy_obj()
     if not o or not path:
@@ -3147,7 +3171,10 @@ def _ht_play(name, ep):
     if not got:
         return None
     flag, eps = got
-    k = min(max(int(ep), 1), len(eps)) - 1
+    _epi = int(ep)
+    if _epi < 1 or _epi > len(eps):
+        return None
+    k = _epi - 1
     o = _ht_obj()
     if not o:
         return None
@@ -3293,7 +3320,10 @@ def _kf_play(name, ep):
     if not got:
         return None
     flag, eps = got
-    k = min(max(int(ep), 1), len(eps)) - 1
+    _epi = int(ep)
+    if _epi < 1 or _epi > len(eps):
+        return None
+    k = _epi - 1
     cl = _kf_obj()
     if not cl:
         return None
