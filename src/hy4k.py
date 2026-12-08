@@ -495,6 +495,38 @@ class Hy(object):
         return name, eps
 
     def play(self, source, path):
+        """签名会过期：一次拉不到就重置会话再试一轮。"""
+        try:
+            return self._play_once(source, path)
+        except Exception:
+            self.token = ""
+            self.rsa2 = ""
+            return self._play_once(source, path)
+
+    def play_ok(self, source, path):
+        try:
+            url = str(self.play(source, path) or "")
+        except Exception:
+            return ""
+        if not url.startswith("http") or "***" in url:
+            return ""
+        return url
+
+    def pick(self, lines, probe=4):
+        """从详情线路里挑一条真能播的：只认 4K/蓝光/HDR 那几条，先拿第一集试流；
+        4K/蓝光全都拉不出流就返回 None，让详情页退回片帝，绝不用 1080 冒充 4K。"""
+        cands = sorted(list(lines or []), key=lambda kv: _rank(kv[0]))
+        top = [kv for kv in cands if _rank(kv[0]) <= 30]
+        pool = top or cands
+        for label, eps in pool[:probe]:
+            eps = [e for e in eps if e and e[1]]
+            if not eps:
+                continue
+            if self.play_ok(eps[0][2], eps[0][1]):
+                return (label, eps)
+        return None
+
+    def _play_once(self, source, path):
         top = self.proto("/api/proto/v5/videoUsableUrl",
                          "vodPlayFrom=%s&playUrl=%s" % (quote(source, safe=""), quote(path, safe="")))
         codes = [value for field, wire, value in top if field == 1 and wire == 0]

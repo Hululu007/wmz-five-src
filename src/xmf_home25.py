@@ -433,7 +433,7 @@ class Spider:
         return [('片帝·4K', '#'.join(eps))] if eps else []
 
     _HY_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-               'gaijinxiang/wmz-five-src/main/src/hy4k.py')
+               'gaijinxiang/wmz-five-src/main/src/hy4k.py?v=2')
 
     def _hy(self):
         obj = getattr(self, '_hy_obj', None)
@@ -443,14 +443,14 @@ class Spider:
         try:
             src = None
             try:
-                src = self.getCache('hy_src')
+                src = self.getCache('hy_src2')
             except Exception:
                 src = None
             if not isinstance(src, str) or len(src) < 3000:
                 req = urllib.request.Request(self._HY_URL, headers={'User-Agent': self.ua})
                 src = urllib.request.urlopen(req, timeout=30).read().decode('utf-8', 'ignore')
                 try:
-                    self.setCache('hy_src', src)
+                    self.setCache('hy_src2', src)
                 except Exception:
                     pass
             ns = {'__name__': 'hy_emb'}
@@ -500,9 +500,12 @@ class Spider:
             return None
         if not lines:
             return None
-        pick = [kv for kv in lines
-                if any(k in str(kv[0]).lower() for k in ('4k', '2160', '\u84dd\u5149', '\u8d85\u6e05', 'hdr'))]
-        seg = pick[0] if pick else lines[0]
+        try:
+            seg = o.pick(lines)      # 华谊部分「蓝光4K」是自建 m3u8，先试流再定线
+        except Exception:
+            seg = None
+        if not seg:
+            return None
         eps = [e for e in seg[1] if e[1]]
         if not eps:
             return None

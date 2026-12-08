@@ -785,7 +785,7 @@ def _mo_play(nm, ep, code):
 # 华谊是 app 专用 protobuf 接口（RSA 握手 + AES 签名），逻辑全在 src/hy4k.py，
 # 这里按需拉下来挂进详情页；取不到就自动退回片帝，不空线。
 _HY_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/hy4k.py')
+           'gaijinxiang/wmz-five-src/main/src/hy4k.py?v=2')
 _HY_OBJ = {'o': None}
 _HY_D = {}
 _HY_DOWN = [0.0]
@@ -852,9 +852,12 @@ def _hy_lines(name):
         return None
     if not lines:
         return None
-    pick = [kv for kv in lines
-            if any(k in str(kv[0]).lower() for k in ('4k', '2160', '\u84dd\u5149', '\u8d85\u6e05', 'hdr'))]
-    seg = pick[0] if pick else lines[0]
+    try:
+        seg = o.pick(lines)          # 华谊部分「蓝光4K」是自建 m3u8，先试流再定线
+    except Exception:
+        seg = None
+    if not seg:
+        return None
     eps = [e for e in seg[1] if e[1]]
     if not eps:
         return None
