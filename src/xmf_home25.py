@@ -1666,8 +1666,7 @@ class Spider:
             for _label, _idx, _cnt in _sxx:
                 play_from.append(_label)
                 play_url.append('#'.join(
-                    '%s$XM|4|%s|%d' % ((lb or ('第%d集' % (k + 1))), _t, k + 1)
-                    for k, lb in enumerate(_lbls)))
+                    '第%d集$XM|4|%s|%d' % (k, _t, k) for k in range(1, _cnt + 1)))
         else:
             play_from.append('双星·夸克4K')
             play_url.append('#'.join(
@@ -1678,8 +1677,7 @@ class Spider:
             for _label, _idx, _cnt in _hjx:
                 play_from.append(_label)
                 play_url.append('#'.join(
-                    '%s$XM|h%d|%s|%d' % ((lb or ('第%d集' % (k + 1))), _idx, _t, k + 1)
-                    for k, lb in enumerate(_lbls)))
+                    '第%d集$XM|h%d|%s|%d' % (k, _idx, _t, k) for k in range(1, _cnt + 1)))
         else:
             play_from.append('花卷·夸克无限4K')
             play_url.append('#'.join(
@@ -1690,8 +1688,7 @@ class Spider:
             for _label, _code, _cnt in _mox:
                 play_from.append(_label)
                 play_url.append('#'.join(
-                    '%s$XM|%s|%s|%d' % ((lb or ('第%d集' % (k + 1))), _code, _t, k + 1)
-                    for k, lb in enumerate(_lbls)))
+                    '第%d集$XM|%s|%s|%d' % (k, _code, _t, k) for k in range(1, _cnt + 1)))
         else:
             for _label, _code in (('木偶·夸克4K', 'm0'), ('木偶·UC4K', 'm1')):
                 play_from.append(_label)
