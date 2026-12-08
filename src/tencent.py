@@ -2205,6 +2205,33 @@ def _kf_lines(name):
     return _KF_D[name]
 
 
+_KF_LIVE = {}
+
+
+def _kf_ok(url):
+    """咖啡4K 后端会吐同一个已 404 的 mp4（全站同一文件），探测不过就退橘汁，别让用户转圈"""
+    u = str(url or '')
+    if not u.startswith('http'):
+        return False
+    if u in _KF_LIVE:
+        return _KF_LIVE[u]
+    ok = False
+    try:
+        req = urllib.request.Request(u, headers={
+            'User-Agent': 'Dalvik/2.1.0 (Linux; U; Android 11; Pixel 4)',
+            'Range': 'bytes=0-1023'})
+        with urllib.request.urlopen(req, timeout=12) as r:
+            head = r.read(1024)
+            ok = bool(head) and (head[4:8] == b'ftyp' or head.startswith(b'#EXTM3U')) or str(getattr(r, 'status', 200)) == '200'
+            ok = bool(head) and (head[4:8] == b'ftyp' or head.startswith(b'#EXTM3U'))
+    except Exception:
+        ok = False
+    if len(_KF_LIVE) > 200:
+        _KF_LIVE.clear()
+    _KF_LIVE[u] = ok
+    return ok
+
+
 def _kf_play(name, ep):
     got = _kf_lines(name)
     if not got:
@@ -2219,7 +2246,7 @@ def _kf_play(name, ep):
     except Exception:
         return None
     u = str(r.get('url') or '')
-    if not u.startswith('http'):
+    if not u.startswith('http') or not _kf_ok(u):
         return None
     return {'url': u, 'headers': r.get('header') or {}, 'name': eps[k][0], 'flag': flag}
 

@@ -535,6 +535,30 @@ class Spider:
             cache.pop(next(iter(cache)), None)
         return cache[name]
 
+    _kf_live = {}
+
+    def _kf_ok(self, url):
+        u = str(url or '')
+        if not u.startswith('http'):
+            return False
+        cache = self._kf_live
+        if u in cache:
+            return cache[u]
+        ok = False
+        try:
+            req = urllib.request.Request(u, headers={
+                'User-Agent': 'Dalvik/2.1.0 (Linux; U; Android 11; Pixel 4)',
+                'Range': 'bytes=0-1023'})
+            with urllib.request.urlopen(req, timeout=12) as r:
+                head = r.read(1024)
+            ok = bool(head) and (head[4:8] == b'ftyp' or head.startswith(b'#EXTM3U'))
+        except Exception:
+            ok = False
+        if len(cache) > 200:
+            cache.clear()
+        cache[u] = ok
+        return ok
+
     def _kf_idx(self, name, ep):
         got = self._kf_pick(name)
         if not got:
@@ -549,7 +573,7 @@ class Spider:
         except Exception:
             return None
         u = str(r.get('url') or '')
-        if not u.startswith('http'):
+        if not u.startswith('http') or not self._kf_ok(u):
             return None
         return {'url': u, 'headers': r.get('header') or {}, 'name': eps[k][0], 'flag': flag}
 
