@@ -13,6 +13,7 @@
       playerContent.header 为 dict · Python 层不调用 setCache/getCache
 生成: 2026-10-01 · 结构经真实站点逐页核对(首页/分类/筛选/详情/播放/搜索)
 """
+import threading
 import re
 import json
 import urllib.request
@@ -1619,13 +1620,31 @@ class Spider:
         for _j in _js:
             _j.daemon = True
             _j.start()
-        _dl = 4.0
+        _dl = 2.5
         for _j in _js:
             _left = _dl - (time.time() - _t0)
             if _left <= 0:
                 break
             _j.join(_left)
 
+        # 集名/集数一律取官方那条线（own_url 第一条）
+        _lbls = []
+        for _u in (own_url or []):
+            _segs = [x for x in str(_u).split('#') if x]
+            _lb = [(x.split('$')[0] if '$' in x else '') for x in _segs]
+            if len(_lb) > len(_lbls):
+                _lbls = _lb
+        if not _lbls:
+            _lbls = ['第%d集' % i for i in range(1, 41)]
+        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K']
+        _t = str(title).replace('|', ' ')
+        for _li, _nmx in enumerate(_canon):
+            if _nmx in play_from:
+                continue
+            play_from.append(_nmx)
+            play_url.append('#'.join(
+                '%s$XM|%d|%s|%d' % ((lb or ('第%d集' % (i + 1))), _li, _t, i + 1)
+                for i, lb in enumerate(_lbls)))
         for mn_name, mn_url in (_box.get('mn') or []):
             play_from.append(mn_name)
             play_url.append(mn_url)
