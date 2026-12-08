@@ -1248,7 +1248,7 @@ class Spider:
                         if eps:
                             got.append(('橘汁·%s' % f, '#'.join(eps)))
                 if got:
-                    return got
+                    return [('橘汁·自建4K', got[0][1])]
             return out
         except Exception:
             return []
@@ -1626,10 +1626,7 @@ class Spider:
                 for i, lb in enumerate(_lbls)))
         # 双星：夸克一条；双星取不到才退回花卷的站内线路
         _t = str(title).replace('|', ' ')
-        try:
-            _sxx = self._sx_lines(title)
-        except Exception:
-            _sxx = []
+        _sxx = []
         if _sxx:
             for _label, _idx, _cnt in _sxx:
                 play_from.append(_label)
