@@ -17,7 +17,7 @@ CH = [('2', '电视剧'), ('3', '电影'), ('1', '综艺'),
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '蓝光4K', '橘汁·自建4K', '花卷·夸克无限4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K', '花卷·夸克无限4K']
 _XV = {}
 
 
@@ -889,6 +889,104 @@ def _hy_play(name, ep):
             'header': {'User-Agent': 'okhttp/3.12.1'}}
 
 
+# ---------------- 河豚4K（河豚4K2 protobuf 协议）：详情页第 3 条「河豚·蓝光4K」 ----------------
+# 逻辑在 src/hetun4k.py，按需拉下来用；取不到片/取不到流就退片帝，不空线。
+_HT_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+           'gaijinxiang/wmz-five-src/main/src/hetun4k.py')
+_HT_OBJ = {'o': None}
+_HT_D = {}
+_HT_DOWN = [0.0]
+_HT_NOISE = re.compile(r"[\u300a\u300b()\uff08\uff09\\[\\]\u3010\u3011:\uff1a\u00b7,\uff0c\u3001!\uff01?\uff1f'\"\s]")
+
+
+def _ht_obj():
+    if _HT_OBJ['o'] is not None:
+        return _HT_OBJ['o'] or None
+    _HT_OBJ['o'] = False
+    try:
+        src = _xmf_get(_HT_URL)
+        ns = {'__name__': 'ht_emb'}
+        exec(compile(src, 'ht_emb.py', 'exec'), ns)
+        _HT_OBJ['o'] = ns['Hetun']()
+        return _HT_OBJ['o']
+    except Exception:
+        return None
+
+
+def _ht_norm(text):
+    return _HT_NOISE.sub('', str(text or '')).lower()
+
+
+def _ht_lines(name):
+    """河豚搜索 -> 取「蓝光4K」这条线路的剧集 [(集名, token)]。"""
+    if name in _HT_D:
+        return _HT_D[name] or None
+    if not name or time.time() < _HT_DOWN[0]:
+        return None
+    o = _ht_obj()
+    if not o:
+        return None
+    try:
+        hits = o.search(name) or []
+    except Exception:
+        _HT_DOWN[0] = time.time() + 600
+        _HT_D[name] = False
+        return None
+    target = _ht_norm(name)
+    vid, score0 = '', 0.0
+    for v, title in hits:
+        other = _ht_norm(title)
+        if not other:
+            continue
+        if other == target:
+            vid = str(v)
+            break
+        if target and (target in other or other in target):
+            hit = min(len(target), len(other)) / float(max(len(target), len(other)))
+            if hit >= 0.82 and hit > score0:
+                vid, score0 = str(v), hit
+    if not vid:
+        _HT_D[name] = False
+        return None
+    try:
+        lines = o.lines(vid) or []
+    except Exception:
+        _HT_D[name] = False
+        return None
+    pick = [kv for kv in lines if '4K' in str(kv[0]).upper() or '蓝光' in str(kv[0])]
+    seq = ([kv for kv in pick if '蓝光4K' in str(kv[0])] + pick) if pick else lines
+    if not seq:
+        _HT_D[name] = False
+        return None
+    flag, eps = seq[0]
+    eps = [e for e in eps if e and e[1]]
+    if not eps:
+        _HT_D[name] = False
+        return None
+    _HT_D[name] = (flag, eps)
+    while len(_HT_D) > 40:
+        _HT_D.pop(next(iter(_HT_D)), None)
+    return _HT_D[name]
+
+
+def _ht_play(name, ep):
+    got = _ht_lines(name)
+    if not got:
+        return None
+    flag, eps = got
+    k = min(max(int(ep), 1), len(eps)) - 1
+    o = _ht_obj()
+    if not o:
+        return None
+    try:
+        r = o.play(flag, eps[k][1])
+    except Exception:
+        return None
+    if not r or not str(r.get('url') or '').startswith('http'):
+        return None
+    return r
+
+
 def _xmf_resolve(nm, ep, li):
     code = str(li or '')
     if code in ('m0', 'm1'):
@@ -910,7 +1008,7 @@ def _xmf_resolve(nm, ep, li):
     chains = {
         0: ('mn0', 'pd', 'jz'),
         1: ('mn1', 'pd', 'jz'),
-        2: ('pd', 'jz', 'mn1'),
+        2: ('ht', 'pd', 'jz', 'mn1'),
         3: ('jz', 'pd', 'mn1'),
         4: ('sx', 'hj'),
     }
@@ -920,6 +1018,8 @@ def _xmf_resolve(nm, ep, li):
                 r = _mino_play(nm, ep, 0, idx=0)
             elif src == 'mn1':
                 r = _mino_play(nm, ep, 1, idx=1)
+            elif src == 'ht':
+                r = _ht_play(nm, ep)
             elif src == 'hy':
                 r = _hy_play(nm, ep)
             elif src == 'pd':

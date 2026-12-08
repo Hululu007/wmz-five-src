@@ -432,6 +432,107 @@ class Spider:
             eps.append('%s$PD|%s' % (t or '', val))
         return [('片帝·4K', '#'.join(eps))] if eps else []
 
+    _HT_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+               'gaijinxiang/wmz-five-src/main/src/hetun4k.py')
+
+    def _ht(self):
+        obj = getattr(self, '_ht_obj', None)
+        if obj is not None:
+            return obj or None
+        self._ht_obj = False
+        try:
+            src = None
+            try:
+                src = self.getCache('ht_src')
+            except Exception:
+                src = None
+            if not isinstance(src, str) or len(src) < 3000:
+                req = urllib.request.Request(self._HT_URL, headers={'User-Agent': self.ua})
+                src = urllib.request.urlopen(req, timeout=30).read().decode('utf-8', 'ignore')
+                try:
+                    self.setCache('ht_src', src)
+                except Exception:
+                    pass
+            ns = {'__name__': 'ht_emb'}
+            exec(compile(src, 'ht_emb.py', 'exec'), ns)
+            o = ns['Hetun']()
+            self._ht_obj = o
+            return o
+        except Exception:
+            return None
+
+    def _ht_pick(self, name):
+        """河豚搜索 -> 「蓝光4K」线路的剧集 [(集名, token)]"""
+        cache = getattr(self, '_ht_d', None)
+        if cache is None:
+            cache = self._ht_d = {}
+        if name in cache:
+            return cache[name] or None
+        o = self._ht()
+        if not o or not name:
+            return None
+        if time.time() < getattr(self, '_ht_down', 0):
+            return None
+        try:
+            hits = o.search(name) or []
+        except Exception:
+            self._ht_down = time.time() + 600
+            cache[name] = False
+            return None
+        noise = re.compile(r"[\u300a\u300b()\uff08\uff09\\[\\]\u3010\u3011:\uff1a\u00b7,\uff0c\u3001!\uff01?\uff1f'\"\s]")
+        target = noise.sub('', str(name)).lower()
+        vid, score0 = '', 0.0
+        for v, title in hits:
+            other = noise.sub('', str(title)).lower()
+            if not other:
+                continue
+            if other == target:
+                vid = str(v)
+                break
+            if target and (target in other or other in target):
+                hit = min(len(target), len(other)) / float(max(len(target), len(other)))
+                if hit >= 0.82 and hit > score0:
+                    vid, score0 = str(v), hit
+        if not vid:
+            cache[name] = False
+            return None
+        try:
+            lines = o.lines(vid) or []
+        except Exception:
+            cache[name] = False
+            return None
+        pick = [kv for kv in lines if '4K' in str(kv[0]).upper() or '蓝光' in str(kv[0])]
+        seq = ([kv for kv in pick if '蓝光4K' in str(kv[0])] + pick) if pick else lines
+        if not seq:
+            cache[name] = False
+            return None
+        flag, eps = seq[0]
+        eps = [e for e in eps if e and e[1]]
+        if not eps:
+            cache[name] = False
+            return None
+        cache[name] = (flag, eps)
+        while len(cache) > 40:
+            cache.pop(next(iter(cache)), None)
+        return cache[name]
+
+    def _ht_idx(self, name, ep):
+        got = self._ht_pick(name)
+        if not got:
+            return None
+        flag, eps = got
+        k = min(max(int(ep), 1), len(eps)) - 1
+        o = self._ht()
+        if not o:
+            return None
+        try:
+            r = o.play(flag, eps[k][1])
+        except Exception:
+            return None
+        if not r or not str(r.get('url') or '').startswith('http'):
+            return None
+        return r
+
     _HY_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
                'gaijinxiang/wmz-five-src/main/src/hy4k.py?v=4')
 
@@ -1334,7 +1435,7 @@ class Spider:
         except Exception:
             pass
         # 缺哪条就补占位线，播放时按「自己的源优先、其余源兜底」解析，避免某站缺片直接空线
-        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '蓝光4K', '橘汁·自建4K']
+        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K']
         _lbls = []
         for _u in play_url:
             _segs = [x for x in str(_u).split('#') if x]
@@ -1521,6 +1622,13 @@ class Spider:
             ep = int(ep)
         except Exception:
             ep = 1
+        if str(li) == '2':
+            try:
+                _r = self._ht_idx(nm, ep)
+                if _r:
+                    return _r
+            except Exception:
+                pass
         if str(li) == '4':
             try:
                 _r = self._sx_idx(nm, ep)
