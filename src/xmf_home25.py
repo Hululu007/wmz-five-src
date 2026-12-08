@@ -1066,8 +1066,12 @@ class Spider:
 
     _MO_H264 = {}
 
+    _MO_ALLO_HEVC = True   # 用户设备支持 H.265 硬解，木偶原片直出
+
     def _mo_h264(self, url, header):
-        """读前 8KB 判断容器里的视频编码：HEVC/H.265 多数盒子解不了，直接判死换线"""
+        """读前 8KB 判断编码；设备支持 H.265 时恒真，不再降级"""
+        if self._MO_ALLO_HEVC:
+            return True
         u = str(url or '')
         if not u.startswith('http'):
             return False
