@@ -785,7 +785,7 @@ def _mo_play(nm, ep, code):
 # 华谊是 app 专用 protobuf 接口（RSA 握手 + AES 签名），逻辑全在 src/hy4k.py，
 # 这里按需拉下来挂进详情页；取不到就自动退回片帝，不空线。
 _HY_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/hy4k.py?v=2')
+           'gaijinxiang/wmz-five-src/main/src/hy4k.py?v=3')
 _HY_OBJ = {'o': None}
 _HY_D = {}
 _HY_DOWN = [0.0]
@@ -878,7 +878,7 @@ def _hy_play(name, ep):
     if not o or not path:
         return None
     try:
-        url = o.play(src, path)
+        url = o.play_ok(src, path)   # 直链 + 试流，拉不动就当这条线空
     except Exception:
         return None
     url = str(url or '')

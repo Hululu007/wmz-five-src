@@ -504,13 +504,50 @@ class Hy(object):
             return self._play_once(source, path)
 
     def play_ok(self, source, path):
+        """拿到直链后当场试流：m3u8 连第一个分片一起验，拉不动就当这条线不可用。"""
         try:
             url = str(self.play(source, path) or "")
         except Exception:
             return ""
         if not url.startswith("http") or "***" in url:
             return ""
-        return url
+        return url if self.probe(url) else ""
+
+    def probe(self, url, depth=0):
+        """m3u8 取首片验证；直链看首字节。返回是否能真的拉出数据。"""
+        try:
+            req = urllib.request.Request(url, headers={
+                "User-Agent": UA, "Accept": "*/*",
+                "Range": "bytes=0-2047", "Connection": "close"})
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(req, timeout=10) as resp:
+                if resp.status not in (200, 206, 301, 302):
+                    return False
+                data = resp.read(2048)
+        except Exception:
+            return False
+        if not data:
+            return False
+        low = data[:400].lstrip()
+        if low.startswith(b"#EXTM3U"):
+            if depth >= 1:
+                return True
+            seg = b""
+            for line in data.split(b"\n")[1:]:
+                line = line.strip()
+                if line and not line.startswith(b"#"):
+                    seg = line
+                    break
+            if not seg:
+                return True
+            base = url.split("?")[0].rsplit("/", 1)[0]
+            seg_url = seg.decode("utf-8", "replace")
+            if not seg_url.startswith("http"):
+                seg_url = base + "/" + seg_url
+            return self.probe(seg_url, depth + 1)
+        if low.startswith(b"<") or low.startswith(b"{"):
+            return False
+        return len(data) >= 32
 
     def pick(self, lines, probe=4):
         """从详情线路里挑一条真能播的：只认 4K/蓝光/HDR 那几条，先拿第一集试流；

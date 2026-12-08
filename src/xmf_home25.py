@@ -433,7 +433,7 @@ class Spider:
         return [('片帝·4K', '#'.join(eps))] if eps else []
 
     _HY_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-               'gaijinxiang/wmz-five-src/main/src/hy4k.py?v=2')
+               'gaijinxiang/wmz-five-src/main/src/hy4k.py?v=3')
 
     def _hy(self):
         obj = getattr(self, '_hy_obj', None)
@@ -443,14 +443,14 @@ class Spider:
         try:
             src = None
             try:
-                src = self.getCache('hy_src2')
+                src = self.getCache('hy_src3')
             except Exception:
                 src = None
             if not isinstance(src, str) or len(src) < 3000:
                 req = urllib.request.Request(self._HY_URL, headers={'User-Agent': self.ua})
                 src = urllib.request.urlopen(req, timeout=30).read().decode('utf-8', 'ignore')
                 try:
-                    self.setCache('hy_src2', src)
+                    self.setCache('hy_src3', src)
                 except Exception:
                     pass
             ns = {'__name__': 'hy_emb'}
@@ -524,7 +524,7 @@ class Spider:
         if not o or not path:
             return None
         try:
-            url = o.play(src, path)
+            url = o.play_ok(src, path)
         except Exception:
             return None
         url = str(url or '')
