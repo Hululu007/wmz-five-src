@@ -1378,33 +1378,81 @@ def _jz_lines(name):
         return None
     try:
         r = o.searchContent(name, False, '1') or {}
-        best = None
-        for it in (r.get('list') or [])[:6]:
-            if str(it.get('vod_name') or '').strip() == name:
-                best = it
-                break
-        if best is None and (r.get('list') or []):
-            best = r['list'][0]
-        if not best:
-            return None
-        d = (o.detailContent([best.get('vod_id')]) or {}).get('list') or [{}]
-        v = d[0]
-        froms = (v.get('vod_play_from') or '').split('$$$')
-        urls = (v.get('vod_play_url') or '').split('$$$')
-        out = [(f, u) for f, u in zip(froms, urls) if f and u]
-        if out:
-            _JZ_D[name] = out
-        return out or None
+        cands, soft = [], []
+        for it in (r.get('list') or [])[:10]:
+            nm = str(it.get('vod_name') or '').strip()
+            if nm == name:
+                cands.append(it)
+            elif nm.startswith(name) and len(nm) - len(name) <= 4:
+                soft.append(it)
+        for it in (cands + soft)[:6]:
+            try:
+                d = (o.detailContent([it.get('vod_id')]) or {}).get('list') or [{}]
+                v = d[0]
+            except Exception:
+                continue
+            froms = (v.get('vod_play_from') or '').split('$$$')
+            urls = (v.get('vod_play_url') or '').split('$$$')
+            out = [(f, u) for f, u in zip(froms, urls) if f and u]
+            if not out:
+                continue
+            if any('4K' in f.upper() for f, _u in out):
+                _JZ_D[name] = out
+                return out
+            if not soft and it in cands:
+                continue
+        # 一条 4K 都没有：退而取同名第一条，链上还有片帝兜底
+        for it in (cands + soft)[:3]:
+            try:
+                d = (o.detailContent([it.get('vod_id')]) or {}).get('list') or [{}]
+                v = d[0]
+            except Exception:
+                continue
+            froms = (v.get('vod_play_from') or '').split('$$$')
+            urls = (v.get('vod_play_url') or '').split('$$$')
+            out = [(f, u) for f, u in zip(froms, urls) if f and u]
+            if out:
+                _JZ_D[name] = out
+                return out
+        return None
     except Exception:
         return None
 
 
-def _jz_play(name, ep, pref='自建4K-3'):
+_JZ_LIVE = {}
+
+
+def _jz_ok(url):
+    """橘子4K 播链探活：m3u8 要能读到 3840/2160p，mp4 要拉到 ftyp；否则换下一条，不转圈"""
+    u = str(url or '')
+    if not u.startswith('http'):
+        return False
+    if u in _JZ_LIVE:
+        return _JZ_LIVE[u]
+    ok = False
+    try:
+        req = urllib.request.Request(u, headers={'User-Agent': 'okhttp/3.12.0', 'Range': 'bytes=0-4095'})
+        with urllib.request.urlopen(req, timeout=14) as r:
+            head = r.read(4096) or b''
+        if head.startswith(b'#EXTM3U'):
+            txt = head.decode('utf-8', 'ignore')
+            ok = bool(re.search(r'RESOLUTION=\d+x(2[1-9]\d\d|[3-9]\d\d\d)|3840x2160|2160p', txt, re.I))
+        else:
+            ok = head[4:8] == b'ftyp'
+    except Exception:
+        ok = False
+    if len(_JZ_LIVE) > 200:
+        _JZ_LIVE.clear()
+    _JZ_LIVE[u] = ok
+    return ok
+
+
+def _jz_play(name, ep, pref='自建4K-4'):
     lines = _jz_lines(name)
     if not lines:
         return None
     order = []
-    for want in (pref, '自建4K-3', '自建4K-4', '自建4K'):
+    for want in (pref, '自建4K-4', '自建4K-3', '自建4K-2', '自建4K'):
         for f, u in lines:
             if f == want and (f, u) not in order:
                 order.append((f, u))
@@ -1421,7 +1469,8 @@ def _jz_play(name, ep, pref='自建4K-3'):
         try:
             r = o.playerContent(f, seg, None) or {}
             url = str(r.get('url') or '')
-            if url.startswith('http') and len(url) > 25 and 'iqiyi.com' not in url:
+            if url.startswith('http') and len(url) > 25 and 'iqiyi.com' not in url \
+                    and (f == '自建4K-4' or _jz_ok(url)):
                 r.setdefault('parse', 0)
                 r.setdefault('jx', 0)
                 return r
@@ -2290,7 +2339,7 @@ def _xmf_resolve(nm, ep, li):
             elif src == 'pd':
                 r = _pd_play(nm, ep)
             elif src == 'jz':
-                r = _jz_play(nm, ep, '自建4K-3')
+                r = _jz_play(nm, ep)
             elif src == 'sx':
                 r = _sx_play(nm, ep)
             else:

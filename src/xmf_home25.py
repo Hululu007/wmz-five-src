@@ -1172,7 +1172,7 @@ class Spider:
         return None
 
     def _jz_pack(self, name):
-        """返回 [(显示线路名, 每集 id 串)]，两条橘汁 4K 线路"""
+        """橘子 4K：优先「自建4K-4」(实测 3840x2160)，再 4K-3/4K-2，多条线路一起挂"""
         o = self._jz()
         if not o or not name:
             return []
@@ -1186,42 +1186,51 @@ class Spider:
                 return re.sub(r'[\s·\-—:：]', '', t).lower()
 
             key = _kk(name)
-            best = None
+            order = []
             for it in cands[:10]:
                 if _kk(it.get('vod_name')) == key:
-                    best = it
-                    break
-            if best is None and key:
-                for it in cands[:10]:
+                    order.insert(0, it)
+                elif key and len(order) < 4:
                     a = _kk(it.get('vod_name'))
                     if a and (key in a or a in key):
-                        best = it
-                        break
-            if best is None and cands:
-                best = cands[0]
-            if not best:
-                return []
-            d = o.detailContent([best.get('vod_id')]) or {}
-            v = (d.get('list') or [None])[0]
-            if not v:
-                return []
-            fs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
-            us = (v.get('vod_play_url') or '').split('$$$')
-            mp = {}
-            for f, u in zip(fs, us):
-                mp[f] = u
+                        order.append(it)
+            if not order and cands:
+                order = cands[:3]
             out = []
-            for src, show in (('自建4K-3', '橘汁·自建4K'),):
-                u = mp.get(src)
-                if not u:
+            for it in order[:4]:
+                try:
+                    d = o.detailContent([it.get('vod_id')]) or {}
+                    v = (d.get('list') or [None])[0]
+                except Exception:
                     continue
-                eps = []
-                for seg in [x for x in u.split('#') if x]:
-                    t = seg.split('$')[0] if '$' in seg else ''
-                    val = seg.split('$', 1)[-1]
-                    eps.append('%s$JZ|%s|%s' % (t or '', src, val))
-                if eps:
-                    out.append((show, '#'.join(eps)))
+                if not v:
+                    continue
+                fs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
+                us = (v.get('vod_play_url') or '').split('$$$')
+                mp = dict(zip(fs, us))
+                got = []
+                for src in ('自建4K-4', '自建4K-3', '自建4K-2', '自建4K'):
+                    u = mp.get(src)
+                    if not u:
+                        continue
+                    eps = []
+                    for seg in [x for x in u.split('#') if x]:
+                        t = seg.split('$')[0] if '$' in seg else ''
+                        val = seg.split('$', 1)[-1]
+                        eps.append('%s$JZ|%s|%s' % (t or '', src, val))
+                    if eps:
+                        got.append(('%s·%s' % ('橘汁', src.replace('自建', '')), '#'.join(eps)))
+                for f, u in zip(fs, us):
+                    if '4K' in f.upper() and f not in ('自建4K-4', '自建4K-3', '自建4K-2', '自建4K') and u:
+                        eps = []
+                        for seg in [x for x in u.split('#') if x]:
+                            t = seg.split('$')[0] if '$' in seg else ''
+                            val = seg.split('$', 1)[-1]
+                            eps.append('%s$JZ|%s|%s' % (t or '', f, val))
+                        if eps:
+                            got.append(('橘汁·%s' % f, '#'.join(eps)))
+                if got:
+                    return got
             return out
         except Exception:
             return []
