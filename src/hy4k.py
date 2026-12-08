@@ -513,55 +513,76 @@ class Hy(object):
             return ""
         return url if self.probe(url) else ""
 
-    def probe(self, url, depth=0):
-        """m3u8 取首片验证；直链看首字节。返回是否能真的拉出数据。"""
+    def _fetch(self, url, ranged=True, timeout=10):
+        head = {"User-Agent": UA, "Accept": "*/*", "Connection": "close"}
+        if ranged:
+            head["Range"] = "bytes=0-2047"
+        req = urllib.request.Request(url, headers=head)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as resp:
+            return resp.read(65536 if not ranged else 2048)
+
+    def _abs(self, base, uri):
+        uri = str(uri or "").strip()
+        if uri.startswith("http"):
+            return uri
+        root = base.split("?")[0]
+        if uri.startswith("/"):
+            parts = root.split("/")
+            return "/".join(parts[:3]) + uri
+        return root.rsplit("/", 1)[0] + "/" + uri
+
+    def probe(self, url):
+        """真试流：直链看首字节；m3u8 看清单 + 首/中/尾分片 + 加密 key 是否可取。"""
+        if not str(url or "").startswith("http"):
+            return False
         try:
-            req = urllib.request.Request(url, headers={
-                "User-Agent": UA, "Accept": "*/*",
-                "Range": "bytes=0-2047", "Connection": "close"})
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(req, timeout=10) as resp:
-                if resp.status not in (200, 206, 301, 302):
-                    return False
-                data = resp.read(2048)
+            head = self._fetch(url, ranged=True)
         except Exception:
             return False
-        if not data:
+        if not head:
             return False
-        low = data[:400].lstrip()
+        low = head[:400].lstrip()
         if low.startswith(b"#EXTM3U"):
-            if depth >= 1:
-                return True
-            seg = b""
-            for line in data.split(b"\n")[1:]:
+            try:
+                text = self._fetch(url, ranged=False).decode("utf-8", "replace")
+            except Exception:
+                return False
+            keys, segs = [], []
+            for line in text.split("\n"):
                 line = line.strip()
-                if line and not line.startswith(b"#"):
-                    seg = line
-                    break
-            if not seg:
-                return True
-            base = url.split("?")[0].rsplit("/", 1)[0]
-            seg_url = seg.decode("utf-8", "replace")
-            if not seg_url.startswith("http"):
-                seg_url = base + "/" + seg_url
-            return self.probe(seg_url, depth + 1)
+                if not line:
+                    continue
+                if line.startswith("#EXT-X-KEY"):
+                    m = re.search(r'URI="([^"]+)"', line)
+                    if m:
+                        keys.append(self._abs(url, m.group(1)))
+                    elif "NONE" not in line.upper():
+                        return False
+                elif not line.startswith("#"):
+                    segs.append(self._abs(url, line))
+            if not segs:
+                return False
+            if len(segs) < 2:
+                return False
+            for key in keys[:1]:
+                try:
+                    blob = self._fetch(key, ranged=False, timeout=8)
+                except Exception:
+                    return False
+                if len(blob) < 8:
+                    return False
+            picks = [segs[0], segs[len(segs) // 2], segs[-1]]
+            for seg in picks:
+                try:
+                    if len(self._fetch(seg, ranged=True, timeout=8)) < 64:
+                        return False
+                except Exception:
+                    return False
+            return True
         if low.startswith(b"<") or low.startswith(b"{"):
             return False
-        return len(data) >= 32
-
-    def pick(self, lines, probe=4):
-        """从详情线路里挑一条真能播的：只认 4K/蓝光/HDR 那几条，先拿第一集试流；
-        4K/蓝光全都拉不出流就返回 None，让详情页退回片帝，绝不用 1080 冒充 4K。"""
-        cands = sorted(list(lines or []), key=lambda kv: _rank(kv[0]))
-        top = [kv for kv in cands if _rank(kv[0]) <= 30]
-        pool = top or cands
-        for label, eps in pool[:probe]:
-            eps = [e for e in eps if e and e[1]]
-            if not eps:
-                continue
-            if self.play_ok(eps[0][2], eps[0][1]):
-                return (label, eps)
-        return None
+        return len(head) >= 32
 
     def _play_once(self, source, path):
         top = self.proto("/api/proto/v5/videoUsableUrl",

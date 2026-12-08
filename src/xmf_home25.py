@@ -433,7 +433,7 @@ class Spider:
         return [('片帝·4K', '#'.join(eps))] if eps else []
 
     _HY_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-               'gaijinxiang/wmz-five-src/main/src/hy4k.py?v=3')
+               'gaijinxiang/wmz-five-src/main/src/hy4k.py?v=4')
 
     def _hy(self):
         obj = getattr(self, '_hy_obj', None)
@@ -443,14 +443,14 @@ class Spider:
         try:
             src = None
             try:
-                src = self.getCache('hy_src3')
+                src = self.getCache('hy_src4')
             except Exception:
                 src = None
             if not isinstance(src, str) or len(src) < 3000:
                 req = urllib.request.Request(self._HY_URL, headers={'User-Agent': self.ua})
                 src = urllib.request.urlopen(req, timeout=30).read().decode('utf-8', 'ignore')
                 try:
-                    self.setCache('hy_src3', src)
+                    self.setCache('hy_src4', src)
                 except Exception:
                     pass
             ns = {'__name__': 'hy_emb'}
@@ -493,6 +493,7 @@ class Spider:
                 if hit >= 0.82 and hit > score0:
                     vid, score0 = str(v), hit
         if not vid:
+            cache[name] = False
             return None
         try:
             lines = o.lines(vid) or []
@@ -505,6 +506,7 @@ class Spider:
         except Exception:
             seg = None
         if not seg:
+            cache[name] = False
             return None
         eps = [e for e in seg[1] if e[1]]
         if not eps:
@@ -1341,9 +1343,15 @@ class Spider:
                 _lbls = _lb
         if not _lbls:
             _lbls = ['第%d集' % i for i in range(1, 41)]
+        try:
+            _hyok = True if self._hy_pick(title) else False
+        except Exception:
+            _hyok = False
         for _li, _nmx in enumerate(_canon):
             if _nmx in play_from:
                 continue
+            if _nmx == '华谊·蓝光4K' and not _hyok:
+                _nmx = '片帝·4K'
             _t = str(title).replace('|', ' ')
             play_from.append(_nmx)
             play_url.append('#'.join(
@@ -1387,6 +1395,8 @@ class Spider:
                 '第%d集$XM|%s|%s|%d' % (k, _code, _t, k) for k in range(1, _cnt + 1)))
         # 线序对齐四平台：全网 / 小酷 / 片帝 / 橘汁 / 花卷(可能多条)
         _order = {n: i for i, n in enumerate(_canon)}
+        if not _hyok:
+            _order['片帝·4K'] = 2.0
         _def_order = lambda n: (_order[n] if n in _order else
                                 (4.5 if (str(n).startswith('花卷·') or str(n).startswith('双星·')) else (5.0 if '木偶·夸克' in str(n) else (5.2 if '木偶·UC' in str(n) else 99.0))))
         if play_from:

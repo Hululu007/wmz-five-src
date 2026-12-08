@@ -2909,7 +2909,7 @@ def _mo_play(nm, ep, code):
 # 华谊是 app 专用 protobuf 接口（RSA 握手 + AES 签名），逻辑全在 src/hy4k.py，
 # 这里按需拉下来挂进详情页；取不到就自动退回片帝，不空线。
 _HY_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/hy4k.py?v=3')
+           'gaijinxiang/wmz-five-src/main/src/hy4k.py?v=4')
 _HY_OBJ = {'o': None}
 _HY_D = {}
 _HY_DOWN = [0.0]
@@ -2965,7 +2965,7 @@ def _hy_vid(name):
 def _hy_lines(name):
     """华谊搜索结果 -> (线路名, [(集名, path, src)])，优先 4K/蓝光那条。"""
     if name in _HY_D:
-        return _HY_D[name]
+        return _HY_D[name] or None
     vid = _hy_vid(name)
     if not vid:
         return None
@@ -2981,6 +2981,7 @@ def _hy_lines(name):
     except Exception:
         seg = None
     if not seg:
+        _HY_D[name] = False
         return None
     eps = [e for e in seg[1] if e[1]]
     if not eps:
@@ -3095,8 +3096,16 @@ def _xmf_patch_detail(self, ids):
         if nm and eps:
             parts = []
             _names = []
+            _hyok = None
+            try:
+                _hyok = True if _hy_lines(nm) else False
+            except Exception:
+                _hyok = False
             for li in range(len(_XMF_LINES) - 1):
-                _names.append(_XMF_LINES[li])
+                if li == 2:
+                    _names.append(_XMF_LINES[li] if _hyok else '片帝·4K')
+                else:
+                    _names.append(_XMF_LINES[li])
                 parts.append('#'.join(
                     '%s$XMF|%s|%d|%d' % (t, nm, k + 1, li)
                     for k, t in enumerate(eps)))
