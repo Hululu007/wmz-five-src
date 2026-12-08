@@ -2887,6 +2887,120 @@ def _hj_play(nm, ep):
 
 
 
+_SX_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+           'gaijinxiang/wmz-five-src/main/src/webshare_sx.py')
+_SX_OBJ = {'o': None}
+_SX_D = {}
+
+
+def _sx_obj():
+    if _SX_OBJ['o'] is not None:
+        return _SX_OBJ['o'] or None
+    _SX_OBJ['o'] = False
+    try:
+        src = _xmf_get(_SX_URL)
+        ns = {'__name__': 'sx_emb'}
+        exec(compile(src, 'sx_emb.py', 'exec'), ns)
+        o = ns['Spider']()
+        try:
+            o.init('')
+        except Exception:
+            pass
+        _SX_OBJ['o'] = o
+        return o
+    except Exception:
+        return None
+
+
+def _sx_det(nm):
+    """双星详情（按片名缓存 180s）：(对象, 线路名, 选集串)"""
+    now = time.time()
+    c = _SX_D.get(nm)
+    if c and now - c[0] < 180:
+        return c[1], c[2], c[3]
+    o = _sx_obj()
+    if not o:
+        return None, [], []
+    try:
+        r = o.searchContent(nm, False, '1') or {}
+    except Exception:
+        return None, [], []
+    lst = r.get('list') or []
+    if not lst:
+        _SX_D[nm] = (now, None, [], [])
+        return None, [], []
+    key = re.sub(r'\s+', '', nm)
+    it = None
+    for x in lst[:6]:
+        if re.sub(r'\s+', '', str(x.get('vod_name') or '')) == key:
+            it = x
+            break
+    if it is None:
+        it = lst[0]
+    try:
+        d = o.detailContent([it['vod_id']]) or {}
+        v = (d.get('list') or [None])[0]
+    except Exception:
+        v = None
+    if not v:
+        _SX_D[nm] = (now, None, [], [])
+        return None, [], []
+    frs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
+    urs = (v.get('vod_play_url') or '').split('$$$')
+    if len(_SX_D) > 40:
+        _SX_D.clear()
+    _SX_D[nm] = (now, o, frs, urs)
+    return o, frs, urs
+
+
+def _sx_line_list(nm):
+    """双星：[(显示名, 线路下标, 集数)]，目前只有夸克一条"""
+    o, frs, urs = _sx_det(nm)
+    out = []
+    for i, (f, u) in enumerate(zip(frs, urs)):
+        n = len([x for x in str(u).split('#') if x])
+        if n:
+            out.append(('双星·夸克4K(%d集)' % n, i, n))
+    return out
+
+
+def _sx_play_idx(nm, ep, idx=None):
+    o, frs, urs = _sx_det(nm)
+    if not frs:
+        return None
+    cand = []
+    if idx is not None and 0 <= idx < len(frs):
+        cand = [(frs[idx], urs[idx] if idx < len(urs) else '')]
+    if not cand:
+        best = None
+        for f, u in zip(frs, urs):
+            n = len([x for x in str(u).split('#') if x])
+            if n and (best is None or n > best[0]):
+                best = (n, f, u)
+        if not best:
+            return None
+        cand = [(best[1], best[2])]
+    for f, u in cand:
+        segs = [x for x in str(u).split('#') if x]
+        if not segs:
+            continue
+        k = min(max(int(ep), 1), len(segs)) - 1
+        seg = segs[k].split('$', 1)[-1]
+        try:
+            res = o.playerContent(f, seg, None) or {}
+        except Exception:
+            continue
+        if str(res.get('url') or '').startswith('http'):
+            res.setdefault('parse', 0)
+            res.setdefault('jx', 0)
+            return res
+    return None
+
+
+def _sx_play(nm, ep):
+    return _sx_play_idx(nm, ep, None)
+
+
 _MO_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
            'gaijinxiang/wmz-five-src/main/src/muou_pan.py')
 _MO_OBJ = {'o': None}
@@ -3046,7 +3160,7 @@ def _xmf_resolve(nm, ep, li):
         1: ('mn1', 'pd', 'jz'),
         2: ('pd', 'jz', 'mn1'),
         3: ('jz', 'pd', 'mn1'),
-        4: ('hj',),
+        4: ('sx', 'hj'),
     }
     for src in chains.get(li, ('pd', 'jz', 'hj', 'mn1')):
         try:
@@ -3058,6 +3172,8 @@ def _xmf_resolve(nm, ep, li):
                 r = _pd_play(nm, ep)
             elif src == 'jz':
                 r = _jz_play(nm, ep, '自建4K-3')
+            elif src == 'sx':
+                r = _sx_play(nm, ep)
             else:
                 r = _hj_play(nm, ep)
             if r and str(r.get('url') or '').startswith('http'):
@@ -3106,12 +3222,24 @@ def _xmf_patch_detail(self, ids):
                 parts.append('#'.join(
                     '%s$XMF|%s|%d|%d' % (t, nm, k + 1, li)
                     for k, t in enumerate(eps)))
-            _hjx = []
+            _sxx = []
             try:
-                _hjx = _hj_line_list(nm)
+                _sxx = _sx_line_list(nm)
             except Exception:
-                _hjx = []
-            if _hjx:
+                _sxx = []
+            _hjx = []
+            if not _sxx:
+                try:
+                    _hjx = _hj_line_list(nm)
+                except Exception:
+                    _hjx = []
+            if _sxx:
+                for label, idx, cnt in _sxx:
+                    _names.append(label)
+                    parts.append('#'.join(
+                        '第%d集$XMF|%s|%d|4' % (k + 1, nm, k + 1)
+                        for k in range(cnt)))
+            elif _hjx:
                 for label, idx, cnt in _hjx:
                     _names.append(label)
                     parts.append('#'.join(

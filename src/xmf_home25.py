@@ -711,6 +711,112 @@ class Spider:
                 return res
         return None
 
+    _SX_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+               'gaijinxiang/wmz-five-src/main/src/webshare_sx.py')
+
+    def _sx(self):
+        obj = getattr(self, '_sx_obj', None)
+        if obj is not None:
+            return obj or None
+        self._sx_obj = False
+        try:
+            src = None
+            try:
+                src = self.getCache('sx_src')
+            except Exception:
+                src = None
+            if not isinstance(src, str) or len(src) < 2000:
+                req = urllib.request.Request(self._SX_URL, headers={'User-Agent': self.ua})
+                src = urllib.request.urlopen(req, timeout=30).read().decode('utf-8', 'ignore')
+                try:
+                    self.setCache('sx_src', src)
+                except Exception:
+                    pass
+            ns = {'__name__': 'sx_emb'}
+            exec(compile(src, 'sx_emb.py', 'exec'), ns)
+            o = ns['Spider']()
+            try:
+                o.init('')
+            except Exception:
+                pass
+            self._sx_obj = o
+            return o
+        except Exception:
+            return None
+
+    _SX_CACHE = {}
+
+    def _sx_det(self, name):
+        key = str(name)
+        c = self._SX_CACHE.get(key)
+        if c and time.time() - c[0] < 180:
+            return c[1], c[2], c[3]
+        o = self._sx()
+        if not o:
+            return None, [], []
+        try:
+            r = o.searchContent(str(name), False, '1') or {}
+        except Exception:
+            return None, [], []
+        lst = r.get('list') or []
+        if not lst:
+            self._SX_CACHE[key] = (time.time(), None, [], [])
+            return None, [], []
+        kk = re.sub(r'[\s·\-—:：]', '', str(name)).lower()
+        it = None
+        for x in lst[:6]:
+            if re.sub(r'[\s·\-—:：]', '', str(x.get('vod_name') or '')).lower() == kk:
+                it = x
+                break
+        if it is None:
+            it = lst[0]
+        try:
+            v = (o.detailContent([it['vod_id']]) or {}).get('list', [{}])[0]
+        except Exception:
+            v = None
+        if not v:
+            self._SX_CACHE[key] = (time.time(), None, [], [])
+            return None, [], []
+        frs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
+        urs = (v.get('vod_play_url') or '').split('$$$')
+        if len(self._SX_CACHE) > 40:
+            self._SX_CACHE.clear()
+        self._SX_CACHE[key] = (time.time(), o, frs, urs)
+        return o, frs, urs
+
+    def _sx_lines(self, name):
+        o, frs, urs = self._sx_det(name)
+        out = []
+        for i, (f, u) in enumerate(zip(frs, urs)):
+            n = len([x for x in str(u).split('#') if x])
+            if n:
+                out.append(('双星·夸克4K(%d集)' % n, i, n))
+        return out
+
+    def _sx_idx(self, name, ep):
+        o, frs, urs = self._sx_det(name)
+        if not frs:
+            return None
+        best = None
+        for f, u in zip(frs, urs):
+            segs = [x for x in str(u).split('#') if x]
+            if segs and (best is None or len(segs) > len(best[0])):
+                best = (segs, f)
+        if not best:
+            return None
+        segs, f = best
+        k = min(max(int(ep), 1), len(segs)) - 1
+        seg = segs[k].split('$', 1)[-1]
+        try:
+            res = o.playerContent(f, seg, None) or {}
+        except Exception:
+            return None
+        if str(res.get('url') or '').startswith('http'):
+            res.setdefault('parse', 0)
+            res.setdefault('jx', 0)
+            return res
+        return None
+
     def _jz_pack(self, name):
         """返回 [(显示线路名, 每集 id 串)]，两条橘汁 4K 线路"""
         o = self._jz()
@@ -1137,13 +1243,24 @@ class Spider:
             play_url.append('#'.join(
                 '%s$XM|%d|%s|%d' % ((lb or ('第%d集' % (i + 1))), _li, _t, i + 1)
                 for i, lb in enumerate(_lbls)))
-        # 花卷：把站内该片的全部线路逐条导出（夸克无限#1 / #2 …），每条只走花卷自家源
+        # 双星：夸克一条；双星取不到才退回花卷的站内线路
         _t = str(title).replace('|', ' ')
         try:
-            _hjx = self._hj_lines(title)
+            _sxx = self._sx_lines(title)
+        except Exception:
+            _sxx = []
+        if _sxx:
+            for _label, _idx, _cnt in _sxx:
+                play_from.append(_label)
+                play_url.append('#'.join(
+                    '第%d集$XM|4|%s|%d' % (k, _t, k) for k in range(1, _cnt + 1)))
+        try:
+            _hjx = [] if _sxx else self._hj_lines(title)
         except Exception:
             _hjx = []
-        if _hjx:
+        if _sxx:
+            pass
+        elif _hjx:
             for _label, _idx, _cnt in _hjx:
                 play_from.append(_label)
                 play_url.append('#'.join(
@@ -1165,7 +1282,7 @@ class Spider:
         # 线序对齐四平台：全网 / 小酷 / 片帝 / 橘汁 / 花卷(可能多条)
         _order = {n: i for i, n in enumerate(_canon)}
         _def_order = lambda n: (_order[n] if n in _order else
-                                (4.5 if str(n).startswith('花卷·') else (5.0 if '木偶·夸克' in str(n) else (5.2 if '木偶·UC' in str(n) else 99.0))))
+                                (4.5 if (str(n).startswith('花卷·') or str(n).startswith('双星·')) else (5.0 if '木偶·夸克' in str(n) else (5.2 if '木偶·UC' in str(n) else 99.0))))
         if play_from:
             _pairs = sorted(zip(play_from, play_url), key=lambda p: _def_order(p[0]))
             play_from = [p[0] for p in _pairs]
@@ -1296,6 +1413,13 @@ class Spider:
             ep = int(ep)
         except Exception:
             ep = 1
+        if str(li) == '4':
+            try:
+                _r = self._sx_idx(nm, ep)
+                if _r:
+                    return _r
+            except Exception:
+                pass
         try:
             mn = self._mn_pack(nm) or []
         except Exception:
