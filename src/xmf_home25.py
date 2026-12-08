@@ -1634,7 +1634,8 @@ class Spider:
             for _label, _idx, _cnt in _sxx:
                 play_from.append(_label)
                 play_url.append('#'.join(
-                    '第%d集$XM|4|%s|%d' % (k, _t, k) for k in range(1, _cnt + 1)))
+                    '%s$XM|4|%s|%d' % ((lb or ('第%d集' % (k + 1))), _t, k + 1)
+                    for k, lb in enumerate(_lbls)))
         try:
             _hjx = self._hj_lines(title)
         except Exception:
@@ -1643,7 +1644,8 @@ class Spider:
             for _label, _idx, _cnt in _hjx:
                 play_from.append(_label)
                 play_url.append('#'.join(
-                    '第%d集$XM|h%d|%s|%d' % (k, _idx, _t, k) for k in range(1, _cnt + 1)))
+                    '%s$XM|h%d|%s|%d' % ((lb or ('第%d集' % (k + 1))), _idx, _t, k + 1)
+                    for k, lb in enumerate(_lbls)))
         else:
             play_from.append('花卷·夸克无限4K')
             play_url.append('#'.join(
@@ -1657,7 +1659,8 @@ class Spider:
         for _label, _code, _cnt in _mox:
             play_from.append(_label)
             play_url.append('#'.join(
-                '第%d集$XM|%s|%s|%d' % (k, _code, _t, k) for k in range(1, _cnt + 1)))
+                '%s$XM|%s|%s|%d' % ((lb or ('第%d集' % (k + 1))), _code, _t, k + 1)
+                for k, lb in enumerate(_lbls)))
         # 线序对齐四平台：全网 / 小酷 / 片帝 / 橘汁 / 花卷(可能多条)
         _order = {n: i for i, n in enumerate(_canon)}
         _def_order = lambda n: (_order[n] if n in _order else
