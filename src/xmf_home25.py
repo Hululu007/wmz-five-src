@@ -934,7 +934,17 @@ class Spider:
                 res = o.playerContent(f, seg, None) or {}
             except Exception:
                 continue
-            if str(res.get('url') or '').startswith('http'):
+            u = str(res.get('url') or '')
+            if u.startswith('http://127.0.0.1') or u.startswith('http://localhost'):
+                try:
+                    o.accel_on = False
+                    res2 = o.playerContent(f, seg, None) or {}
+                    if str(res2.get('url') or '').startswith('http') and '127.0.0.1' not in str(res2.get('url')):
+                        res = res2
+                        u = str(res.get('url'))
+                except Exception:
+                    pass
+            if u.startswith('http'):
                 res.setdefault('parse', 0)
                 res.setdefault('jx', 0)
                 return res
@@ -966,6 +976,10 @@ class Spider:
             o = ns['Spider']()
             try:
                 o.init('')
+            except Exception:
+                pass
+            try:
+                o.accel_on = False   # 不用本地 127.0.0.1 代理：直接给网盘官方直链，壳里能播
             except Exception:
                 pass
             self._mo_obj = o
