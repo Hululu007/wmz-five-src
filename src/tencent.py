@@ -2070,8 +2070,8 @@ def _ht_lines(name):
     except Exception:
         _HT_D[name] = False
         return None
-    pick = [kv for kv in lines if '4K' in str(kv[0]).upper() or '蓝光' in str(kv[0])]
-    seq = ([kv for kv in pick if '蓝光4K' in str(kv[0])] + pick) if pick else lines
+    pick = [kv for kv in lines if '4K' in str(kv[0]).upper()]
+    seq = ([kv for kv in pick if '蓝光4K' in str(kv[0])] + pick) if pick else []
     if not seq:
         _HT_D[name] = False
         return None
