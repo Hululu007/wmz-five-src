@@ -2379,7 +2379,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '咖啡·4K', '花卷·夸克无限4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K', '花卷·夸克无限4K']
 _XV = {}
 
 
@@ -3519,7 +3519,7 @@ def _xmf_resolve(nm, ep, li):
         0: ('mn0', 'pd', 'jz'),
         1: ('mn1', 'pd', 'jz'),
         2: ('ht', 'pd', 'jz', 'mn1'),
-        3: ('kf', 'jz', 'pd', 'mn1'),
+        3: ('jz', 'pd', 'mn1'),
         4: ('sx', 'hj'),
     }
     for src in chains.get(li, ('pd', 'jz', 'hj', 'mn1')):
@@ -3528,8 +3528,6 @@ def _xmf_resolve(nm, ep, li):
                 r = _mino_play(nm, ep, 0, idx=0)
             elif src == 'mn1':
                 r = _mino_play(nm, ep, 1, idx=1)
-            elif src == 'kf':
-                r = _kf_play(nm, ep)
             elif src == 'ht':
                 r = _ht_play(nm, ep)
             elif src == 'hy':

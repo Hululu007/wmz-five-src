@@ -1580,7 +1580,7 @@ class Spider:
         except Exception:
             pass
         # 缺哪条就补占位线，播放时按「自己的源优先、其余源兜底」解析，避免某站缺片直接空线
-        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '咖啡·4K']
+        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K']
         _lbls = []
         for _u in play_url:
             _segs = [x for x in str(_u).split('#') if x]
@@ -1770,13 +1770,6 @@ class Spider:
         if str(li) == '2':
             try:
                 _r = self._ht_idx(nm, ep)
-                if _r:
-                    return _r
-            except Exception:
-                pass
-        if str(li) == '3':
-            try:
-                _r = self._kf_idx(nm, ep)
                 if _r:
                     return _r
             except Exception:
