@@ -1334,7 +1334,7 @@ class Spider:
         except Exception:
             pass
         # 缺哪条就补占位线，播放时按「自己的源优先、其余源兜底」解析，避免某站缺片直接空线
-        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '华谊·蓝光4K', '橘汁·自建4K']
+        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '蓝光4K', '橘汁·自建4K']
         _lbls = []
         for _u in play_url:
             _segs = [x for x in str(_u).split('#') if x]
@@ -1343,15 +1343,9 @@ class Spider:
                 _lbls = _lb
         if not _lbls:
             _lbls = ['第%d集' % i for i in range(1, 41)]
-        try:
-            _hyok = True if self._hy_pick(title) else False
-        except Exception:
-            _hyok = False
         for _li, _nmx in enumerate(_canon):
             if _nmx in play_from:
                 continue
-            if _nmx == '华谊·蓝光4K' and not _hyok:
-                _nmx = '片帝·4K'
             _t = str(title).replace('|', ' ')
             play_from.append(_nmx)
             play_url.append('#'.join(
@@ -1395,8 +1389,6 @@ class Spider:
                 '第%d集$XM|%s|%s|%d' % (k, _code, _t, k) for k in range(1, _cnt + 1)))
         # 线序对齐四平台：全网 / 小酷 / 片帝 / 橘汁 / 花卷(可能多条)
         _order = {n: i for i, n in enumerate(_canon)}
-        if not _hyok:
-            _order['片帝·4K'] = 2.0
         _def_order = lambda n: (_order[n] if n in _order else
                                 (4.5 if (str(n).startswith('花卷·') or str(n).startswith('双星·')) else (5.0 if '木偶·夸克' in str(n) else (5.2 if '木偶·UC' in str(n) else 99.0))))
         if play_from:
@@ -1529,13 +1521,6 @@ class Spider:
             ep = int(ep)
         except Exception:
             ep = 1
-        if str(li) == '2':
-            try:
-                _r = self._hy_idx(nm, ep)
-                if _r:
-                    return _r
-            except Exception:
-                pass
         if str(li) == '4':
             try:
                 _r = self._sx_idx(nm, ep)

@@ -17,7 +17,7 @@ CH = [('2', '电视剧'), ('3', '电影'), ('1', '综艺'),
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '华谊·蓝光4K', '橘汁·自建4K', '花卷·夸克无限4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '蓝光4K', '橘汁·自建4K', '花卷·夸克无限4K']
 _XV = {}
 
 
@@ -910,7 +910,7 @@ def _xmf_resolve(nm, ep, li):
     chains = {
         0: ('mn0', 'pd', 'jz'),
         1: ('mn1', 'pd', 'jz'),
-        2: ('hy', 'pd', 'jz', 'mn1'),
+        2: ('pd', 'jz', 'mn1'),
         3: ('jz', 'pd', 'mn1'),
         4: ('sx', 'hj'),
     }
@@ -1009,16 +1009,8 @@ class Spider:
             eps = 40
         parts = []
         names = []
-        _hyok = None
-        try:
-            _hyok = True if _hy_lines(nm) else False
-        except Exception:
-            _hyok = False
         for li in range(len(_XMF_LINES) - 1):
-            if li == 2:
-                names.append(_XMF_LINES[li] if _hyok else '片帝·4K')
-            else:
-                names.append(_XMF_LINES[li])
+            names.append(_XMF_LINES[li])
             parts.append('#'.join(
                 '第%d集$XMF|%s|%d|%d' % (k, nm, k, li) for k in range(1, eps + 1)))
         sxx = []

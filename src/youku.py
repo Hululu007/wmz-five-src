@@ -2141,7 +2141,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '华谊·蓝光4K', '橘汁·自建4K', '花卷·夸克无限4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '蓝光4K', '橘汁·自建4K', '花卷·夸克无限4K']
 _XV = {}
 
 
@@ -3035,7 +3035,7 @@ def _xmf_resolve(nm, ep, li):
     chains = {
         0: ('mn0', 'pd', 'jz'),
         1: ('mn1', 'pd', 'jz'),
-        2: ('hy', 'pd', 'jz', 'mn1'),
+        2: ('pd', 'jz', 'mn1'),
         3: ('jz', 'pd', 'mn1'),
         4: ('sx', 'hj'),
     }
@@ -3096,16 +3096,8 @@ def _xmf_patch_detail(self, ids):
         if nm and eps:
             parts = []
             _names = []
-            _hyok = None
-            try:
-                _hyok = True if _hy_lines(nm) else False
-            except Exception:
-                _hyok = False
             for li in range(len(_XMF_LINES) - 1):
-                if li == 2:
-                    _names.append(_XMF_LINES[li] if _hyok else '片帝·4K')
-                else:
-                    _names.append(_XMF_LINES[li])
+                _names.append(_XMF_LINES[li])
                 parts.append('#'.join(
                     '%s$XMF|%s|%d|%d' % (t, nm, k + 1, li)
                     for k, t in enumerate(eps)))
