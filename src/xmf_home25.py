@@ -432,6 +432,127 @@ class Spider:
             eps.append('%s$PD|%s' % (t or '', val))
         return [('片帝·4K', '#'.join(eps))] if eps else []
 
+    _KF_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+               'gaijinxiang/wmz-five-src/main/src/co4k.py')
+
+    def _kf(self):
+        obj = getattr(self, '_kf_obj', None)
+        if obj is not None:
+            return obj or None
+        self._kf_obj = False
+        try:
+            src = None
+            try:
+                src = self.getCache('kf_src')
+            except Exception:
+                src = None
+            if not isinstance(src, str) or len(src) < 20000:
+                req = urllib.request.Request(self._KF_URL, headers={'User-Agent': self.ua})
+                src = urllib.request.urlopen(req, timeout=40).read().decode('utf-8', 'ignore')
+                try:
+                    self.setCache('kf_src', src)
+                except Exception:
+                    pass
+            ns = {'__name__': 'kf_emb'}
+            exec(compile(src, 'kf_emb.py', 'exec'), ns)
+            cl = ns['GuluSpiderV2']()
+            try:
+                cl.init('')
+            except Exception:
+                pass
+            self._kf_obj = cl
+            return cl
+        except Exception:
+            return None
+
+    def _kf_pick(self, name):
+        cache = getattr(self, '_kf_d', None)
+        if cache is None:
+            cache = self._kf_d = {}
+        if name in cache:
+            return cache[name] or None
+        cl = self._kf()
+        if not cl or not name:
+            return None
+        noise = re.compile(r"[\u300a\u300b()\uff08\uff09\\[\\]\u3010\u3011:\uff1a\u00b7,\uff0c\u3001!\uff01?\uff1f'\"\s]")
+        target = noise.sub('', str(name)).lower()
+        try:
+            res = cl.searchContent(name, False) or {}
+        except Exception:
+            cache[name] = False
+            return None
+        vid, best = '', 0.0
+        for c in (res.get('list') or [])[:20]:
+            other = noise.sub('', str(c.get('vod_name'))).lower()
+            if not other or not c.get('vod_id'):
+                continue
+            if other == target:
+                vid = str(c.get('vod_id'))
+                break
+            if target and (target in other or other in target):
+                hit = min(len(target), len(other)) / float(max(len(target), len(other)))
+                if hit >= 0.86 and hit > best:
+                    vid, best = str(c.get('vod_id')), hit
+        if not vid:
+            cache[name] = False
+            return None
+        try:
+            d = cl.detailContent([vid]) or {}
+        except Exception:
+            cache[name] = False
+            return None
+        v = (d.get('list') or [{}])[0]
+        fv = str(v.get('vod_play_from') or '').split('$$$')
+        uv = str(v.get('vod_play_url') or '').split('$$$')
+        _lab = ('咖啡4K超清', '咖啡4K', '玫瑰4K', '新咕噜4K', '咕噜4K-2', '咕噜4K', '鲸宝4K')
+        pick, other4k = [], []
+        for i, lab in enumerate(fv):
+            lab = lab.strip()
+            if i >= len(uv) or not uv[i].strip():
+                continue
+            if any(k in lab for k in _lab):
+                pick.append((lab, uv[i]))
+            elif '4K' in lab.upper():
+                other4k.append((lab, uv[i]))
+        seq = sorted(pick, key=lambda t: _lab.index(t[0]) if t[0] in _lab else 9) or other4k
+        if not seq:
+            cache[name] = False
+            return None
+        flag, block = seq[0]
+        eps = []
+        for j, e in enumerate(str(block).split('#')):
+            if '$' not in e:
+                continue
+            lb, raw = e.split('$', 1)
+            raw = raw.strip()
+            if raw:
+                eps.append((lb or ('第%d集' % (j + 1)), raw))
+        if not eps:
+            cache[name] = False
+            return None
+        cache[name] = (flag, eps)
+        while len(cache) > 40:
+            cache.pop(next(iter(cache)), None)
+        return cache[name]
+
+    def _kf_idx(self, name, ep):
+        got = self._kf_pick(name)
+        if not got:
+            return None
+        flag, eps = got
+        k = min(max(int(ep), 1), len(eps)) - 1
+        cl = self._kf()
+        if not cl:
+            return None
+        try:
+            r = cl.playerContent(flag, eps[k][1]) or {}
+        except Exception:
+            return None
+        u = str(r.get('url') or '')
+        if not u.startswith('http'):
+            return None
+        return {'url': u, 'headers': r.get('header') or {}, 'name': eps[k][0], 'flag': flag}
+
     _HT_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
                'gaijinxiang/wmz-five-src/main/src/hetun4k.py')
 
@@ -1435,7 +1556,7 @@ class Spider:
         except Exception:
             pass
         # 缺哪条就补占位线，播放时按「自己的源优先、其余源兜底」解析，避免某站缺片直接空线
-        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K']
+        _canon = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '咖啡·4K']
         _lbls = []
         for _u in play_url:
             _segs = [x for x in str(_u).split('#') if x]
@@ -1625,6 +1746,13 @@ class Spider:
         if str(li) == '2':
             try:
                 _r = self._ht_idx(nm, ep)
+                if _r:
+                    return _r
+            except Exception:
+                pass
+        if str(li) == '3':
+            try:
+                _r = self._kf_idx(nm, ep)
                 if _r:
                     return _r
             except Exception:

@@ -2141,7 +2141,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K', '花卷·夸克无限4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '咖啡·4K', '花卷·夸克无限4K']
 _XV = {}
 
 
@@ -3111,6 +3111,126 @@ def _ht_play(name, ep):
     return r
 
 
+# ---------------- 咖啡4K（咖啡/咕噜 4K 同源 GuluSpiderV2）：详情页第 4 条「咖啡·4K」 ----------------
+_KF_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+           'gaijinxiang/wmz-five-src/main/src/co4k.py')
+_KF_OBJ = {'o': None}
+_KF_D = {}
+_KF_NOISE = re.compile(r"[\u300a\u300b()\uff08\uff09\\[\\]\u3010\u3011:\uff1a\u00b7,\uff0c\u3001!\uff01?\uff1f'\"\s]")
+_KF_LAB = ('咖啡4K超清', '咖啡4K', '玫瑰4K', '新咕噜4K', '咕噜4K-2', '咕噜4K', '鲸宝4K')
+
+
+def _kf_obj():
+    if _KF_OBJ['o'] is not None:
+        return _KF_OBJ['o'] or None
+    _KF_OBJ['o'] = False
+    try:
+        src = _xmf_get(_KF_URL)
+        ns = {'__name__': 'kf_emb'}
+        exec(compile(src, 'kf_emb.py', 'exec'), ns)
+        cl = ns['GuluSpiderV2']()
+        try:
+            cl.init('')
+        except Exception:
+            pass
+        _KF_OBJ['o'] = cl
+        return cl
+    except Exception:
+        return None
+
+
+def _kf_norm(t):
+    return _KF_NOISE.sub('', str(t or '')).lower()
+
+
+def _kf_lines(name):
+    """咖啡4K：按片名取「咖啡4K超清/玫瑰4K」草的剧集 [(集名, 原始串)]"""
+    if name in _KF_D:
+        return _KF_D[name] or None
+    cl = _kf_obj()
+    if not cl or not name:
+        return None
+    try:
+        res = cl.searchContent(name, False) or {}
+    except Exception:
+        _KF_D[name] = False
+        return None
+    target = _kf_norm(name)
+    vid = ''
+    best = 0.0
+    for c in (res.get('list') or [])[:20]:
+        other = _kf_norm(c.get('vod_name'))
+        if not other or not c.get('vod_id'):
+            continue
+        if other == target:
+            vid = str(c.get('vod_id'))
+            break
+        if target and (target in other or other in target):
+            hit = min(len(target), len(other)) / float(max(len(target), len(other)))
+            if hit >= 0.86 and hit > best:
+                vid, best = str(c.get('vod_id')), hit
+    if not vid:
+        _KF_D[name] = False
+        return None
+    try:
+        d = cl.detailContent([vid]) or {}
+    except Exception:
+        _KF_D[name] = False
+        return None
+    v = (d.get('list') or [{}])[0]
+    fv = str(v.get('vod_play_from') or '').split('$$$')
+    uv = str(v.get('vod_play_url') or '').split('$$$')
+    pick, other4k = [], []
+    for i, lab in enumerate(fv):
+        lab = lab.strip()
+        if i >= len(uv) or not uv[i].strip():
+            continue
+        if any(k in lab for k in _KF_LAB):
+            pick.append((lab, uv[i]))
+        elif '4K' in lab.upper():
+            other4k.append((lab, uv[i]))
+    order = sorted(pick, key=lambda t: _KF_LAB.index(t[0]) if t[0] in _KF_LAB else 9)
+    seq = order or other4k
+    if not seq:
+        _KF_D[name] = False
+        return None
+    flag, block = seq[0]
+    eps = []
+    for j, e in enumerate(str(block).split('#')):
+        if '$' not in e:
+            continue
+        lb, raw = e.split('$', 1)
+        raw = raw.strip()
+        if raw:
+            eps.append((lb or ('第%d集' % (j + 1)), raw))
+    if not eps:
+        _KF_D[name] = False
+        return None
+    _KF_D[name] = (flag, eps)
+    while len(_KF_D) > 40:
+        _KF_D.pop(next(iter(_KF_D)), None)
+    return _KF_D[name]
+
+
+def _kf_play(name, ep):
+    got = _kf_lines(name)
+    if not got:
+        return None
+    flag, eps = got
+    k = min(max(int(ep), 1), len(eps)) - 1
+    cl = _kf_obj()
+    if not cl:
+        return None
+    try:
+        r = cl.playerContent(flag, eps[k][1]) or {}
+    except Exception:
+        return None
+    u = str(r.get('url') or '')
+    if not u.startswith('http'):
+        return None
+    return {'url': u, 'headers': r.get('header') or {}, 'name': eps[k][0], 'flag': flag}
+
+
 def _xmf_resolve(nm, ep, li):
     code = str(li or '')
     if code in ('m0', 'm1'):
@@ -3134,7 +3254,7 @@ def _xmf_resolve(nm, ep, li):
         0: ('mn0', 'pd', 'jz'),
         1: ('mn1', 'pd', 'jz'),
         2: ('ht', 'pd', 'jz', 'mn1'),
-        3: ('jz', 'pd', 'mn1'),
+        3: ('kf', 'jz', 'pd', 'mn1'),
         4: ('sx', 'hj'),
     }
     for src in chains.get(li, ('pd', 'jz', 'hj', 'mn1')):
@@ -3143,6 +3263,8 @@ def _xmf_resolve(nm, ep, li):
                 r = _mino_play(nm, ep, 0, idx=0)
             elif src == 'mn1':
                 r = _mino_play(nm, ep, 1, idx=1)
+            elif src == 'kf':
+                r = _kf_play(nm, ep)
             elif src == 'ht':
                 r = _ht_play(nm, ep)
             elif src == 'hy':
