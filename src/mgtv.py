@@ -17,7 +17,7 @@ CH = [('2', '电视剧'), ('3', '电影'), ('1', '综艺'),
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K', '花卷·夸克无限4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K', '觅盘·夸克4K']
 _XV = {}
 
 
@@ -448,7 +448,7 @@ def _pd_play(name, ep):
 
 
 _HJ_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_huajuan.py')
+           'gaijinxiang/wmz-five-src/main/src/quark_mipan.py')
 _HJ_OBJ = {'o': None}
 
 
@@ -476,7 +476,7 @@ _HJ_TTL = 180
 
 
 def _hj_detail(nm):
-    """花卷详情按片名缓存：返回 (对象, 线路名列表, 各线路选集串)"""
+    """觅盘详情按片名缓存：返回 (对象, 线路名列表, 各线路选集串)"""
     now = time.time()
     c = _HJ_D.get(nm)
     if c and now - c[0] < _HJ_TTL:
@@ -528,7 +528,7 @@ def _hj_detail(nm):
 
 
 def _hj_line_list(nm):
-    """花卷：[(显示名, 线路下标, 集数)] 名称统一为 花卷·夸克无限4K"""
+    """觅盘：[(显示名, 线路下标, 集数)] 名称统一为 觅盘·夸克4K"""
     o, frs, urs = _hj_detail(nm)
     out = []
     if not frs:
@@ -539,7 +539,7 @@ def _hj_line_list(nm):
         if not n:
             continue
         tail = ('#%d' % (i + 1)) if multi else ''
-        out.append(('花卷·夸克无限4K%s' % tail, i, n))
+        out.append(('觅盘·夸克4K%s' % tail, i, n))
     return out
     multi = len(frs) > 1
     for i, (f, u) in enumerate(zip(frs, urs)):
@@ -550,7 +550,7 @@ def _hj_line_list(nm):
         tail = ''
         if multi and ('#' not in base and '第' not in base):
             tail = '#%d' % (i + 1)
-        label = '花卷·%s%s' % (base, tail)
+        label = '觅盘·%s%s' % (base, tail)
         out.append((label, i, n))
     return out
 
@@ -592,7 +592,7 @@ def _hj_play_idx(nm, ep, idx=None):
 
 
 def _hj_play(nm, ep):
-    """花卷·夸克无限（只走花卷自家源）"""
+    """觅盘·夸克无限（只走觅盘自家源）"""
     return _hj_play_idx(nm, ep, None)
 
 
@@ -1226,7 +1226,7 @@ def _kf_play(name, ep):
 def _xmf_resolve(nm, ep, li):
     code = str(li or '')
     if code in ('m0', 'm1'):
-        # 木偶：夸克 / UC 各一条；木偶是 H.265 4K，解不了就退花卷 H.264，别黑屏
+        # 木偶：夸克 / UC 各一条；木偶是 H.265 4K，解不了就退觅盘 H.264，别黑屏
         try:
             r = _mo_play(nm, ep, code)
             if r:
