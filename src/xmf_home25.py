@@ -945,6 +945,9 @@ class Spider:
                 except Exception:
                     pass
             if u.startswith('http'):
+                hd = res.get('header')
+                if isinstance(hd, dict):
+                    hd.setdefault('Referer', 'https://pan.quark.cn/')
                 res.setdefault('parse', 0)
                 res.setdefault('jx', 0)
                 return res
@@ -979,7 +982,7 @@ class Spider:
             except Exception:
                 pass
             try:
-                o.accel_on = False   # 不用本地 127.0.0.1 代理：直接给网盘官方直链，壳里能播
+                o.accel_on = True    # 走本地加速代理（多线程 Range，实测比直链快一倍）
             except Exception:
                 pass
             self._mo_obj = o
