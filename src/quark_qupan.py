@@ -1135,12 +1135,28 @@ def _is4k(name):
     return ("4K" in t) or ("2160" in t) or ("蓝光" in t) or ("UHD" in t)
 
 
+def _norm(t):
+    t = re.sub(r"</?em>", "", t or "")
+    return re.sub(r"[\s\[\]【】()（）《》「」・\-_.~·:：,，/\\|]+", "", t).lower()
+
+
+def _tier(title, key):
+    """3=标题以片名开头/书名号包裹，1=仅包含，0=不相关"""
+    k = _norm(key)
+    if not k:
+        return 1
+    n = _norm(title)
+    if n.startswith(k) or ("《" + key + "》") in (title or ""):
+        return 3
+    return 1 if k in n else 0
+
+
 def qupan_search(site, key, pg):
     vods = qupan_query(site, key, pg)
-    k = re.sub(r"\s+", "", key or "")
-    hit = [v for v in vods if k and k in re.sub(r"\s+", "", v["vod_name"] + " " + v["vod_remarks"])]
-    pool = hit or vods
-    four = [v for v in pool if _is4k(v["vod_name"] + " " + v["vod_remarks"])]
+    t3 = [v for v in vods if _tier(v["vod_name"], key) >= 3]
+    t1 = [v for v in vods if _tier(v["vod_name"], key) == 1]
+    pool = t3 or t1 or vods
+    four = [v for v in pool if _is4k(v["vod_name"] + " " + str(v.get("vod_remarks")))]
     rest = [v for v in pool if v not in four]
     return (four + rest)[:12]
 
@@ -1323,21 +1339,28 @@ class Spider(Spider):
         if ent and time.time() - ent[0] < 1800:
             return ent[1]
         cands = []
-        if name:
-            base = self._qp_clean(name)
+        base = self._qp_clean(name) if name else ""
+        if base:
             for q in (base, base + " 4K"):
-                try:
-                    rows = qupan_query(self.site, q, 1)
-                except Exception:
-                    rows = []
-                for v in rows:
-                    if "pan.quark.cn" not in v["vod_id"]:
-                        continue
-                    if not _is4k(v["vod_name"] + " " + str(v.get("vod_remarks"))):
-                        continue
-                    if v["vod_id"] not in [x["vod_id"] for x in cands]:
+                for pg in (1, 2):
+                    try:
+                        rows = qupan_query(self.site, q, pg)
+                    except Exception:
+                        rows = []
+                    for v in rows:
+                        u = v["vod_id"]
+                        if "pan.quark.cn" not in u:
+                            continue
+                        if _tier(v["vod_name"], base) < 3:
+                            continue
+                        if not _is4k(v["vod_name"] + " " + str(v.get("vod_remarks"))):
+                            continue
+                        if "真人" in v["vod_name"] and "真人" not in base:
+                            continue
+                        if u in [x["vod_id"] for x in cands]:
+                            continue
                         cands.append(v)
-        urls = [v["vod_id"] for v in cands][:6]
+        urls = [v["vod_id"] for v in cands][:10]
         if seed_url and seed_url not in urls:
             urls.insert(0, seed_url)
         scored = []
