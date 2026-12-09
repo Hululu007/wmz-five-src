@@ -792,7 +792,7 @@ class Spider:
                 'header': {'User-Agent': 'okhttp/3.12.1'}}
 
     _HJ_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-               'gaijinxiang/wmz-five-src/main/src/quark_huajuan.py')
+               'gaijinxiang/wmz-five-src/main/src/quark_qupan.py')
 
     def _hj(self):
         obj = getattr(self, '_hj_obj', None)
@@ -825,18 +825,18 @@ class Spider:
             return None
 
     def _hj_pack(self, name, labels):
-        """花卷·夸克4K：详情页不联网，按官方集数占位"""
+        """趣盘·夸克4K：详情页不联网，按官方集数占位"""
         if not name or not labels:
             return []
         eps = []
         for i, t in enumerate(labels):
             eps.append('%s$HJ|%d|%s' % (t or ('第%d集' % (i + 1)), i + 1, name))
-        return [('花卷·夸克无限4K', '#'.join(eps))] if eps else []
+        return [('趣盘·夸克4K', '#'.join(eps))] if eps else []
 
     _HJ_CACHE = {}
 
     def _hj_det(self, name):
-        """花卷详情（按片名缓存 180 秒）：(对象, 线路名, 各线路选集串)"""
+        """趣盘详情（按片名缓存 180 秒）：(对象, 线路名, 各线路选集串)"""
         key = str(name)
         c = self._HJ_CACHE.get(key)
         if c and time.time() - c[0] < 180:
@@ -888,7 +888,7 @@ class Spider:
         return o, frs, urs
 
     def _hj_lines(self, name):
-        """花卷内该片的全部线路：[(显示名, 线路下标, 集数)]"""
+        """趣盘内该片的全部线路：[(显示名, 线路下标, 集数)]"""
         o, frs, urs = self._hj_det(name)
         out = []
         if not frs:
@@ -899,7 +899,7 @@ class Spider:
             if not n:
                 continue
             tail = ('#%d' % (i + 1)) if multi else ''
-            out.append(('花卷·夸克无限4K%s' % tail, i, n))
+            out.append(('趣盘·夸克4K%s' % tail, i, n))
         return out
 
     def _hj_idx(self, name, ep, idx=None):
@@ -1728,7 +1728,7 @@ class Spider:
                 play_url.append('#'.join(
                     '第%d集$XM|h%d|%s|%d' % (k, _idx, _t, k) for k in range(1, _cnt + 1)))
         else:
-            play_from.append('花卷·夸克无限4K')
+            play_from.append('趣盘·夸克4K')
             play_url.append('#'.join(
                 '%s$XM|4|%s|%d' % ((lb or ('第%d集' % (k + 1))), _t, k + 1)
                 for k, lb in enumerate(_lbls)))
@@ -1736,10 +1736,10 @@ class Spider:
         while len(_dtc) > 30:
             _dtc.pop(next(iter(_dtc)), None)
 
-        # 线序对齐四平台：全网 / 小酷 / 片帝 / 橘汁 / 花卷(可能多条)
+        # 线序对齐四平台：全网 / 小酷 / 片帝 / 橘汁 / 趣盘(可能多条)
         _order = {n: i for i, n in enumerate(_canon)}
         _def_order = lambda n: (_order[n] if n in _order else
-                                (4.5 if (str(n).startswith('花卷·') or str(n).startswith('双星·')) else (5.0 if '木偶·夸克' in str(n) else (5.2 if '木偶·UC' in str(n) else 99.0))))
+                                (4.5 if (str(n).startswith('趣盘·') or str(n).startswith('双星·')) else (5.0 if '木偶·夸克' in str(n) else (5.2 if '木偶·UC' in str(n) else 99.0))))
         if play_from:
             _pairs = sorted(zip(play_from, play_url), key=lambda p: _def_order(p[0]))
             _keep, _seen2 = [], set()
@@ -1884,7 +1884,7 @@ class Spider:
             except Exception:
                 pass
         if str(li) == '4':
-            # 双星这条只走双星自己的源，不再借用花卷
+            # 双星这条只走双星自己的源，不再借用趣盘
             try:
                 return self._sx_idx(nm, ep) or None
             except Exception:
@@ -1917,7 +1917,7 @@ class Spider:
                     return r
             except Exception:
                 r = None
-            # 木偶是 H.265 4K，盒子解不了时退花卷（H.264 1080）同集，别让用户看黑屏
+            # 木偶是 H.265 4K，盒子解不了时退趣盘（H.264 1080）同集，别让用户看黑屏
             try:
                 for _i in range(0, 4):
                     _r = self._hj_idx(nm, ep, _i)
@@ -1991,7 +1991,7 @@ class Spider:
                                     'header': {'User-Agent': o.ua}}
             except Exception:
                 pass
-        if str(id).startswith('HJ|') or flag.startswith('花卷·'):
+        if str(id).startswith('HJ|') or flag.startswith('趣盘·'):
             ep, nm = '1', ''
             try:
                 parts = str(id).split('|', 2)
@@ -2003,7 +2003,7 @@ class Spider:
             except Exception:
                 pass
             return {'parse': 0, 'url': '', 'jx': 0,
-                    'msg': '花卷未解析到地址（搜索无此片或无夸克分享）'}
+                    'msg': '趣盘未解析到地址（搜索无此片或无夸克分享）'}
         if str(id).startswith('JZ|') or flag.startswith('橘汁·'):
             try:
                 parts = str(id).split('|', 2)
