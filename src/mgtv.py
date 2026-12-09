@@ -528,11 +528,19 @@ def _hj_detail(nm):
 
 
 def _hj_line_list(nm):
-    """花卷内这部片的所有线路：[(显示名, 线路下标, 集数)]"""
+    """花卷：[(显示名, 线路下标, 集数)] 名称统一为 花卷·夸克无限4K"""
     o, frs, urs = _hj_detail(nm)
     out = []
     if not frs:
         return out
+    multi = len(frs) > 1
+    for i, (f, u) in enumerate(zip(frs, urs)):
+        n = len([x for x in str(u).split('#') if x])
+        if not n:
+            continue
+        tail = ('#%d' % (i + 1)) if multi else ''
+        out.append(('花卷·夸克无限4K%s' % tail, i, n))
+    return out
     multi = len(frs) > 1
     for i, (f, u) in enumerate(zip(frs, urs)):
         n = len([x for x in str(u).split('#') if x])
@@ -663,13 +671,15 @@ def _sx_det(nm):
 
 
 def _sx_line_list(nm):
-    """双星：[(显示名, 线路下标, 集数)]，目前只有夸克一条"""
+    """双星：[(显示名, 线路下标, 集数)] 名称统一为 双星·夸克4K"""
     o, frs, urs = _sx_det(nm)
     out = []
+    multi = len(frs) > 1
     for i, (f, u) in enumerate(zip(frs, urs)):
         n = len([x for x in str(u).split('#') if x])
         if n:
-            out.append(('双星·夸克4K(%d集)' % n, i, n))
+            tail = ('#%d' % (i + 1)) if multi else ''
+            out.append(('双星·夸克4K%s' % tail, i, n))
     return out
 
 
@@ -1242,7 +1252,7 @@ def _xmf_resolve(nm, ep, li):
         1: ('mn1', 'pd', 'jz'),
         2: ('ht', 'pd', 'jz', 'mn1'),
         3: ('jz', 'pd', 'mn1'),
-        4: ('sx', 'hj'),
+        4: ('sx',),
     }
     for src in chains.get(li, ('pd', 'jz', 'hj', 'mn1')):
         try:
@@ -1351,25 +1361,28 @@ class Spider:
         except Exception:
             sxx = []
         hjx = []
+        try:
+            hjx = _hj_line_list(nm)
+        except Exception:
+            hjx = []
         if sxx:
             for label, idx, cnt in sxx:
                 names.append(label)
                 parts.append('#'.join(
                     '第%d集$XMF|%s|%d|4' % (k, nm, k) for k in range(1, cnt + 1)))
         else:
-            try:
-                hjx = _hj_line_list(nm)
-            except Exception:
-                hjx = []
-            if hjx:
-                for label, idx, cnt in hjx:
-                    names.append(label)
-                    parts.append('#'.join(
-                        '第%d集$XMF|%s|%d|h%d' % (k, nm, k, idx) for k in range(1, cnt + 1)))
-            else:
-                names.append(_XMF_LINES[-1])
+            names.append('双星·夸克4K')
+            parts.append('#'.join(
+                '第%d集$XMF|%s|%d|4' % (k, nm, k) for k in range(1, eps + 1)))
+        if hjx:
+            for label, idx, cnt in hjx:
+                names.append(label)
                 parts.append('#'.join(
-                    '第%d集$XMF|%s|%d|4' % (k, nm, k) for k in range(1, eps + 1)))
+                    '第%d集$XMF|%s|%d|h%d' % (k, nm, k, idx) for k in range(1, cnt + 1)))
+        else:
+            names.append(_XMF_LINES[-1])
+            parts.append('#'.join(
+                '第%d集$XMF|%s|%d|4' % (k, nm, k) for k in range(1, eps + 1)))
         item = {'vod_id': 'mg|' + nm, 'vod_name': nm, 'vod_pic': pic,
                 'vod_content': '', 'vod_remarks': '%d集' % eps,
                 'vod_play_from': '$$$'.join(names),

@@ -898,11 +898,8 @@ class Spider:
             n = len([x for x in str(u).split('#') if x])
             if not n:
                 continue
-            base = re.sub(r'\s+', '', str(f)) or '夸克无限'
-            tail = ''
-            if multi and ('#' not in base and '第' not in base):
-                tail = '#%d' % (i + 1)
-            out.append(('花卷·%s%s' % (base, tail), i, n))
+            tail = ('#%d' % (i + 1)) if multi else ''
+            out.append(('花卷·夸克无限4K%s' % tail, i, n))
         return out
 
     def _hj_idx(self, name, ep, idx=None):
@@ -1209,10 +1206,12 @@ class Spider:
     def _sx_lines(self, name):
         o, frs, urs = self._sx_det(name)
         out = []
+        multi = len(frs) > 1
         for i, (f, u) in enumerate(zip(frs, urs)):
             n = len([x for x in str(u).split('#') if x])
             if n:
-                out.append(('双星·夸克4K(%d集)' % n, i, n))
+                tail = ('#%d' % (i + 1)) if multi else ''
+                out.append(('双星·夸克4K%s' % tail, i, n))
         return out
 
     def _sx_idx(self, name, ep):
