@@ -1750,10 +1750,24 @@ class Spider:
             names.append(_XMF_LINES[li])
             parts.append('#'.join(
                 '第%d集$XMF|%s|%d|%d' % (k, nm, k, li) for k in range(1, eps + 1)))
+        import threading as _th
+        _t_h0 = time.time()
+        _hybox = {}
+
+        def _hyw():
+            try:
+                _hybox['r'] = _hy_line_list(nm)
+            except Exception:
+                _hybox['r'] = []
+        _hyt = _th.Thread(target=_hyw, daemon=True)
+        _hyt.start()
         _res = _multi({'sx': lambda: _sx_line_list(nm),
                        'hj': lambda: _hj_line_list(nm),
-                       'xpg': lambda: _xpg_line_list(nm),
-                       'hy': lambda: _hy_line_list(nm)}, 5)
+                       'xpg': lambda: _xpg_line_list(nm)}, 2.5)
+        _left = 4.0 - (time.time() - _t_h0)
+        if _left > 0:
+            _hyt.join(_left)
+        _hyx = _hybox.get('r') or []
         sxx = _res.get('sx') or []
         hjx = _res.get('hj') or []
         if sxx:
@@ -1777,7 +1791,7 @@ class Spider:
             parts.append('#'.join(
                 '第%d集$XMF|%s|%d|h0' % (k, nm, k) for k in range(1, eps + 1)))
         xpx = _res.get('xpg') or []
-        for label, idx, cnt in (_res.get('hy') or []):
+        for label, idx, cnt in _hyx:
             names.append(_HY_LAB)
             parts.append('#'.join(
                 '第%d集$XMF|%s|%d|y' % (k, nm, k) for k in range(1, cnt + 1)))
