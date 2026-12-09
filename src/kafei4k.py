@@ -1,4 +1,5 @@
-# 咖啡4K / 咕噜4K（GuluSpiderV2 同源客户端）：搜索/详情/播放，供详情页「咖啡·4K」使用
+# 咖啡4K 独立源（GuluSpiderV2 同源客户端）：搜索/详情/播放，只挂「咖啡4K」这一条线
+# 站点名固定「咖啡4K」，不显示咕噜；详情页里其它线路（咕噜4K/鲸宝4K/玫瑰4K…）全部不要
 import os, sys, io, re, json, time, uuid, gzip, struct, socket, subprocess, tempfile
 import secrets, base64, hashlib, hmac, random, threading, zlib, functools, itertools, collections, datetime
 import urllib.request, urllib.parse
@@ -770,7 +771,7 @@ class GuluSpiderV2Base(_BaseSpider):
     HOST = "http://103.45.132.22:22670"
     \
     def getName(self):
-        return "咕噜咕噜"
+        return "咖啡4K"
     def init(self, extend=""):
         pass
     def isVideoFormat(self, url):
