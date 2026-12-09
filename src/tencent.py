@@ -1134,7 +1134,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K', '趣盘·夸克4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K', '花卷·夸克无限4K']
 _XV = {}
 
 
@@ -1565,7 +1565,7 @@ def _pd_play(name, ep):
 
 
 _HJ_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py')
+           'gaijinxiang/wmz-five-src/main/src/quark_huajuan.py')
 _HJ_OBJ = {'o': None}
 
 
@@ -1593,7 +1593,7 @@ _HJ_TTL = 180
 
 
 def _hj_detail(nm):
-    """趣盘详情按片名缓存：返回 (对象, 线路名列表, 各线路选集串)"""
+    """花卷详情按片名缓存：返回 (对象, 线路名列表, 各线路选集串)"""
     now = time.time()
     c = _HJ_D.get(nm)
     if c and now - c[0] < _HJ_TTL:
@@ -1645,21 +1645,18 @@ def _hj_detail(nm):
 
 
 def _hj_line_list(nm):
-    """趣盘：[(显示名, 线路下标, 集数)] 名称统一为 趣盘·夸克4K"""
+    """花卷：[(显示名, 线路下标, 集数)] 名称统一为 花卷·夸克无限4K"""
     o, frs, urs = _hj_detail(nm)
     out = []
     if not frs:
         return out
     multi = len(frs) > 1
     for i, (f, u) in enumerate(zip(frs, urs)):
-        if '$none' in str(u) or '提示' in str(f):
-            continue
         n = len([x for x in str(u).split('#') if x])
         if not n:
             continue
         tail = ('#%d' % (i + 1)) if multi else ''
-        tag = '夸克4K' if '4K' in str(f) else '夸克'
-        out.append(('趣盘·%s%s' % (tag, tail), i, n))
+        out.append(('花卷·夸克无限4K%s' % tail, i, n))
     return out
     multi = len(frs) > 1
     for i, (f, u) in enumerate(zip(frs, urs)):
@@ -1670,7 +1667,7 @@ def _hj_line_list(nm):
         tail = ''
         if multi and ('#' not in base and '第' not in base):
             tail = '#%d' % (i + 1)
-        label = '趣盘·%s%s' % (base, tail)
+        label = '花卷·%s%s' % (base, tail)
         out.append((label, i, n))
     return out
 
@@ -1712,7 +1709,7 @@ def _hj_play_idx(nm, ep, idx=None):
 
 
 def _hj_play(nm, ep):
-    """趣盘·夸克无限（只走趣盘自家源）"""
+    """花卷·夸克无限（只走花卷自家源）"""
     return _hj_play_idx(nm, ep, None)
 
 
@@ -2346,7 +2343,7 @@ def _kf_play(name, ep):
 def _xmf_resolve(nm, ep, li):
     code = str(li or '')
     if code in ('m0', 'm1'):
-        # 木偶：夸克 / UC 各一条；木偶是 H.265 4K，解不了就退趣盘 H.264，别黑屏
+        # 木偶：夸克 / UC 各一条；木偶是 H.265 4K，解不了就退花卷 H.264，别黑屏
         try:
             r = _mo_play(nm, ep, code)
             if r:
@@ -2358,7 +2355,7 @@ def _xmf_resolve(nm, ep, li):
         except Exception:
             return None
     if code.startswith('h'):
-        # 趣盘内的第 N 条线：只走趣盘自家源，不兜底
+        # 花卷内的第 N 条线：只走花卷自家源，不兜底
         try:
             return _hj_play_idx(nm, ep, int(code[1:]))
         except Exception:
@@ -2458,14 +2455,18 @@ def _xmf_patch_detail(self, ids):
             else:
                 _names.append('双星·夸克4K')
                 parts.append('#'.join(
-                    '第%d集$XMF|%s|%d|h0' % (k + 1, nm, k + 1) for k in range(len(eps))))
+                    '第%d集$XMF|%s|%d|4' % (k + 1, nm, k + 1) for k in range(len(eps))))
             if _hjx:
                 for label, idx, cnt in _hjx:
                     _names.append(label)
                     parts.append('#'.join(
                         '第%d集$XMF|%s|%d|h%d' % (k + 1, nm, k + 1, idx)
                         for k in range(cnt)))
-
+            else:
+                _names.append(_XMF_LINES[-1])
+                parts.append('#'.join(
+                    '%s$XMF|%s|%d|4' % (t, nm, k + 1)
+                    for k, t in enumerate(eps)))
             _fl, _ul = _dedup_lines(_names, parts)
             it['vod_play_from'] = '$$$'.join(_fl)
             it['vod_play_url'] = '$$$'.join(_ul)
