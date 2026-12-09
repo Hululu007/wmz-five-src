@@ -560,6 +560,62 @@ def _mg_search_api(key, pg='1'):
 
 MG_EPS_API = 'https://pcweb.api.mgtv.com/episode/list'
 
+# 芒果官方页 → 直链（oxapi 解析站，type=4k 出 titan CDN 真 4K HEVC）
+OX_API = 'https://api.oxapi.cn/api/?key=cmVibpN3ufa3Q5Tpcd&url='
+_OX_CACHE = {}
+
+
+def _ox_play(page, fourk=True):
+    page = str(page or '')
+    if not page.startswith('http'):
+        return ''
+    ck = ('4k|' if fourk else 'hd|') + page
+    hit = _OX_CACHE.get(ck)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    url = ''
+    try:
+        u = OX_API + urllib.parse.quote(page, safe='') + ('&type=4k' if fourk else '')
+        req = urllib.request.Request(u, headers={
+            'User-Agent': 'Mozilla/5.0', 'Referer': 'https://www.mgtv.com/'})
+        txt = urllib.request.urlopen(req, timeout=12).read().decode('utf-8', 'replace')
+        if '解析成功' in txt[:400]:
+            m = re.search(r'"url"\s*:\s*"([^"]+)"', txt)
+            if m:
+                url = m.group(1).replace('\\/', '/')
+    except Exception:
+        url = ''
+    if url:
+        _OX_CACHE[ck] = (time.time() + 1200, url)
+        while len(_OX_CACHE) > 400:
+            _OX_CACHE.pop(next(iter(_OX_CACHE)), None)
+    return url
+
+
+_MG_CODE_CACHE = {}
+
+
+def _mg_code_by_name(nm):
+    """片名 → cid@@vid（走官方签名搜索）"""
+    key = str(nm or '').strip()
+    if not key:
+        return ''
+    hit = _MG_CODE_CACHE.get(key)
+    if hit and time.time() - hit[0] < 900:
+        return hit[1]
+    code = ''
+    try:
+        for it in _mg_search_api(key):
+            t = str(it.get('vod_name') or '')
+            if t == key or t.startswith(key) or key.startswith(t):
+                code = str(it.get('vod_id') or '')
+                break
+    except Exception:
+        code = ''
+    if code:
+        _MG_CODE_CACHE[key] = (time.time(), code)
+    return code
+
 
 def _mg_album_detail(code):
     """code = 'cid@@vid'：用芒果官方 episode/list 拉全集"""
@@ -1864,14 +1920,16 @@ class Spider:
                     _n = len(_a['eps'])
                     _fourk = '#'.join('第%d集$MG4K|%s|%d' % (k, _nm4, k)
                                       for k in range(1, _n + 1))
+                    _tv4 = '#'.join('第%d集$MGTV4K|%s|%d|%s' % (k, _nm4, k, _a['eps'][k - 1][1])
+                                    for k in range(1, _n + 1))
                     return {'list': [{
                         'vod_id': _raw2,
                         'vod_name': _a['title'] or _raw2,
                         'vod_pic': _a['pic'],
                         'vod_remarks': '%d集' % _n,
                         'vod_content': '',
-                        'vod_play_from': '芒果·4K$$$芒果',
-                        'vod_play_url': _fourk + '$$$' +
+                        'vod_play_from': '芒果TV·4K$$$芒果·4K$$$芒果',
+                        'vod_play_url': _tv4 + '$$$' + _fourk + '$$$' +
                         '#'.join('%s$%s' % (n, u) for n, u in _a['eps'])}]}
         except Exception:
             pass
@@ -1898,7 +1956,9 @@ class Spider:
         if eps <= 0:
             eps = 40
         parts = []
-        names = ['芒果·4K']
+        names = ['芒果TV·4K', '芒果·4K']
+        parts.append('#'.join(
+            '第%d集$MGTV4K|%s|%d' % (k, nm, k) for k in range(1, eps + 1)))
         parts.append('#'.join(
             '第%d集$MG4K|%s|%d' % (k, nm, k) for k in range(1, eps + 1)))
         for li in range(len(_XMF_LINES) - 1):
@@ -1945,6 +2005,38 @@ class Spider:
         return {'list': [item]}
 
     def playerContent(self, flag, id, vipFlags):
+        try:
+            if isinstance(id, str) and id.startswith('MGTV4K|'):
+                _p = id.split('|', 3)
+                if len(_p) >= 3:
+                    _m, _e = _p[1], _p[2]
+                    _pg = _p[3] if len(_p) > 3 else ''
+                    if not _pg.startswith('http'):
+                        _c = _mg_code_by_name(_m)
+                        _a = _mg_album_detail(_c) if _c else None
+                        if _a:
+                            try:
+                                _k = int(_e)
+                                if 1 <= _k <= len(_a['eps']):
+                                    _pg = _a['eps'][_k - 1][1]
+                            except Exception:
+                                _pg = ''
+                    _u = _ox_play(_pg, True) or _ox_play(_pg, False)
+                    if not _u:
+                        try:
+                            _r = _hy_play(_m, _e)
+                        except Exception:
+                            _r = None
+                        if isinstance(_r, dict):
+                            _u = str(_r.get('url') or '')
+                        elif isinstance(_r, str):
+                            _u = _r
+                    if _u:
+                        return {'parse': 0, 'url': _u, 'header': {
+                            'User-Agent': UA, 'Referer': 'https://www.mgtv.com/'}}
+                return {'parse': 0, 'url': '', 'header': {'User-Agent': UA}}
+        except Exception:
+            pass
         try:
             if isinstance(id, str) and id.startswith('MG4K|'):
                 _p = id.split('|')
