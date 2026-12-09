@@ -2897,6 +2897,8 @@ def _hj_line_list(nm):
         return out
     multi = len(frs) > 1
     for i, (f, u) in enumerate(zip(frs, urs)):
+        if '$none' in str(u) or '提示' in str(f):
+            continue
         n = len([x for x in str(u).split('#') if x])
         if not n:
             continue
