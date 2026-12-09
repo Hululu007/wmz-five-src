@@ -1860,14 +1860,19 @@ class Spider:
             if isinstance(_raw2, str) and '@@' in _raw2:
                 _a = _mg_album_detail(_raw2)
                 if _a:
+                    _nm4 = _a['title'] or str(_raw2)
+                    _n = len(_a['eps'])
+                    _fourk = '#'.join('第%d集$MG4K|%s|%d' % (k, _nm4, k)
+                                      for k in range(1, _n + 1))
                     return {'list': [{
                         'vod_id': _raw2,
                         'vod_name': _a['title'] or _raw2,
                         'vod_pic': _a['pic'],
-                        'vod_remarks': '%d集' % len(_a['eps']),
+                        'vod_remarks': '%d集' % _n,
                         'vod_content': '',
-                        'vod_play_from': '芒果',
-                        'vod_play_url': '#'.join('%s$%s' % (n, u) for n, u in _a['eps'])}]}
+                        'vod_play_from': '芒果·4K$$$芒果',
+                        'vod_play_url': _fourk + '$$$' +
+                        '#'.join('%s$%s' % (n, u) for n, u in _a['eps'])}]}
         except Exception:
             pass
         return self._detail_orig(ids)
@@ -1893,7 +1898,9 @@ class Spider:
         if eps <= 0:
             eps = 40
         parts = []
-        names = []
+        names = ['芒果·4K']
+        parts.append('#'.join(
+            '第%d集$MG4K|%s|%d' % (k, nm, k) for k in range(1, eps + 1)))
         for li in range(len(_XMF_LINES) - 1):
             names.append(_XMF_LINES[li])
             parts.append('#'.join(
@@ -1938,6 +1945,24 @@ class Spider:
         return {'list': [item]}
 
     def playerContent(self, flag, id, vipFlags):
+        try:
+            if isinstance(id, str) and id.startswith('MG4K|'):
+                _p = id.split('|')
+                if len(_p) >= 3:
+                    _m, _e = _p[1], _p[2]
+                    for _f in (lambda: _hy_play(_m, _e),
+                               lambda: _xpg_play(_m, _e, 0),
+                               lambda: _jz_play(_m, _e),
+                               lambda: _hj_play(_m, _e)):
+                        try:
+                            _r = _f()
+                        except Exception:
+                            _r = None
+                        if isinstance(_r, dict) and str(_r.get('url') or '').startswith('http'):
+                            return _r
+                return {'parse': 0, 'url': '', 'header': {'User-Agent': UA}}
+        except Exception:
+            pass
         try:
             if isinstance(id, str) and id.startswith('XF|'):
                 r = _xf_play(flag, id[3:])
