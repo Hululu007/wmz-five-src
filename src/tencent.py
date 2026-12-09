@@ -3012,14 +3012,19 @@ def _xpg_line_list(nm):
     if not frs:
         return out
     picks = [i for i, f in enumerate(frs) if '真蓝光' in str(f)]
-    if not picks:
-        picks = [i for i, f in enumerate(frs) if _xpg_k4(f)]
-    for i in picks[:2]:
-        n = len([x for x in str(urs[i]).split('#') if x]) if i < len(urs) else 0
-        if not n:
-            continue
-        label = '真蓝光4K' if '真蓝光' in str(frs[i]) else ('小苹果·%s' % str(frs[i]))
-        out.append((label, i, n))
+    if picks:
+        for i in picks[:2]:
+            n = len([x for x in str(urs[i]).split('#') if x]) if i < len(urs) else 0
+            if n:
+                out.append(('真蓝光4K', i, n))
+        return out
+    # 站点这版没挂「真蓝光4K」时，用它的 4K 专线顶上，但线名固定叫真蓝光4K
+    for i, f in enumerate(frs):
+        if _xpg_k4(f):
+            n = len([x for x in str(urs[i]).split('#') if x]) if i < len(urs) else 0
+            if n:
+                out.append(('真蓝光4K', i, n))
+                break
     return out
 
 
