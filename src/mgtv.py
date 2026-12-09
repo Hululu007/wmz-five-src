@@ -497,6 +497,8 @@ def _xf_search(kw, limit=6):
             continue
         if nm in _seen:
             continue
+        if '咕噜' in str(it.get('vod_remarks') or ''):
+            continue
         _seen.add(nm)
         it = dict(it)
         it['vod_id'] = 'XF|' + vid
@@ -520,7 +522,25 @@ def _xf_detail(vid):
     if not o:
         return {'list': []}
     r = _xf_q(o.detailContent, [vid])
-    return r if isinstance(r, dict) else {'list': []}
+    if not isinstance(r, dict):
+        return {'list': []}
+    # 搜索页面不要咕噜：聚合详情里带「咕噜」的线路整条剔掉
+    try:
+        it = (r.get('list') or [{}])[0]
+        fl = str(it.get('vod_play_from') or '').split('$$$')
+        ul = str(it.get('vod_play_url') or '').split('$$$')
+        keep_f, keep_u = [], []
+        for i, f in enumerate(fl):
+            if '咕噜' in f:
+                continue
+            keep_f.append(f)
+            keep_u.append(ul[i] if i < len(ul) else '')
+        if keep_f:
+            it['vod_play_from'] = '$$$'.join(keep_f)
+            it['vod_play_url'] = '$$$'.join(keep_u)
+    except Exception:
+        pass
+    return r
 
 
 def XF_PREFIX_CUT(s):
@@ -1193,15 +1213,13 @@ def _mo_play(nm, ep, code):
 
 
 
-# ---------------- 华谊影视（HyProto）：详情页第 3 条「华谊·蓝光4K」 ----------------
-# 华谊是 app 专用 protobuf 接口（RSA 握手 + AES 签名），逻辑全在 src/hy4k.py，
-# 这里按需拉下来挂进详情页；取不到就自动退回片帝，不空线。
+# ---------------- 华艺·蓝光4K（四源4K 里的 华谊 AppDrama）：详情页独立一条 ----------------
+# 逻辑在 src/huayi4k.py（从稀饭聚合四源4K 抽出，只跑华谊一路，直链已验证可播）
 _HY_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/hy4k.py?v=4')
+           'gaijinxiang/wmz-five-src/main/src/huayi4k.py')
 _HY_OBJ = {'o': None}
 _HY_D = {}
-_HY_DOWN = [0.0]
-_HY_NOISE = re.compile(r"[\u300a\u300b\u3008\u3009()\uff08\uff09\\[\\]\u3010\u3011:\uff1a\u00b7,\uff0c\u3001!\uff01?\uff1f'\"\u201c\u201d\u2018\u2019\s]")
+_HY_LAB = '华艺·蓝光4K'
 
 
 def _hy_obj():
@@ -1209,99 +1227,91 @@ def _hy_obj():
         return _HY_OBJ['o'] or None
     _HY_OBJ['o'] = False
     try:
-        src = _xmf_get(_HY_URL)
+        import os as _os
+        src = None
+        _loc = _os.environ.get('HY_SRC')
+        if _loc and _os.path.exists(_loc):
+            src = open(_loc, encoding='utf-8').read()
+        if not src:
+            src = _xmf_get(_HY_URL)
         ns = {'__name__': 'hy_emb'}
         exec(compile(src, 'hy_emb.py', 'exec'), ns)
-        _HY_OBJ['o'] = ns['Hy']()
-        return _HY_OBJ['o']
+        cl = ns['Spider']()
+        try:
+            cl.init('')
+        except Exception:
+            pass
+        _HY_OBJ['o'] = cl
+        return cl
     except Exception:
         return None
 
 
-def _hy_norm(text):
-    return _HY_NOISE.sub('', str(text or '')).lower()
-
-
-def _hy_vid(name):
-    if not name:
-        return ''
-    if time.time() < _HY_DOWN[0]:
-        return ''
-    o = _hy_obj()
-    if not o:
-        return ''
-    try:
-        hits = o.search(name) or []
-    except Exception:
-        _HY_DOWN[0] = time.time() + 600   # 整站挂了就 10 分钟内别再试，详情页别卡住
-        return ''
-    target = _hy_norm(name)
-    best, score0 = '', 0.0
-    for vid, title in hits:
-        other = _hy_norm(title)
-        if not other:
-            continue
-        if other == target:
-            return str(vid)
-        if target and (target in other or other in target):
-            hit = min(len(target), len(other)) / float(max(len(target), len(other)))
-            if hit >= 0.82 and hit > score0:
-                best, score0 = str(vid), hit
-    return best
-
-
-def _hy_lines(name):
-    """华谊搜索结果 -> (线路名, [(集名, path, src)])，优先 4K/蓝光那条。"""
-    if name in _HY_D:
-        return _HY_D[name] or None
-    vid = _hy_vid(name)
-    if not vid:
-        return None
-    o = _hy_obj()
-    try:
-        lines = o.lines(vid) or []
-    except Exception:
-        return None
-    if not lines:
+def _hy_detail(nm):
+    if nm in _HY_D:
+        return _HY_D[nm] or None
+    cl = _hy_obj()
+    if not cl or not nm:
         return None
     try:
-        seg = o.pick(lines)          # 华谊部分「蓝光4K」是自建 m3u8，先试流再定线
+        res = cl.searchContent(nm, False, '1') or {}
+        vid = ''
+        for c in (res.get('list') or [])[:12]:
+            if str(c.get('vod_name') or '').strip() == nm:
+                vid = str(c.get('vod_id') or '')
+                break
+        if not vid:
+            _HY_D[nm] = False
+            return None
+        d = cl.detailContent([vid]) or {}
+        v = (d.get('list') or [{}])[0]
+        fl = str(v.get('vod_play_from') or '').split('$$$')
+        ul = str(v.get('vod_play_url') or '').split('$$$')
+        if not fl or not ul or not ul[0]:
+            _HY_D[nm] = False
+            return None
+        _HY_D[nm] = (fl[0], ul[0])
     except Exception:
-        seg = None
-    if not seg:
-        _HY_D[name] = False
+        _HY_D[nm] = False
         return None
-    eps = [e for e in seg[1] if e[1]]
-    if not eps:
-        return None
-    _HY_D[name] = (seg[0], eps)
-    while len(_HY_D) > 40:
+    while len(_HY_D) > 30:
         _HY_D.pop(next(iter(_HY_D)), None)
-    return _HY_D[name]
+    return _HY_D[nm]
 
 
-def _hy_play(name, ep):
-    got = _hy_lines(name)
+def _hy_line_list(nm):
+    got = _hy_detail(nm)
+    if not got:
+        return []
+    cnt = len([x for x in str(got[1]).split('#') if x])
+    return [(got[0] or _HY_LAB, 0, cnt)] if cnt else []
+
+
+def _hy_play(nm, ep):
+    got = _hy_detail(nm)
     if not got:
         return None
-    _, eps = got
-    _epi = int(ep)
-    if _epi < 1 or _epi > len(eps):
+    cl = _hy_obj()
+    if not cl:
         return None
-    k = _epi - 1
-    _, path, src = eps[k]
-    o = _hy_obj()
-    if not o or not path:
-        return None
+    segs = [x for x in str(got[1]).split('#') if x]
     try:
-        url = o.play_ok(src, path)   # 直链 + 试流，拉不动就当这条线空
+        _ep = int(ep)
+    except Exception:
+        _ep = 1
+    if not (0 < _ep <= len(segs)):
+        return None
+    tok = segs[_ep - 1].split('$', 1)[-1]
+    try:
+        r = cl.playerContent(got[0], tok, None)
     except Exception:
         return None
-    url = str(url or '')
-    if not url.startswith('http') or '***' in url:
-        return None
-    return {'parse': 0, 'url': url, 'jx': 0,
-            'header': {'User-Agent': 'okhttp/3.12.1'}}
+    if isinstance(r, dict) and str(r.get('url') or '').startswith('http'):
+        r.setdefault('parse', 0)
+        r.setdefault('jx', 0)
+        r.setdefault('header', {'User-Agent': 'okhttp/4.12.0'})
+        return r
+    return None
 
 
 # ---------------- 河豚4K（河豚4K2 protobuf 协议）：详情页第 3 条「河豚·蓝光4K」 ----------------
@@ -1569,6 +1579,11 @@ def _xmf_resolve(nm, ep, li):
             return _hj_play(nm, ep) or None
         except Exception:
             return None
+    if code.startswith('y'):
+        try:
+            return _hy_play(nm, ep)
+        except Exception:
+            return None
     if code.startswith('p'):
         try:
             return _jz_play(nm, ep)
@@ -1737,7 +1752,8 @@ class Spider:
                 '第%d集$XMF|%s|%d|%d' % (k, nm, k, li) for k in range(1, eps + 1)))
         _res = _multi({'sx': lambda: _sx_line_list(nm),
                        'hj': lambda: _hj_line_list(nm),
-                       'xpg': lambda: _xpg_line_list(nm)}, 2.5)
+                       'xpg': lambda: _xpg_line_list(nm),
+                       'hy': lambda: _hy_line_list(nm)}, 5)
         sxx = _res.get('sx') or []
         hjx = _res.get('hj') or []
         if sxx:
@@ -1761,6 +1777,10 @@ class Spider:
             parts.append('#'.join(
                 '第%d集$XMF|%s|%d|h0' % (k, nm, k) for k in range(1, eps + 1)))
         xpx = _res.get('xpg') or []
+        for label, idx, cnt in (_res.get('hy') or []):
+            names.append(_HY_LAB)
+            parts.append('#'.join(
+                '第%d集$XMF|%s|%d|y' % (k, nm, k) for k in range(1, cnt + 1)))
         for label, idx, cnt in xpx:
             names.append(label)
             parts.append('#'.join(

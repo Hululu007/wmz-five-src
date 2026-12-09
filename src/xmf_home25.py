@@ -187,6 +187,8 @@ def _xf_search(kw, limit=6):
             continue
         if nm in _seen:
             continue
+        if '咕噜' in str(it.get('vod_remarks') or ''):
+            continue
         _seen.add(nm)
         it = dict(it)
         it['vod_id'] = 'XF|' + vid
@@ -210,7 +212,24 @@ def _xf_detail(vid):
     if not o:
         return {'list': []}
     r = _xf_q(o.detailContent, [vid])
-    return r if isinstance(r, dict) else {'list': []}
+    if not isinstance(r, dict):
+        return {'list': []}
+    try:
+        it = (r.get('list') or [{}])[0]
+        fl = str(it.get('vod_play_from') or '').split('$$$')
+        ul = str(it.get('vod_play_url') or '').split('$$$')
+        keep_f, keep_u = [], []
+        for i, f in enumerate(fl):
+            if '咕噜' in f:
+                continue
+            keep_f.append(f)
+            keep_u.append(ul[i] if i < len(ul) else '')
+        if keep_f:
+            it['vod_play_from'] = '$$$'.join(keep_f)
+            it['vod_play_url'] = '$$$'.join(keep_u)
+    except Exception:
+        pass
+    return r
 
 
 def _xf_play(flag, sid):
