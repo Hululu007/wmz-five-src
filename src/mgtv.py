@@ -393,6 +393,178 @@ def _jz_play(name, ep, pref='自建4K-4'):
     return None
 
 
+def _pd_line_list(nm):
+    """片帝·4K：只挂它自家的 4K 官方线（独立 CDN，不与其他线重合）"""
+    ls = _pd_lines(nm)
+    if not ls:
+        return []
+    for f, u in ls:
+        if '4K' in str(f).upper() and '专享' not in str(f):
+            n = len([x for x in str(u).split('#') if x])
+            if n:
+                return [('片帝·4K', 0, n)]
+    return []
+
+
+_XPG_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+            'gaijinxiang/wmz-five-src/main/src/xpg4k.py')
+_XPG_OBJ = {'o': None}
+
+
+def _xpg_obj():
+    if _XPG_OBJ['o'] is not None:
+        return _XPG_OBJ['o'] or None
+    _XPG_OBJ['o'] = False
+    try:
+        import requests as _rq
+        src = None
+        _loc = __import__('os').environ.get('XPG_SRC')
+        if _loc and __import__('os').path.exists(_loc):
+            src = open(_loc, encoding='utf-8').read()
+        if not src:
+            src = _rq.get(_XPG_URL, timeout=30).text
+        ns = {'__name__': 'xpg_emb'}
+        exec(compile(src, 'xpg_emb.py', 'exec'), ns)
+        o = ns['Spider']()
+        try:
+            o.init('')
+        except Exception:
+            pass
+        _XPG_OBJ['o'] = o
+        return o
+    except Exception:
+        return None
+
+
+_XPG_D = {}
+_XPG_TTL = 240
+
+
+def _xpg_detail(nm):
+    """小苹果：按片名取详情 -> (对象, 线路名, 选集串)"""
+    now = time.time()
+    c = _XPG_D.get(nm)
+    if c and now - c[0] < _XPG_TTL:
+        return c[1], c[2], c[3]
+    o = _xpg_obj()
+    if not o:
+        return None, [], []
+    cands = [nm]
+    m = re.search(r'《([^》]{1,30})》', nm)
+    if m:
+        cands.append(m.group(1).strip())
+    t = re.split(r'[，,。：:！!？?\s]+', nm)[0].strip()
+    if t and t not in cands:
+        cands.append(t)
+    lst = []
+    for cn in cands:
+        try:
+            r = o.searchContent(cn, False, '1')
+        except Exception:
+            r = None
+        if isinstance(r, dict) and (r.get('list') or []):
+            lst = r.get('list') or []
+            break
+    if not lst:
+        _XPG_D[nm] = (now, None, [], [])
+        return None, [], []
+    key = re.sub(r'\s+', '', nm)
+    pick = None
+    for it in lst[:6]:
+        if re.sub(r'\s+', '', str(it.get('vod_name') or '')) == key:
+            pick = it
+            break
+    if pick is None:
+        pick = lst[0]
+    try:
+        d = o.detailContent([pick.get('vod_id')]) or {}
+        v = (d.get('list') or [None])[0]
+    except Exception:
+        v = None
+    if not v:
+        _XPG_D[nm] = (now, None, [], [])
+        return None, [], []
+    frs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
+    urs = (v.get('vod_play_url') or '').split('$$$')
+    if len(_XPG_D) > 40:
+        _XPG_D.clear()
+    _XPG_D[nm] = (now, o, frs, urs)
+    return o, frs, urs
+
+
+def _xpg_k4(f):
+    s = str(f).upper()
+    return ('4K' in s) or ('2160' in s)
+
+
+def _xpg_line_list(nm):
+    """真蓝光4K：优先站点自带的「真蓝光4K」，没有才退 4K 专线"""
+    o, frs, urs = _xpg_detail(nm)
+    out = []
+    if not frs:
+        return out
+    picks = [i for i, f in enumerate(frs) if '真蓝光' in str(f)]
+    if not picks:
+        picks = [i for i, f in enumerate(frs) if _xpg_k4(f)]
+    for i in picks[:2]:
+        n = len([x for x in str(urs[i]).split('#') if x]) if i < len(urs) else 0
+        if not n:
+            continue
+        label = '真蓝光4K' if '真蓝光' in str(frs[i]) else ('小苹果·%s' % str(frs[i]))
+        out.append((label, i, n))
+    return out
+
+
+def _xpg_ok(url, hdr=None):
+    try:
+        import requests as _rq
+        r = _rq.get(url, headers=dict(hdr or {}), timeout=5, stream=True)
+        ok = r.status_code < 400
+        try:
+            r.close()
+        except Exception:
+            pass
+        return ok
+    except Exception:
+        return False
+
+
+def _xpg_play(nm, ep, idx=None):
+    o, frs, urs = _xpg_detail(nm)
+    if not frs:
+        return None
+    cand = []
+    if idx is not None and 0 <= idx < len(frs):
+        cand.append(idx)
+    for i, f in enumerate(frs):
+        if i not in cand and _xpg_k4(f):
+            cand.append(i)
+    for i in cand[:4]:
+        segs = [x for x in str(urs[i]).split('#') if x] if i < len(urs) else []
+        _epi = int(ep)
+        if not segs or _epi < 1 or _epi > len(segs):
+            continue
+        seg = segs[_epi - 1].split('$', 1)[-1]
+
+        def _call(_f=frs[i], _s=seg):
+            try:
+                return o.playerContent(_f, _s, None) or {}
+            except Exception:
+                return {}
+
+        try:
+            res = _run_to(_call, 8) or {}
+        except Exception:
+            res = {}
+        url = str(res.get('url') or '')
+        if not url.startswith('http'):
+            continue
+        hdr = res.get('header') or {}
+        if _xpg_ok(url, hdr):
+            res.setdefault('parse', 0)
+            res.setdefault('jx', 0)
+            return res
+    return None
 
 _PD_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
            'gaijinxiang/wmz-five-src/main/src/pd4k.py')
@@ -1259,6 +1431,16 @@ def _xmf_resolve(nm, ep, li):
             return _hj_play(nm, ep) or None
         except Exception:
             return None
+    if code.startswith('p'):
+        try:
+            return _pd_play(nm, ep)
+        except Exception:
+            return None
+    if code.startswith('x'):
+        try:
+            return _xpg_play(nm, ep, int(code[1:]))
+        except Exception:
+            return None
     if code.startswith('h'):
         try:
             return _hj_play_idx(nm, ep, int(code[1:]))
@@ -1414,6 +1596,15 @@ class Spider:
             names.append(label)
             parts.append('#'.join(
                 '第%d集$XMF|%s|%d|x%d' % (k, nm, k, idx) for k in range(1, cnt + 1)))
+        pdx = []
+        try:
+            pdx = _pd_line_list(nm)
+        except Exception:
+            pdx = []
+        for label, idx, cnt in pdx:
+            names.append(label)
+            parts.append('#'.join(
+                '第%d集$XMF|%s|%d|p' % (k, nm, k) for k in range(1, cnt + 1)))
         item = {'vod_id': 'mg|' + nm, 'vod_name': nm, 'vod_pic': pic,
                 'vod_content': '', 'vod_remarks': '%d集' % eps,
                 'vod_play_from': '$$$'.join(names),

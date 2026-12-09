@@ -3549,6 +3549,12 @@ def _xmf_resolve(nm, ep, li):
             return _qp_play_idx(nm, ep, int(code[1:]))
         except Exception:
             return None
+    if code.startswith('p'):
+        # 片帝·4K
+        try:
+            return _pd_play(nm, ep)
+        except Exception:
+            return None
     if code.startswith('x'):
         # 小苹果·真蓝光4K
         try:
@@ -3672,6 +3678,16 @@ def _xmf_patch_detail(self, ids):
                 _xpx = _xpg_line_list(nm)
             except Exception:
                 _xpx = []
+            _pdx = []
+            try:
+                _pdx = _pd_line_list(nm)
+            except Exception:
+                _pdx = []
+            for label, idx, cnt in _pdx:
+                _names.append(label)
+                parts.append('#'.join(
+                    '第%d集$XMF|%s|%d|p' % (k + 1, nm, k + 1)
+                    for k in range(cnt)))
             for label, idx, cnt in _xpx:
                 _names.append(label)
                 parts.append('#'.join(
@@ -3710,6 +3726,19 @@ def _xmf_patch_play(self, flag, id, vipFlags):
     return _XMF_ORIG_PLAY(self, flag, id, vipFlags)
 
 
+
+
+def _pd_line_list(nm):
+    """片帝·4K：只挂它自家的 4K 官方线（独立 CDN，不与其他线重合）"""
+    ls = _pd_lines(nm)
+    if not ls:
+        return []
+    for f, u in ls:
+        if '4K' in str(f).upper() and '专享' not in str(f):
+            n = len([x for x in str(u).split('#') if x])
+            if n:
+                return [('片帝·4K', 0, n)]
+    return []
 
 _XPG_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
             'gaijinxiang/wmz-five-src/main/src/xpg4k.py')
