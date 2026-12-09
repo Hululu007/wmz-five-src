@@ -1928,9 +1928,8 @@ class Spider:
                         'vod_pic': _a['pic'],
                         'vod_remarks': '%d集' % _n,
                         'vod_content': '',
-                        'vod_play_from': '芒果TV·4K$$$芒果·4K$$$芒果',
-                        'vod_play_url': _tv4 + '$$$' + _fourk + '$$$' +
-                        '#'.join('%s$%s' % (n, u) for n, u in _a['eps'])}]}
+                        'vod_play_from': '芒果TV·4K',
+                        'vod_play_url': _tv4}]}
         except Exception:
             pass
         return self._detail_orig(ids)
@@ -1956,11 +1955,9 @@ class Spider:
         if eps <= 0:
             eps = 40
         parts = []
-        names = ['芒果TV·4K', '芒果·4K']
+        names = ['芒果TV·4K']
         parts.append('#'.join(
             '第%d集$MGTV4K|%s|%d' % (k, nm, k) for k in range(1, eps + 1)))
-        parts.append('#'.join(
-            '第%d集$MG4K|%s|%d' % (k, nm, k) for k in range(1, eps + 1)))
         for li in range(len(_XMF_LINES) - 1):
             names.append(_XMF_LINES[li])
             parts.append('#'.join(
