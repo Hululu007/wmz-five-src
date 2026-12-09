@@ -1184,6 +1184,20 @@ def maccms_detail_pans(site, detail_url):
     return found, html
 
 
+def qp_detail_name(html):
+    """从 maccms 详情页抽片名，用于去趣盘搜同片多个分享"""
+    if not html:
+        return ""
+    m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)', html)
+    if not m:
+        m = re.search(r"<title>(.*?)</title>", html, re.S)
+    if not m:
+        m = re.search(r"<h1[^>]*>(.*?)</h1>", html, re.S)
+    t = re.sub(r"<[^>]+>", "", m.group(1)).strip() if m else ""
+    t = re.split(r"\s*[-_|｜]\s*|\s+", t)[0].strip()
+    return t
+
+
 def maccms_api_list(site, cat_id, pg):
     try:
         url = (f"{site['url']}/index.php/ajax/data?mid=1&tid={quote(str(cat_id))}"
@@ -1248,6 +1262,7 @@ def maccms_category(site, tid, pg, extend):
 class Spider(Spider):
     def __init__(self):
         self.site = None
+        self._name_cache = {}
         self.quark = None
         self.proxy = None
         self.accel_on = True
@@ -1303,6 +1318,7 @@ class Spider(Spider):
             vods = [v for v in vods if _is4k(v["vod_name"] + " " + str(v.get("vod_remarks")))]
         for v in vods:
             v["vod_id"] = SITE["id"] + "@" + str(v["vod_id"])
+            self._name_cache[str(v["vod_id"]).split("@", 1)[-1]] = v.get("vod_name", "")
         return {"list": vods, "page": pg, "pagecount": 999, "limit": 90, "total": 999999}
 
     def searchContent(self, key, quick, pg="1"):
@@ -1313,16 +1329,21 @@ class Spider(Spider):
             vods = []
         for v in vods:
             v["vod_id"] = SITE["id"] + "@" + str(v["vod_id"])
+            self._name_cache[str(v["vod_id"]).split("@", 1)[-1]] = v.get("vod_name", "")
         return {"list": vods}
 
     _qp_cache = {}
+    _qp_items_cache = {}
 
     def _qp_clean(self, title):
         t = re.sub(r"</?em>", "", title or "")
         t = re.sub(r"\[[^\]]*\]", "", t)
         t = re.sub(r"【[^】]*】|\([^\)]*\)|（[^）]*）", "", t)
-        t = re.split(r"[|｜/／,，.。:：!！?？\s]+", t)[0]
-        return t.strip()
+        t = re.split(r"[|｜/／,，.。:：!！?？\s]+", t)[0].strip()
+        m = re.search(r"[^【\[\(（]*?第[一二三四五六七八九十百0-9]+季", t)
+        if m and len(m.group(0)) >= 3:
+            t = m.group(0)
+        return t
 
     def _qp_items(self, url):
         try:
@@ -1351,9 +1372,7 @@ class Spider(Spider):
                         u = v["vod_id"]
                         if "pan.quark.cn" not in u:
                             continue
-                        if _tier(v["vod_name"], base) < 3:
-                            continue
-                        if not _is4k(v["vod_name"] + " " + str(v.get("vod_remarks"))):
+                        if _tier(v["vod_name"], base) < 1:
                             continue
                         if "真人" in v["vod_name"] and "真人" not in base:
                             continue
@@ -1363,12 +1382,24 @@ class Spider(Spider):
         urls = [v["vod_id"] for v in cands][:6]
         if seed_url and seed_url not in urls:
             urls.insert(0, seed_url)
+        _TITLES = dict((v["vod_id"], v["vod_name"]) for v in cands)
         scored = []
-        for u in urls:
+
+        def _probe(u):
             try:
-                items = self.quark.list_videos(u, limit=20)
+                _it = self.quark.list_videos(u, limit=500)
             except Exception:
-                items = []
+                _it = []
+            if _it:
+                self._qp_items_cache[u] = (time.time(), _it)
+            return u, _it
+
+        try:
+            with ThreadPoolExecutor(max_workers=6) as ex:
+                got = list(ex.map(_probe, urls))
+        except Exception:
+            got = [(u, []) for u in urls]
+        for u, items in got:
             if not items:
                 continue
             names = [str(it.get("file_name", "")).lower() for it in items]
@@ -1377,10 +1408,11 @@ class Spider(Spider):
             mp4 = sum(1 for n in names if n.endswith((".mp4", ".m4v")))
             # 0=能硬解的优先，1=中性，2=纯 HEVC（盒子多半解不了）
             grade = 0 if (h264 or (mp4 and not hevc)) else (2 if hevc >= max(1, len(names) // 2) else 1)
-            is4k = 1 if any(("2160" in n or "4k" in n or "uhd" in n) for n in names) else 0
+            is4k = 1 if (any(("2160" in n or "4k" in n or "uhd" in n) for n in names)
+                          or _is4k(_TITLES.get(u, "") + " " + str(seed_url == u))) else 0
             scored.append((grade, -is4k, -len(items), u))
         scored.sort()
-        best = [scored[0][3]] if scored else []
+        best = [x[3] for x in scored[:6]]
         self._qp_cache[key] = (time.time(), best)
         return best
 
@@ -1393,6 +1425,12 @@ class Spider(Spider):
             return {"list": [{"vod_id": vod_id, "vod_name": real, "vod_pic": "",
                               "vod_play_from": "提示", "vod_play_url": "仅支持夸克分享$none"}]}
         name = getattr(self, "_name_cache", {}).get(real, "")
+        if not name:
+            try:
+                _pd, _ph = maccms_detail_pans(self.site, real)
+                name = qp_detail_name(_ph)
+            except Exception:
+                name = ""
         try:
             best = self._qp_pick(name, real)
             if not best:
@@ -1483,10 +1521,16 @@ class Spider(Spider):
     def _build_vod(self, vod_id, title, pic, content, pans):
         quark_lines = []
         for link in pans.get("夸克", []):
-            try:
-                items = self.quark.list_videos(link, limit=500)
-            except Exception:
-                items = []
+            _ch = self._qp_items_cache.get(link)
+            if _ch and time.time() - _ch[0] < 600:
+                items = _ch[1]
+            else:
+                try:
+                    items = self.quark.list_videos(link, limit=500)
+                except Exception:
+                    items = []
+                if items:
+                    self._qp_items_cache[link] = (time.time(), items)
             if items:
                 eps = []
                 items = [it for it in items if not str(it.get("file_name", "")).lower().endswith((".iso", ".img"))]
@@ -1497,10 +1541,12 @@ class Spider(Spider):
                 if eps:
                     quark_lines.append((len(eps), "#".join(eps)))
         play_from, play_url = [], []
+        _MARK = "①②③④⑤⑥⑦⑧⑨"
         for i, (cnt, urls) in enumerate(sorted(quark_lines, key=lambda x: -x[0])):
             low = str(urls).lower()
             tag = "夸克4K" if ("2160" in low or "4k" in low) else "夸克"
-            play_from.append(f"趣盘·{tag} {cnt}集")
+            mk = _MARK[i] if i < len(_MARK) else str(i + 1)
+            play_from.append(f"趣盘·{tag}{mk} {cnt}集")
             play_url.append(urls)
         if not play_from:
             play_from, play_url = ["提示"], ["夸克分享已失效或未找到夸克链接，请返回换一条$none"]

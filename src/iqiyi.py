@@ -3013,7 +3013,7 @@ def _hj_play(nm, ep):
 
 
 _QP_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py')
+           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=qp1')
 _QP_OBJ = {'o': None}
 
 
