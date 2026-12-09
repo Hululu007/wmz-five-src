@@ -1379,7 +1379,7 @@ class Spider:
                 '第%d集$XMF|%s|%d|%d' % (k, nm, k, li) for k in range(1, eps + 1)))
         sxx = []
         try:
-            sxx = _sx_line_list(nm)
+            sxx = _run_to(lambda: _sx_line_list(nm), 5) or []
         except Exception:
             sxx = []
         hjx = []
@@ -1405,6 +1405,15 @@ class Spider:
             names.append(_XMF_LINES[-1])
             parts.append('#'.join(
                 '第%d集$XMF|%s|%d|4' % (k, nm, k) for k in range(1, eps + 1)))
+        xpx = []
+        try:
+            xpx = _xpg_line_list(nm)
+        except Exception:
+            xpx = []
+        for label, idx, cnt in xpx:
+            names.append(label)
+            parts.append('#'.join(
+                '第%d集$XMF|%s|%d|x%d' % (k, nm, k, idx) for k in range(1, cnt + 1)))
         item = {'vod_id': 'mg|' + nm, 'vod_name': nm, 'vod_pic': pic,
                 'vod_content': '', 'vod_remarks': '%d集' % eps,
                 'vod_play_from': '$$$'.join(names),
