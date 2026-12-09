@@ -2458,18 +2458,14 @@ def _xmf_patch_detail(self, ids):
             else:
                 _names.append('双星·夸克4K')
                 parts.append('#'.join(
-                    '第%d集$XMF|%s|%d|4' % (k + 1, nm, k + 1) for k in range(len(eps))))
+                    '第%d集$XMF|%s|%d|h0' % (k + 1, nm, k + 1) for k in range(len(eps))))
             if _hjx:
                 for label, idx, cnt in _hjx:
                     _names.append(label)
                     parts.append('#'.join(
                         '第%d集$XMF|%s|%d|h%d' % (k + 1, nm, k + 1, idx)
                         for k in range(cnt)))
-            else:
-                _names.append(_XMF_LINES[-1])
-                parts.append('#'.join(
-                    '%s$XMF|%s|%d|4' % (t, nm, k + 1)
-                    for k, t in enumerate(eps)))
+
             _fl, _ul = _dedup_lines(_names, parts)
             it['vod_play_from'] = '$$$'.join(_fl)
             it['vod_play_url'] = '$$$'.join(_ul)

@@ -1722,7 +1722,7 @@ class Spider:
         else:
             play_from.append('双星·夸克4K')
             play_url.append('#'.join(
-                '%s$XM|4|%s|%d' % ((lb or ('第%d集' % (k + 1))), _t, k + 1)
+                '%s$XM|h0|%s|%d' % ((lb or ('第%d集' % (k + 1))), _t, k + 1)
                 for k, lb in enumerate(_lbls)))
         _hjx = _box.get('hj') or []
         if _hjx:
@@ -1730,11 +1730,7 @@ class Spider:
                 play_from.append(_label)
                 play_url.append('#'.join(
                     '第%d集$XM|h%d|%s|%d' % (k, _idx, _t, k) for k in range(1, _cnt + 1)))
-        else:
-            play_from.append('趣盘·夸克4K')
-            play_url.append('#'.join(
-                '%s$XM|4|%s|%d' % ((lb or ('第%d集' % (k + 1))), _t, k + 1)
-                for k, lb in enumerate(_lbls)))
+
         _dtc[title] = (time.time() + 600, dict(_box))
         while len(_dtc) > 30:
             _dtc.pop(next(iter(_dtc)), None)
