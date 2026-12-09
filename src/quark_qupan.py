@@ -1365,52 +1365,59 @@ class Spider(Spider):
         return items
 
     def _qp_pick(self, name, seed_url):
+        """在多个分享/多个文件里挑一个最优：种子优先（快），种子无效才搜同片其它分享"""
         key = re.sub(r"\s+", "", name or seed_url)
         ent = self._qp_cache.get(key)
         if ent and time.time() - ent[0] < 1800:
             return ent[1]
-        cands = []
-        base = self._qp_clean(name) if name else ""
-        if base:
-            for q in (base,):
-                for pg in (1, 2):
-                    try:
-                        rows = qupan_query(self.site, q, pg)
-                    except Exception:
-                        rows = []
-                    for v in rows:
-                        u = v["vod_id"]
-                        if "pan.quark.cn" not in u:
-                            continue
-                        if _tier(v["vod_name"], base) < 1:
-                            continue
-                        if "真人" in v["vod_name"] and "真人" not in base:
-                            continue
-                        if u in [x["vod_id"] for x in cands]:
-                            continue
-                        cands.append(v)
-        cands.sort(key=lambda v: 0 if _is4k(v["vod_name"] + " " + str(v.get("vod_remarks"))) else 1)
-        urls = [v["vod_id"] for v in cands][:5]
-        if seed_url and seed_url not in urls:
-            urls.insert(0, seed_url)
-        _TITLES = dict((v["vod_id"], v["vod_name"]) for v in cands)
-        scored = []
 
         def _probe(u):
+            ch = self._qp_items_cache.get(u)
+            if ch and time.time() - ch[0] < 600:
+                return u, ch[1]
             try:
-                _it = self.quark.list_videos(u, limit=200)
+                it = self.quark.list_videos(u, limit=200)
             except Exception:
-                _it = []
-            if _it:
-                self._qp_items_cache[u] = (time.time(), _it)
-            return u, _it
+                it = []
+            if it:
+                self._qp_items_cache[u] = (time.time(), it)
+            return u, it
 
-        # 硬预算 1.9 秒：详情页整块只等 2.5 秒，扫不完的分享下次进详情再从缓存补齐
+        if seed_url:
+            _u, _it = _probe(seed_url)
+            if _it:
+                self._qp_cache[key] = (time.time(), [seed_url])
+                return [seed_url]
+
+        base = self._qp_clean(name) if name else ""
+        cands = []
+        if base:
+            for pg in (1, 2):
+                try:
+                    rows = qupan_query(self.site, base, pg)
+                except Exception:
+                    rows = []
+                for v in rows:
+                    u = v["vod_id"]
+                    if "pan.quark.cn" not in u:
+                        continue
+                    if _tier(v["vod_name"], base) < 1:
+                        continue
+                    if "真人" in v["vod_name"] and "真人" not in base:
+                        continue
+                    if u in [x["vod_id"] for x in cands]:
+                        continue
+                    cands.append(v)
+                if len(cands) >= 8:
+                    break
+        cands.sort(key=lambda v: 0 if _is4k(v["vod_name"] + " " + str(v.get("vod_remarks"))) else 1)
+        urls = [v["vod_id"] for v in cands][:5]
+        _TITLES = dict((v["vod_id"], v["vod_name"]) for v in cands)
         got = []
         try:
             ex = ThreadPoolExecutor(max_workers=6)
             futs = [ex.submit(_probe, u) for u in urls]
-            for f_ in as_completed(futs, timeout=2.6):
+            for f_ in as_completed(futs, timeout=2.0):
                 try:
                     got.append(f_.result())
                 except Exception:
@@ -1418,6 +1425,7 @@ class Spider(Spider):
             ex.shutdown(wait=False)
         except Exception:
             pass
+        scored = []
         for u, items in got:
             if not items:
                 continue
@@ -1428,17 +1436,19 @@ class Spider(Spider):
             hevc = sum(1 for n in names if ("265" in n or "hevc" in n))
             h264 = sum(1 for n in names if ("264" in n or "avc" in n))
             mp4 = sum(1 for n in names if n.endswith((".mp4", ".m4v")))
-            # 0=能硬解的优先，1=中性，2=纯 HEVC（盒子多半解不了）
             grade = 0 if (h264 or (mp4 and not hevc)) else (2 if hevc >= max(1, len(names) // 2) else 1)
             is4k = 1 if (any(("2160" in n or "4k" in n or "uhd" in n) for n in names)
-                          or _is4k(_TITLES.get(u, ""))) else 0
+                         or _is4k(_TITLES.get(u, ""))) else 0
             _k3 = re.sub(r"[^\u4e00-\u9fa5]", "", base or "")[:3]
             hit = 1 if (_k3 and any(_k3 in n for n in names)) else 0
             _junk = 1 if any(k in (_TITLES.get(u, "") + "".join(names)) for k in
                              ("演唱会", "花絮", "特辑", "周边", "先导", "采访", "见面会")) else 0
-            scored.append((_junk, -is4k, -hit, grade, -len(items), u))
+            scored.append((-is4k, -hit, -len(names), _junk, grade, u))
         scored.sort()
-        best = [x[-1] for x in scored[:1]]
+        big = [x for x in scored if -x[2] >= 5]
+        if big:
+            scored = big
+        best = [scored[0][-1]] if scored else []
         self._qp_cache[key] = (time.time(), best)
         return best
 
