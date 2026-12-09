@@ -1385,7 +1385,11 @@ class Spider(Spider):
                               "vod_play_from": "提示", "vod_play_url": "仅支持夸克分享$none"}]}
         name = getattr(self, "_name_cache", {}).get(real, "")
         try:
-            best = self._qp_pick(name, real) or [real]
+            best = self._qp_pick(name, real)
+            if not best:
+                return {"list": [{"vod_id": vod_id, "vod_name": name or real, "vod_pic": "",
+                                  "vod_play_from": "提示",
+                                  "vod_play_url": "趣盘暂无可用4K源，请换别的线路$none"}]}
             return {"list": [self._build_vod(vod_id, name or real, "", "", {"夸克": best})]}
         except Exception:
             return {"list": []}
