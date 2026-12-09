@@ -1544,10 +1544,27 @@ def _xmf_resolve(nm, ep, li):
         except Exception:
             return None
     if code.startswith('h'):
+        # 觅盘第 N 条线：网盘文件够就用自己的，不够（集数已按官方补齐）就退回官方 4K
+        _r = None
         try:
-            return _hj_play_idx(nm, ep, int(code[1:]))
+            _r = _hj_play_idx(nm, ep, int(code[1:]))
         except Exception:
-            return None
+            _r = None
+        if _r:
+            return _r
+        for _s in ('mn0', 'mn1', 'pd'):
+            try:
+                if _s == 'mn0':
+                    _r = _mino_play(nm, ep, 0, idx=0)
+                elif _s == 'mn1':
+                    _r = _mino_play(nm, ep, 1, idx=1)
+                else:
+                    _r = _pd_play(nm, ep)
+                if _r:
+                    return _r
+            except Exception:
+                continue
+        return None
     try:
         li = int(li)
     except Exception:
@@ -1705,13 +1722,15 @@ class Spider:
                 '第%d集$XMF|%s|%d|4' % (k, nm, k) for k in range(1, eps + 1)))
         if hjx:
             for label, idx, cnt in hjx:
+                if cnt < eps and eps >= 5:
+                    cnt = eps
                 names.append(label)
                 parts.append('#'.join(
                     '第%d集$XMF|%s|%d|h%d' % (k, nm, k, idx) for k in range(1, cnt + 1)))
         else:
             names.append(_XMF_LINES[-1])
             parts.append('#'.join(
-                '第%d集$XMF|%s|%d|4' % (k, nm, k) for k in range(1, eps + 1)))
+                '第%d集$XMF|%s|%d|h0' % (k, nm, k) for k in range(1, eps + 1)))
         xpx = []
         try:
             xpx = _xpg_line_list(nm)

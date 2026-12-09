@@ -2004,7 +2004,7 @@ class Spider:
         else:
             play_from.append('觅盘·夸克4K')
             play_url.append('#'.join(
-                '%s$XM|4|%s|%d' % ((lb or ('第%d集' % (k + 1))), _t, k + 1)
+                '%s$XM|h0|%s|%d' % ((lb or ('第%d集' % (k + 1))), _t, k + 1)
                 for k, lb in enumerate(_lbls)))
         try:
             _xpx = _xpg_line_list(_t)
@@ -2190,10 +2190,28 @@ class Spider:
         except Exception:
             hj = []
         if str(li).startswith('h'):
+            _r = None
             try:
-                return self._hj_idx(nm, ep, int(str(li)[1:]))
+                _r = self._hj_idx(nm, ep, int(str(li)[1:]))
             except Exception:
-                return None
+                _r = None
+            if _r:
+                return _r
+            # 网盘文件不够（集数按官方补齐后会出现）就退回官方源
+            for _lst in (mn[0:1], mn[1:2]):
+                for _name, _u in _lst:
+                    _segs = [x for x in str(_u).split('#') if x]
+                    if not (0 < int(ep) <= len(_segs)):
+                        continue
+                    _sg = _segs[int(ep) - 1]
+                    _tok = _sg.split('$', 1)[-1] if '$' in _sg else _sg
+                    try:
+                        _pr = self._player(_name, _tok, None)
+                    except Exception:
+                        _pr = None
+                    if isinstance(_pr, dict) and str(_pr.get('url') or '').startswith('http'):
+                        return _pr
+            return None
         if str(li).startswith('x'):
             try:
                 return _xpg_play(nm, ep, int(str(li)[1:]))

@@ -3776,17 +3776,49 @@ def _xmf_resolve(nm, ep, li):
         except Exception:
             return None
     if code.startswith('h'):
-        # 觅盘内的第 N 条线：只走觅盘自家源，不兜底
+        # 觅盘第 N 条线：网盘文件够就用自己的，不够（集数已按官方补齐）就退回官方 4K
+        _r = None
         try:
-            return _hj_play_idx(nm, ep, int(code[1:]))
+            _r = _hj_play_idx(nm, ep, int(code[1:]))
         except Exception:
-            return None
+            _r = None
+        if _r:
+            return _r
+        for _s in ('mn0', 'mn1', 'pd'):
+            try:
+                if _s == 'mn0':
+                    _r = _mino_play(nm, ep, 0, idx=0)
+                elif _s == 'mn1':
+                    _r = _mino_play(nm, ep, 1, idx=1)
+                else:
+                    _r = _pd_play(nm, ep)
+                if _r:
+                    return _r
+            except Exception:
+                continue
+        return None
     if code.startswith('q'):
-        # 趣盘补线：只有验证到能播的夸克分享才挂
+        # 趣盘补线：网盘没这一集就退觅盘、再退官方
+        _r = None
         try:
-            return _qp_play_idx(nm, ep, int(code[1:]))
+            _r = _qp_play_idx(nm, ep, int(code[1:]))
         except Exception:
-            return None
+            _r = None
+        if _r:
+            return _r
+        for _s in ('hj0', 'mn0', 'mn1'):
+            try:
+                if _s == 'hj0':
+                    _r = _hj_play_idx(nm, ep, 0)
+                elif _s == 'mn0':
+                    _r = _mino_play(nm, ep, 0, idx=0)
+                else:
+                    _r = _mino_play(nm, ep, 1, idx=1)
+                if _r:
+                    return _r
+            except Exception:
+                continue
+        return None
     if code.startswith('p'):
         # 片帝·4K
         try:
@@ -3794,11 +3826,27 @@ def _xmf_resolve(nm, ep, li):
         except Exception:
             return None
     if code.startswith('x'):
-        # 小苹果·真蓝光4K
+        # 小苹果·真蓝光4K；它没这一集就退觅盘/官方
+        _r = None
         try:
-            return _xpg_play(nm, ep, int(code[1:]))
+            _r = _xpg_play(nm, ep, int(code[1:]))
         except Exception:
-            return None
+            _r = None
+        if _r:
+            return _r
+        for _s in ('hj0', 'mn0', 'mn1'):
+            try:
+                if _s == 'hj0':
+                    _r = _hj_play_idx(nm, ep, 0)
+                elif _s == 'mn0':
+                    _r = _mino_play(nm, ep, 0, idx=0)
+                else:
+                    _r = _mino_play(nm, ep, 1, idx=1)
+                if _r:
+                    return _r
+            except Exception:
+                continue
+        return None
     try:
         li = int(li)
     except Exception:
@@ -3920,6 +3968,8 @@ def _xmf_patch_detail(self, ids):
                     '第%d集$XMF|%s|%d|4' % (k + 1, nm, k + 1) for k in range(len(eps))))
             if _hjx:
                 for label, idx, cnt in _hjx:
+                    if cnt < len(eps):
+                        cnt = len(eps)
                     _names.append(label)
                     parts.append('#'.join(
                         '第%d集$XMF|%s|%d|h%d' % (k + 1, nm, k + 1, idx)
@@ -3927,7 +3977,7 @@ def _xmf_patch_detail(self, ids):
             else:
                 _names.append(_XMF_LINES[-1])
                 parts.append('#'.join(
-                    '%s$XMF|%s|%d|4' % (t, nm, k + 1)
+                    '%s$XMF|%s|%d|h0' % (t, nm, k + 1)
                     for k, t in enumerate(eps)))
             _qpx = []
             try:
@@ -3955,6 +4005,8 @@ def _xmf_patch_detail(self, ids):
                     '第%d集$XMF|%s|%d|x%d' % (k + 1, nm, k + 1, idx)
                     for k in range(cnt)))
             for label, idx, cnt in _qpx:
+                if cnt < len(eps) and len(eps) >= 5:
+                    cnt = len(eps)
                 _names.append(label)
                 parts.append('#'.join(
                     '第%d集$XMF|%s|%d|q%d' % (k + 1, nm, k + 1, idx)
