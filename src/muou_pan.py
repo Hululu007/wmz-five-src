@@ -1510,6 +1510,9 @@ class Spider(Spider):
                 if not items:
                     continue
                 eps = []
+                items = [it for it in items if not str(it.get("file_name", "")).lower().endswith((".iso", ".img"))]
+                if not items:
+                    continue
                 for i, it in enumerate(items):
                     lb = self._ep_display(it["file_name"], i + 1, it.get("size"))
                     eps.append("%s$%s~%s__%s+%s+%s" % (lb, kind, it["file_name"],
@@ -1669,6 +1672,8 @@ class Spider(Spider):
             try:
                 rest = play_id[2:]
                 head, pwd_id, fid_token = rest.rsplit("+", 2)
+                if head.lower().endswith((".iso", ".img")):
+                    return {"parse": 0, "msg": "ISO/IMG 蓝光原盘不支持在线播放，请选其它线路"}
                 fid = head.split("__", 1)[-1] if "__" in head else head
                 rst = self._quark_play(pwd_id, fid, fid_token)
                 if rst.get("url"):

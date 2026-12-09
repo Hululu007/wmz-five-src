@@ -1414,11 +1414,13 @@ class Spider(Spider):
                 items = []
             if items:
                 eps = []
+                items = [it for it in items if not str(it.get("file_name", "")).lower().endswith((".iso", ".img"))]
                 for i, it in enumerate(items):
                     lb = self._ep_display(it["file_name"], i + 1, it.get("size"))
                     eps.append(f"{lb}$Q~{it['file_name']}__{it['fid']}+{it['pwd_id']}"
                                f"+{it['share_fid_token']}")
-                quark_lines.append((len(eps), "#".join(eps)))
+                if eps:
+                    quark_lines.append((len(eps), "#".join(eps)))
         play_from, play_url = [], []
         for i, (cnt, urls) in enumerate(sorted(quark_lines, key=lambda x: -x[0])):
             play_from.append(f"夸克无限{cnt}集#{i + 1}")
@@ -1544,6 +1546,8 @@ class Spider(Spider):
             try:
                 rest = play_id[2:]
                 head, pwd_id, fid_token = rest.rsplit("+", 2)
+                if head.lower().endswith((".iso", ".img")):
+                    return {"parse": 0, "msg": "ISO/IMG 蓝光原盘不支持在线播放，请选其它线路"}
                 fid = head.split("__", 1)[-1] if "__" in head else head
                 rst = self._quark_play(pwd_id, fid, fid_token)
                 if rst.get("url"):
