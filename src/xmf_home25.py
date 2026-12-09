@@ -615,7 +615,7 @@ class Spider:
             return None
 
     _JZ_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-               'gaijinxiang/wmz-five-src/main/src/jz4k.py')
+               'gaijinxiang/wmz-five-src/main/src/jz4k2.py')
 
     def _jz(self):
         obj = getattr(self, '_jz_obj', None)

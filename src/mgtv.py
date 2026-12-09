@@ -235,7 +235,7 @@ def _mino_play(name, ep, li, lname='', idx=None):
 
 
 _JZ_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/jz4k.py')
+           'gaijinxiang/wmz-five-src/main/src/jz4k2.py')
 _JZ_OBJ = {'o': None}
 _JZ_D = {}
 
@@ -245,7 +245,12 @@ def _jz_obj():
         return _JZ_OBJ['o'] or None
     _JZ_OBJ['o'] = False
     try:
-        src = _xmf_get(_JZ_URL)
+        src = None
+        _loc = __import__('os').environ.get('JZ_SRC')
+        if _loc and __import__('os').path.exists(_loc):
+            src = open(_loc, encoding='utf-8').read()
+        if not src:
+            src = _xmf_get(_JZ_URL)
         ns = {'__name__': 'jz_emb'}
         exec(compile(src, 'jz_emb.py', 'exec'), ns)
         o = ns['Spider']()
@@ -312,22 +317,26 @@ _JZ_LIVE = {}
 
 
 def _jz_ok(url):
-    """橘子4K 播链探活：m3u8 要能读到 3840/2160p，mp4 要拉到 ftyp；否则换下一条，不转圈"""
+    """橘子播链轻探活：图片/HTML 页面一律判死（那是站点的广告页），视频流放行"""
     u = str(url or '')
     if not u.startswith('http'):
+        return False
+    if '/m.php' in u:
         return False
     if u in _JZ_LIVE:
         return _JZ_LIVE[u]
     ok = False
     try:
-        req = urllib.request.Request(u, headers={'User-Agent': 'okhttp/3.12.0', 'Range': 'bytes=0-4095'})
-        with urllib.request.urlopen(req, timeout=14) as r:
+        import urllib.request as _uq
+        req = _uq.Request(u, headers={'User-Agent': 'okhttp/3.12.0', 'Range': 'bytes=0-4095'})
+        with _uq.urlopen(req, timeout=10) as r:
+            ct = str(r.headers.get('Content-Type') or '').lower()
             head = r.read(4096) or b''
-        if head.startswith(b'#EXTM3U'):
-            txt = head.decode('utf-8', 'ignore')
-            ok = bool(re.search(r'RESOLUTION=\d+x(2[1-9]\d\d|[3-9]\d\d\d)|3840x2160|2160p', txt, re.I))
+        if 'image' in ct or 'text/html' in ct or 'javascript' in ct:
+            ok = False
         else:
-            ok = head[4:8] == b'ftyp'
+            ok = bool(head) and (head[4:8] == b'ftyp' or head.startswith(b'#EXTM3U')
+                                 or 'video' in ct or 'octet-stream' in ct or 'mpegurl' in ct)
     except Exception:
         ok = False
     if len(_JZ_LIVE) > 200:
@@ -370,7 +379,7 @@ def _jz_play(name, ep, pref='自建4K-4'):
     order = [(f, u) for _s, f, u in order]
     o = _jz_obj()
     _got = False
-    for f, u in order[:2]:
+    for f, u in order[:4]:
         segs = [s for s in str(u).split('#') if s]
         if not segs:
             continue
@@ -382,8 +391,7 @@ def _jz_play(name, ep, pref='自建4K-4'):
         try:
             r = _run_to(lambda: o.playerContent(f, seg, None), 4) or {}
             url = str(r.get('url') or '')
-            if url.startswith('http') and len(url) > 25 and 'iqiyi.com' not in url \
-                    and (f == '自建4K-4' or _jz_ok(url)):
+            if url.startswith('http') and len(url) > 25 and 'iqiyi.com' not in url and _jz_ok(url):
                 r.setdefault('parse', 0)
                 r.setdefault('jx', 0)
                 return r
