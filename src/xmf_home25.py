@@ -1667,8 +1667,6 @@ class Spider:
             _js.append(threading.Thread(target=_job, args=('sx', lambda: self._sx_lines(title))))
         if 'hj' not in _box:
             _js.append(threading.Thread(target=_job, args=('hj', lambda: self._hj_lines(title))))
-        if 'mo' not in _box:
-            _js.append(threading.Thread(target=_job, args=('mo', lambda: self._mo_lines(title))))
         for _j in _js:
             _j.daemon = True
             _j.start()
@@ -1735,18 +1733,6 @@ class Spider:
             play_url.append('#'.join(
                 '%s$XM|4|%s|%d' % ((lb or ('第%d集' % (k + 1))), _t, k + 1)
                 for k, lb in enumerate(_lbls)))
-        _mox = _box.get('mo') or []
-        if _mox:
-            for _label, _code, _cnt in _mox:
-                play_from.append(_label)
-                play_url.append('#'.join(
-                    '第%d集$XM|%s|%s|%d' % (k, _code, _t, k) for k in range(1, _cnt + 1)))
-        else:
-            for _label, _code in (('木偶·夸克4K', 'm0'), ('木偶·UC4K', 'm1')):
-                play_from.append(_label)
-                play_url.append('#'.join(
-                    '%s$XM|%s|%s|%d' % ((lb or ('第%d集' % (k + 1))), _code, _t, k + 1)
-                    for k, lb in enumerate(_lbls)))
         _dtc[title] = (time.time() + 600, dict(_box))
         while len(_dtc) > 30:
             _dtc.pop(next(iter(_dtc)), None)

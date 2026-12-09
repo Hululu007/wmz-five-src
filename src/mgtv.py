@@ -1370,14 +1370,6 @@ class Spider:
                 names.append(_XMF_LINES[-1])
                 parts.append('#'.join(
                     '第%d集$XMF|%s|%d|4' % (k, nm, k) for k in range(1, eps + 1)))
-        try:
-            mox = _mo_line_list(nm)
-        except Exception:
-            mox = []
-        for label, code, cnt in mox:
-            names.append(label)
-            parts.append('#'.join(
-                '第%d集$XMF|%s|%d|%s' % (k, nm, k, code) for k in range(1, cnt + 1)))
         item = {'vod_id': 'mg|' + nm, 'vod_name': nm, 'vod_pic': pic,
                 'vod_content': '', 'vod_remarks': '%d集' % eps,
                 'vod_play_from': '$$$'.join(names),

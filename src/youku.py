@@ -3461,16 +3461,6 @@ def _xmf_patch_detail(self, ids):
                 parts.append('#'.join(
                     '%s$XMF|%s|%d|4' % (t, nm, k + 1)
                     for k, t in enumerate(eps)))
-            _mox = []
-            try:
-                _mox = _mo_line_list(nm)
-            except Exception:
-                _mox = []
-            for label, code, cnt in _mox:
-                _names.append(label)
-                parts.append('#'.join(
-                    '第%d集$XMF|%s|%d|%s' % (k + 1, nm, k + 1, code)
-                    for k in range(cnt)))
             _fl, _ul = _dedup_lines(_names, parts)
             it['vod_play_from'] = '$$$'.join(_fl)
             it['vod_play_url'] = '$$$'.join(_ul)
