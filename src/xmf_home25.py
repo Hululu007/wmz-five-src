@@ -1937,8 +1937,6 @@ class Spider:
         _js = []
         if 'mn' not in _box:
             _js.append(threading.Thread(target=_job, args=('mn', lambda: self._mn_pack(title))))
-        if 'pd' not in _box:
-            _js.append(threading.Thread(target=_job, args=('pd', lambda: self._pd_pack(title))))
         if 'jz' not in _box:
             _js.append(threading.Thread(target=_job, args=('jz', lambda: self._jz_pack(title))))
         if 'sx' not in _box:
@@ -1978,11 +1976,6 @@ class Spider:
                 continue
             play_from.append(mn_name)
             play_url.append(mn_url)
-        for pn, pu in (_box.get('pd') or []):
-            if pn in play_from:
-                continue
-            play_from.append(pn)
-            play_url.append(pu)
         for jn, ju in (_box.get('jz') or []):
             if jn in play_from:
                 continue
@@ -2183,10 +2176,6 @@ class Spider:
         except Exception:
             mn = []
         try:
-            pd = self._pd_pack(nm) or []
-        except Exception:
-            pd = []
-        try:
             jz = self._jz_pack(nm) or []
         except Exception:
             jz = []
@@ -2238,9 +2227,9 @@ class Spider:
             except Exception:
                 pass
             return None
-        pool = {'mn0': mn[0:1], 'mn1': mn[1:2], 'pd': pd, 'jz': jz, 'hj': hj}
-        chains = {0: ('mn0', 'pd', 'jz'), 1: ('mn1', 'pd', 'jz'),
-                  2: ('pd', 'jz', 'mn1'), 3: ('jz', 'pd', 'mn1'),
+        pool = {'mn0': mn[0:1], 'mn1': mn[1:2], 'jz': jz, 'hj': hj}
+        chains = {0: ('mn0', 'jz'), 1: ('mn1', 'jz'),
+                  2: ('jz', 'mn1'), 3: ('jz', 'mn1'),
                   4: ('hj',)}
         for k in chains.get(li, chains[3]):
             for name, url in pool.get(k, []):
@@ -2288,19 +2277,6 @@ class Spider:
                         r.setdefault('parse', 0)
                         r.setdefault('jx', 0)
                         return r
-            except Exception:
-                pass
-        if str(id).startswith('PD|') or flag.startswith('片帝·'):
-            try:
-                seg = str(id).split('|', 1)[1]
-                if '@@' in seg:
-                    tok, lid = seg.split('@@', 1)
-                    o = self._pd()
-                    if o:
-                        url = o.play(tok, lid)
-                        if str(url).startswith('http'):
-                            return {'parse': 0, 'url': url, 'jx': 0,
-                                    'header': {'User-Agent': o.ua}}
             except Exception:
                 pass
         if str(id).startswith('HJ|') or flag.startswith('觅盘·'):

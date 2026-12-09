@@ -1548,7 +1548,7 @@ def _xmf_resolve(nm, ep, li):
             return None
     if code.startswith('p'):
         try:
-            return _pd_play(nm, ep)
+            return _jz_play(nm, ep)
         except Exception:
             return None
     if code.startswith('x'):
@@ -1565,14 +1565,14 @@ def _xmf_resolve(nm, ep, li):
             _r = None
         if _r:
             return _r
-        for _s in ('mn0', 'mn1', 'pd'):
+        for _s in ('mn0', 'mn1', 'jz'):
             try:
                 if _s == 'mn0':
                     _r = _mino_play(nm, ep, 0, idx=0)
                 elif _s == 'mn1':
                     _r = _mino_play(nm, ep, 1, idx=1)
                 else:
-                    _r = _pd_play(nm, ep)
+                    _r = _jz_play(nm, ep)
                 if _r:
                     return _r
             except Exception:
@@ -1584,13 +1584,13 @@ def _xmf_resolve(nm, ep, li):
         li = 0
     # 每条线「自己的源优先，其余源兜底」，避免某站缺片就只剩空线
     chains = {
-        0: ('mn0', 'pd', 'jz'),
-        1: ('mn1', 'pd', 'jz'),
-        2: ('ht', 'pd', 'jz', 'mn1'),
-        3: ('jz', 'hj', 'pd', 'mn1'),
+        0: ('mn0', 'jz'),
+        1: ('mn1', 'jz'),
+        2: ('ht', 'jz', 'mn1'),
+        3: ('jz', 'hj', 'mn1'),
         4: ('sx',),
     }
-    for src in chains.get(li, ('pd', 'jz', 'hj', 'mn1')):
+    for src in chains.get(li, ('jz', 'hj', 'mn1')):
         try:
             if src == 'mn0':
                 r = _mino_play(nm, ep, 0, idx=0)
@@ -1600,8 +1600,6 @@ def _xmf_resolve(nm, ep, li):
                 r = _ht_play(nm, ep)
             elif src == 'hy':
                 r = _hy_play(nm, ep)
-            elif src == 'pd':
-                r = _pd_play(nm, ep)
             elif src == 'jz':
                 r = _jz_play(nm, ep)
             elif src == 'sx':
@@ -1753,15 +1751,6 @@ class Spider:
             names.append(label)
             parts.append('#'.join(
                 '第%d集$XMF|%s|%d|x%d' % (k, nm, k, idx) for k in range(1, cnt + 1)))
-        pdx = []
-        try:
-            pdx = _pd_line_list(nm)
-        except Exception:
-            pdx = []
-        for label, idx, cnt in pdx:
-            names.append(label)
-            parts.append('#'.join(
-                '第%d集$XMF|%s|%d|p' % (k, nm, k) for k in range(1, cnt + 1)))
         item = {'vod_id': 'mg|' + nm, 'vod_name': nm, 'vod_pic': pic,
                 'vod_content': '', 'vod_remarks': '%d集' % eps,
                 'vod_play_from': '$$$'.join(names),
