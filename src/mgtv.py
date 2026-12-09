@@ -478,6 +478,132 @@ def _xf_obj():
         return None
 
 
+# ---------------- 芒果官方搜索（pc/search/v2 + MD5 signature） ----------------
+MG_SALT = 'xHAa3YZflWLogZUOzl'
+MG_SEARCH_API = 'https://mobileso.bz.mgtv.com/pc/search/v2'
+
+
+def _mg_md5_sign(params):
+    import hashlib
+    parts = [(k, v) for k, v in params.items() if k != 'signature' and str(v).strip()]
+    parts.sort(key=lambda kv: kv[0])
+    src = '&'.join('%s=%s' % (
+        urllib.parse.quote(str(k), safe=":/?#[]@!$&'()*+,;=-_.~%"),
+        urllib.parse.quote(str(v), safe=":/?#[]@!$&'()*+,;=-_.~%"))
+        for k, v in parts)
+    return hashlib.md5((MG_SALT + src + MG_SALT).encode('utf-8')).hexdigest()
+
+
+def _mg_search_api(key, pg='1'):
+    """芒果搜索 -> [{vod_name, vod_id, vod_pic, vod_remarks}]（只取专辑，花絮碎片丢掉）"""
+    import random as _rd
+    try:
+        tm = time.gmtime()
+        params = {'allowedRC': '1', 'src': 'mgtv', 'did': '3000000000',
+                  'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', tm),
+                  'signVersion': '1',
+                  'signNonce': '%032x' % _rd.getrandbits(128),
+                  'q': str(key or ''), 'pn': str(pg or '1'), 'pc': '10',
+                  'uid': '', 'corr': '1', '_support': '10000000'}
+        params['signature'] = _mg_md5_sign(params)
+        q = '&'.join('%s=%s' % (k, urllib.parse.quote(str(v), safe=''))
+                     for k, v in params.items())
+        req = urllib.request.Request(MG_SEARCH_API + '?' + q, headers={
+            'User-Agent': 'Mozilla/5.0', 'Referer': 'https://www.mgtv.com/'})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            d = json.loads(r.read().decode('utf-8', 'replace'))
+    except Exception:
+        return []
+    out, seen = [], set()
+    for e in ((d.get('data') or {}).get('contents') or []):
+        b = e.get('data') or {}
+        for cand in (b.get('yearList') or [b]):
+            if not isinstance(cand, dict):
+                continue
+            title = re.sub(r'<[^>]+>', '', str(
+                cand.get('hitTitle') or cand.get('title') or b.get('hitTitle') or '')).strip()
+            if not title or title in seen:
+                continue
+            sl = cand.get('sourceList') or b.get('sourceList') or []
+            mg = None
+            for src in sl:
+                if not isinstance(src, dict):
+                    continue
+                if str(src.get('source') or '') not in ('imgo', 'mgtv'):
+                    continue
+                _u = str(src.get('url') or '')
+                if re.search(r'/b/\d+/\d+\.html', _u) or re.search(r'cid=\d+', str(src.get('moreUrl') or '')):
+                    mg = src
+                    break
+            if not mg:
+                continue
+            _u = str(mg.get('url') or '')
+            _m = re.search(r'/b/(\d+)/(\d+)\.html', _u)
+            if _m:
+                cid, vid = _m.group(1), _m.group(2)
+            else:
+                _m2 = re.search(r'cid=(\d+)', str(mg.get('moreUrl') or ''))
+                _vl = mg.get('videoList') or []
+                cid = _m2.group(1) if _m2 else ''
+                vid = str((_vl[0] or {}).get('vid') or '') if _vl else ''
+            if not cid or not vid:
+                continue
+            seen.add(title)
+            pic = str(cand.get('pic') or b.get('pic') or '')
+            if pic.startswith('//'):
+                pic = 'https:' + pic
+            out.append({'vod_id': '%s@@%s' % (cid, vid),
+                        'vod_name': title, 'vod_pic': pic,
+                        'vod_remarks': ('芒果·%s' % cand.get('year')) if cand.get('year') else '芒果'})
+    return out
+
+
+MG_EPS_API = 'https://pcweb.api.mgtv.com/episode/list'
+
+
+def _mg_album_detail(code):
+    """code = 'cid@@vid'：用芒果官方 episode/list 拉全集"""
+    try:
+        cid, vid = str(code).split('@@', 1)
+    except Exception:
+        return None
+    eps = []
+    title = ''
+    pic = ''
+    page, total_page = 1, 1
+    while page <= total_page and page <= 6:
+        try:
+            req = urllib.request.Request(
+                '%s?video_id=%s&page=%d&pc=30' % (MG_EPS_API, vid, page),
+                headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://www.mgtv.com/'})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                d = json.loads(r.read().decode('utf-8', 'replace'))
+        except Exception:
+            break
+        data = (d.get('data') or {})
+        total_page = int(data.get('total_page') or 1)
+        info = data.get('info') or {}
+        if not title:
+            title = str(info.get('title') or '') or ''
+        if not pic:
+            rel = data.get('related') or {}
+            pic = str(rel.get('img') or info.get('img') or '')
+        for it in (data.get('list') or []):
+            u = str(it.get('url') or '')
+            if not u.startswith('/b/'):
+                continue
+            num = str(it.get('t1') or '')
+            lb = ('第%s集' % num) if num and num.isdigit() else (num or ('第%d集' % (len(eps) + 1)))
+            if str(it.get('isvip') or '') == '1':
+                lb += '(VIP)'
+            eps.append((lb, 'https://www.mgtv.com' + u))
+        page += 1
+    if not eps:
+        return None
+    return {'cid': cid, 'vid': vid, 'title': title, 'pic': pic, 'eps': eps}
+
+
+
 def _xf_search(kw, limit=6):
     kw = re.sub(r'[&=]+', ' ', str(kw or '')).strip()
     if not kw:
@@ -1699,6 +1825,13 @@ class Spider:
         return {'list': out, 'page': pg, 'pagecount': 999, 'limit': 30, 'total': 999999}
 
     def searchContent(self, key, quick, pg='1'):
+        try:
+            lst = _mg_search_api(key, pg)
+        except Exception:
+            lst = []
+        if lst:
+            return {'list': lst, 'page': int(pg or 1), 'pagecount': 1,
+                    'limit': 30, 'total': len(lst)}
         return {'list': [], 'page': 1, 'pagecount': 1, 'limit': 30, 'total': 0}
 
     def detailContent(self, ids):
@@ -1720,6 +1853,21 @@ class Spider:
                         new.append('#'.join(segs))
                     it['vod_play_url'] = '$$$'.join(new)
                 return r
+        except Exception:
+            pass
+        try:
+            _raw2 = ids[0] if isinstance(ids, (list, tuple)) and ids else ids
+            if isinstance(_raw2, str) and '@@' in _raw2:
+                _a = _mg_album_detail(_raw2)
+                if _a:
+                    return {'list': [{
+                        'vod_id': _raw2,
+                        'vod_name': _a['title'] or _raw2,
+                        'vod_pic': _a['pic'],
+                        'vod_remarks': '%d集' % len(_a['eps']),
+                        'vod_content': '',
+                        'vod_play_from': '芒果',
+                        'vod_play_url': '#'.join('%s$%s' % (n, u) for n, u in _a['eps'])}]}
         except Exception:
             pass
         return self._detail_orig(ids)
@@ -1805,6 +1953,8 @@ class Spider:
                     return r
         except Exception:
             pass
+        if isinstance(id, str) and 'mgtv.com/' in id:
+            return {'parse': 1, 'url': id, 'header': {'User-Agent': UA}}
         return {'parse': 1, 'url': 'https://www.mgtv.com/', 'header': {'User-Agent': UA}}
 
     def localProxy(self, param):
