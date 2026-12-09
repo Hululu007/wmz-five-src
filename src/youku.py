@@ -2687,7 +2687,16 @@ def _hj_detail(nm):
             pick = it
             break
     if pick is None:
-        pick = lst[0]
+        _bn, _pick2 = -1, None
+        for it in lst[:8]:
+            _t = str(it.get('vod_name') or '')
+            if any(k in _t for k in ('演唱会', '花絮', '特辑', '采访', '预告')):
+                continue
+            _m2 = re.search(r'(\d+)\s*个文件', str(it.get('vod_remarks') or ''))
+            _n2 = int(_m2.group(1)) if _m2 else 0
+            if _n2 > _bn:
+                _bn, _pick2 = _n2, it
+        pick = _pick2 or lst[0]
     try:
         d = o.detailContent([pick['vod_id']]) or {}
         v = (d.get('list') or [None])[0]
@@ -2775,7 +2784,7 @@ def _hj_play(nm, ep):
 
 
 _QP_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=qp3')
+           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=qp4')
 _QP_OBJ = {'o': None}
 
 
