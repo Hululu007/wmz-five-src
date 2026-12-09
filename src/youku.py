@@ -2775,7 +2775,7 @@ def _hj_play(nm, ep):
 
 
 _QP_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=qp1')
+           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=qp2')
 _QP_OBJ = {'o': None}
 
 
@@ -3756,7 +3756,7 @@ def _xmf_patch_detail(self, ids):
                 _sxx = []
             _res = _multi({'hj': lambda: _hj_line_list(nm),
                            'qp': lambda: _qp_line_list(nm),
-                           'xpg': lambda: _xpg_line_list(nm)}, 2.5)
+                           'xpg': lambda: _xpg_line_list(nm)}, 3.3)
             _hjx = _res.get('hj') or []
             if _sxx:
                 for label, idx, cnt in _sxx:

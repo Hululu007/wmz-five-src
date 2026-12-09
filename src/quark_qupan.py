@@ -10,7 +10,7 @@ import ssl as _lsp_ssl
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import quote, urlsplit as _lsp_urlsplit
 
 import requests
@@ -52,6 +52,16 @@ PAN_RES = [
 ]
 
 SITE = {'id': '趣盘', 'name': '趣盘', 'type': 'webshare', 'site': ['https://b.funletu.com']}
+
+
+_JUNK_WORD = ('演唱会', '花絮', '特辑', '周边', '先导', '预告', 'vlog', '采访',
+              '见面会', '彩蛋', '直拍', 'reaction', '发布会', 'cut', '合集预告',
+              '企划', '侦藏', '番外', '微综艺', '彩排', 'reaction', '未播')
+
+
+def _is_junk_file(fname):
+    t = str(fname or '').lower()
+    return any(k in t for k in _JUNK_WORD)
 
 
 def make_session(ua=MOBILE_UA):
@@ -1362,7 +1372,7 @@ class Spider(Spider):
         cands = []
         base = self._qp_clean(name) if name else ""
         if base:
-            for q in (base, base + " 4K"):
+            for q in (base,):
                 for pg in (1, 2):
                     try:
                         rows = qupan_query(self.site, q, pg)
@@ -1379,7 +1389,8 @@ class Spider(Spider):
                         if u in [x["vod_id"] for x in cands]:
                             continue
                         cands.append(v)
-        urls = [v["vod_id"] for v in cands][:6]
+        cands.sort(key=lambda v: 0 if _is4k(v["vod_name"] + " " + str(v.get("vod_remarks"))) else 1)
+        urls = [v["vod_id"] for v in cands][:5]
         if seed_url and seed_url not in urls:
             urls.insert(0, seed_url)
         _TITLES = dict((v["vod_id"], v["vod_name"]) for v in cands)
@@ -1387,32 +1398,47 @@ class Spider(Spider):
 
         def _probe(u):
             try:
-                _it = self.quark.list_videos(u, limit=500)
+                _it = self.quark.list_videos(u, limit=200)
             except Exception:
                 _it = []
             if _it:
                 self._qp_items_cache[u] = (time.time(), _it)
             return u, _it
 
+        # 硬预算 1.9 秒：详情页整块只等 2.5 秒，扫不完的分享下次进详情再从缓存补齐
+        got = []
         try:
-            with ThreadPoolExecutor(max_workers=6) as ex:
-                got = list(ex.map(_probe, urls))
+            ex = ThreadPoolExecutor(max_workers=6)
+            futs = [ex.submit(_probe, u) for u in urls]
+            for f_ in as_completed(futs, timeout=2.6):
+                try:
+                    got.append(f_.result())
+                except Exception:
+                    pass
+            ex.shutdown(wait=False)
         except Exception:
-            got = [(u, []) for u in urls]
+            pass
         for u, items in got:
             if not items:
                 continue
-            names = [str(it.get("file_name", "")).lower() for it in items]
+            names = [str(it.get("file_name", "")).lower() for it in items
+                     if not _is_junk_file(it.get("file_name"))]
+            if not names:
+                continue
             hevc = sum(1 for n in names if ("265" in n or "hevc" in n))
             h264 = sum(1 for n in names if ("264" in n or "avc" in n))
             mp4 = sum(1 for n in names if n.endswith((".mp4", ".m4v")))
             # 0=能硬解的优先，1=中性，2=纯 HEVC（盒子多半解不了）
             grade = 0 if (h264 or (mp4 and not hevc)) else (2 if hevc >= max(1, len(names) // 2) else 1)
             is4k = 1 if (any(("2160" in n or "4k" in n or "uhd" in n) for n in names)
-                          or _is4k(_TITLES.get(u, "") + " " + str(seed_url == u))) else 0
-            scored.append((grade, -is4k, -len(items), u))
+                          or _is4k(_TITLES.get(u, ""))) else 0
+            _k3 = re.sub(r"[^\u4e00-\u9fa5]", "", base or "")[:3]
+            hit = 1 if (_k3 and any(_k3 in n for n in names)) else 0
+            _junk = 1 if any(k in (_TITLES.get(u, "") + "".join(names)) for k in
+                             ("演唱会", "花絮", "特辑", "周边", "先导", "采访", "见面会")) else 0
+            scored.append((_junk, -is4k, -hit, grade, -len(items), u))
         scored.sort()
-        best = [x[3] for x in scored[:6]]
+        best = [x[-1] for x in scored[:1]]
         self._qp_cache[key] = (time.time(), best)
         return best
 
@@ -1534,6 +1560,9 @@ class Spider(Spider):
             if items:
                 eps = []
                 items = [it for it in items if not str(it.get("file_name", "")).lower().endswith((".iso", ".img"))]
+                _clean_items = [it for it in items if not _is_junk_file(it.get("file_name"))]
+                if _clean_items:
+                    items = _clean_items
                 for i, it in enumerate(items):
                     lb = self._ep_display(it["file_name"], i + 1, it.get("size"))
                     eps.append(f"{lb}$Q~{it['file_name']}__{it['fid']}+{it['pwd_id']}"
