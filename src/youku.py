@@ -2485,6 +2485,29 @@ def _run_to(fn, sec=6):
     return box.get('r')
 
 
+def _multi(fns, sec=5):
+    """并发跑几个取线函数，最多等 sec 秒，超时的按空处理"""
+    import threading as _th
+    box = {}
+    def _mk(k, fn):
+        def _w():
+            try:
+                box[k] = fn()
+            except Exception:
+                box[k] = None
+        return _w
+    ts = [_th.Thread(target=_mk(k, f), daemon=True) for k, f in fns.items()]
+    for t in ts:
+        t.start()
+    end = time.time() + sec
+    for t in ts:
+        left = end - time.time()
+        if left <= 0:
+            break
+        t.join(left)
+    return box
+
+
 def _jz_play(name, ep, pref='自建4K-4'):
     _bad = _JZ_FAIL.get(name)
     if _bad and time.time() - _bad < 600:
@@ -3721,11 +3744,10 @@ def _xmf_patch_detail(self, ids):
                 _sxx = _run_to(lambda: _sx_line_list(nm), 5) or []
             except Exception:
                 _sxx = []
-            _hjx = []
-            try:
-                _hjx = _hj_line_list(nm)
-            except Exception:
-                _hjx = []
+            _res = _multi({'hj': lambda: _hj_line_list(nm),
+                           'qp': lambda: _qp_line_list(nm),
+                           'xpg': lambda: _xpg_line_list(nm)}, 2.5)
+            _hjx = _res.get('hj') or []
             if _sxx:
                 for label, idx, cnt in _sxx:
                     _names.append(label)
@@ -3749,16 +3771,8 @@ def _xmf_patch_detail(self, ids):
                 parts.append('#'.join(
                     '%s$XMF|%s|%d|h0' % (t, nm, k + 1)
                     for k, t in enumerate(eps)))
-            _qpx = []
-            try:
-                _qpx = _qp_line_list(nm)
-            except Exception:
-                _qpx = []
-            _xpx = []
-            try:
-                _xpx = _xpg_line_list(nm)
-            except Exception:
-                _xpx = []
+            _qpx = _res.get('qp') or []
+            _xpx = _res.get('xpg') or []
             for label, idx, cnt in _xpx:
                 _names.append(label)
                 parts.append('#'.join(

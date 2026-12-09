@@ -361,6 +361,29 @@ def _run_to(fn, sec=6):
     return box.get('r')
 
 
+def _multi(fns, sec=5):
+    """并发跑几个取线函数，最多等 sec 秒，超时的按空处理"""
+    import threading as _th
+    box = {}
+    def _mk(k, fn):
+        def _w():
+            try:
+                box[k] = fn()
+            except Exception:
+                box[k] = None
+        return _w
+    ts = [_th.Thread(target=_mk(k, f), daemon=True) for k, f in fns.items()]
+    for t in ts:
+        t.start()
+    end = time.time() + sec
+    for t in ts:
+        left = end - time.time()
+        if left <= 0:
+            break
+        t.join(left)
+    return box
+
+
 def _jz_play(name, ep, pref='自建4K-4'):
     _bad = _JZ_FAIL.get(name)
     if _bad and time.time() - _bad < 600:
@@ -1712,16 +1735,11 @@ class Spider:
             names.append(_XMF_LINES[li])
             parts.append('#'.join(
                 '第%d集$XMF|%s|%d|%d' % (k, nm, k, li) for k in range(1, eps + 1)))
-        sxx = []
-        try:
-            sxx = _run_to(lambda: _sx_line_list(nm), 5) or []
-        except Exception:
-            sxx = []
-        hjx = []
-        try:
-            hjx = _hj_line_list(nm)
-        except Exception:
-            hjx = []
+        _res = _multi({'sx': lambda: _sx_line_list(nm),
+                       'hj': lambda: _hj_line_list(nm),
+                       'xpg': lambda: _xpg_line_list(nm)}, 2.5)
+        sxx = _res.get('sx') or []
+        hjx = _res.get('hj') or []
         if sxx:
             for label, idx, cnt in sxx:
                 names.append(label)
@@ -1742,11 +1760,7 @@ class Spider:
             names.append(_XMF_LINES[-1])
             parts.append('#'.join(
                 '第%d集$XMF|%s|%d|h0' % (k, nm, k) for k in range(1, eps + 1)))
-        xpx = []
-        try:
-            xpx = _xpg_line_list(nm)
-        except Exception:
-            xpx = []
+        xpx = _res.get('xpg') or []
         for label, idx, cnt in xpx:
             names.append(label)
             parts.append('#'.join(
