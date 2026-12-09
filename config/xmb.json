@@ -5,17 +5,6 @@
  "warningText": "资源来自网络，无任何盈利纯学习技术！[所有内容仅供学习使用，请勿用于违法及商业用途，请勿付费购买]",
  "sites": [
   {
-   "key": "xiaomifeng",
-   "name": "🐝小蜜蜂",
-   "type": 3,
-   "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/xmf_home25.py?v=85&k=hy4k",
-   "searchable": 1,
-   "quickSearch": 1,
-   "filterable": 0,
-   "changeable": 1,
-   "timeout": 120
-  },
-  {
    "key": "four_in_one",
    "name": "🧩四平台合体",
    "type": 3,
@@ -131,18 +120,6 @@
    "name": "华谊·4K",
    "type": 3,
    "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/huayi4k.py?v=1&k=hyy",
-   "group": "4K",
-   "searchable": 1,
-   "quickSearch": 1,
-   "filterable": 1,
-   "changeable": 1,
-   "timeout": 120
-  },
-  {
-   "key": "kf_4k",
-   "name": "咖啡·4K",
-   "type": 3,
-   "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/kafei4k.py?v=1&k=kff",
    "group": "4K",
    "searchable": 1,
    "quickSearch": 1,
