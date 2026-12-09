@@ -3022,7 +3022,7 @@ def _hj_play(nm, ep):
 
 
 _QP_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=qp4')
+           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=qp5')
 _QP_OBJ = {'o': None}
 
 
@@ -4002,7 +4002,6 @@ def _xmf_patch_detail(self, ids):
             except Exception:
                 _sxx = []
             _res = _multi({'hj': lambda: _hj_line_list(nm),
-                           'qp': lambda: _qp_line_list(nm),
                            'xpg': lambda: _xpg_line_list(nm)}, 3.8)
             _hjx = _res.get('hj') or []
             if _sxx:
@@ -4028,7 +4027,8 @@ def _xmf_patch_detail(self, ids):
                 parts.append('#'.join(
                     '%s$XMF|%s|%d|h0' % (t, nm, k + 1)
                     for k, t in enumerate(eps)))
-            _qpx = _res.get('qp') or []
+            # 趣盘单独给更长预算：它要搜分享+扫全部文件，塞在 3.8 秒里会被整块丢掉
+            _qpx = _run_to(lambda: _qp_line_list(nm), 4.6) or []
             _xpx = _res.get('xpg') or []
             # 华艺·蓝光4K：常驻一条（和真蓝光一样，先挂线，点开再解析片源）
             _names.append(_HY_LAB)
