@@ -2698,20 +2698,41 @@ def _jz_ok(url):
     return ok
 
 
+_JZ_FAIL = {}
+
+
+def _run_to(fn, sec=6):
+    import threading as _th
+    box = {}
+    def _w():
+        try:
+            box['r'] = fn()
+        except Exception:
+            box['r'] = None
+    t = _th.Thread(target=_w, daemon=True)
+    t.start(); t.join(sec)
+    return box.get('r')
+
+
 def _jz_play(name, ep, pref='自建4K-4'):
+    _bad = _JZ_FAIL.get(name)
+    if _bad and time.time() - _bad < 600:
+        return None
     lines = _jz_lines(name)
     if not lines:
         return None
     order = []
-    for want in (pref, '自建4K-4', '自建4K-3', '自建4K-2', '自建4K'):
-        for f, u in lines:
-            if f == want and (f, u) not in order:
-                order.append((f, u))
     for f, u in lines:
-        if '4K' in f.upper() and (f, u) not in order:
-            order.append((f, u))
+        fu = str(f).upper()
+        if 'JD4K' in fu:
+            continue
+        score = 2 if ('4K' in fu or '2160' in fu) else (1 if ('蓝光' in str(f) or 'BD' in fu or 'BLURAY' in fu) else 0)
+        order.append((score, f, u))
+    order.sort(key=lambda x: -x[0])
+    order = [(f, u) for _s, f, u in order]
     o = _jz_obj()
-    for f, u in order:
+    _got = False
+    for f, u in order[:2]:
         segs = [s for s in str(u).split('#') if s]
         if not segs:
             continue
@@ -2721,7 +2742,7 @@ def _jz_play(name, ep, pref='自建4K-4'):
         k = _epi - 1
         seg = segs[k].split('$', 1)[-1]
         try:
-            r = o.playerContent(f, seg, None) or {}
+            r = _run_to(lambda: o.playerContent(f, seg, None), 4) or {}
             url = str(r.get('url') or '')
             if url.startswith('http') and len(url) > 25 and 'iqiyi.com' not in url \
                     and (f == '自建4K-4' or _jz_ok(url)):
@@ -2730,6 +2751,7 @@ def _jz_play(name, ep, pref='自建4K-4'):
                 return r
         except Exception:
             continue
+    _JZ_FAIL[name] = time.time()
     return None
 
 
@@ -3774,7 +3796,7 @@ def _xmf_resolve(nm, ep, li):
         0: ('mn0', 'pd', 'jz'),
         1: ('mn1', 'pd', 'jz'),
         2: ('ht', 'pd', 'jz', 'mn1'),
-        3: ('jz', 'pd', 'mn1'),
+        3: ('jz', 'hj', 'pd', 'mn1'),
         4: ('sx',),
     }
     for src in chains.get(li, ('pd', 'jz', 'hj', 'mn1')):
