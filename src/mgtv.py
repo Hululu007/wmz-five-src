@@ -541,7 +541,8 @@ def _hj_line_list(nm):
         if not n:
             continue
         tail = ('#%d' % (i + 1)) if multi else ''
-        out.append(('趣盘·夸克4K%s' % tail, i, n))
+        tag = '夸克4K' if '4K' in str(f) else '夸克'
+        out.append(('趣盘·%s%s' % (tag, tail), i, n))
     return out
     multi = len(frs) > 1
     for i, (f, u) in enumerate(zip(frs, urs)):

@@ -901,7 +901,8 @@ class Spider:
             if not n:
                 continue
             tail = ('#%d' % (i + 1)) if multi else ''
-            out.append(('趣盘·夸克4K%s' % tail, i, n))
+            tag = '夸克4K' if '4K' in str(f) else '夸克'
+        out.append(('趣盘·%s%s' % (tag, tail), i, n))
         return out
 
     def _hj_idx(self, name, ep, idx=None):

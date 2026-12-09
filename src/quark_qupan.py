@@ -1274,7 +1274,7 @@ class Spider(Spider):
         self.site = site
         self.quark = QuarkDrive(ext.get("quark_cookie", "") or ext.get("cookie", ""))
         self.proxy = LocalStreamProxy.instance()
-        self.accel_on = str(ext.get("accel", "0")).strip().lower() not in ("0", "false", "no", "off")
+        self.accel_on = str(ext.get("accel", "1")).strip().lower() not in ("0", "false", "no", "off")
         try:
             self.proxy.thread = max(1, min(128, int(ext.get("accel_thread", "96") or 96)))
         except Exception:
@@ -1360,18 +1360,27 @@ class Spider(Spider):
                         if u in [x["vod_id"] for x in cands]:
                             continue
                         cands.append(v)
-        urls = [v["vod_id"] for v in cands][:10]
+        urls = [v["vod_id"] for v in cands][:6]
         if seed_url and seed_url not in urls:
             urls.insert(0, seed_url)
         scored = []
         for u in urls:
-            items = self._qp_items(u)
+            try:
+                items = self.quark.list_videos(u, limit=20)
+            except Exception:
+                items = []
             if not items:
                 continue
-            size = sum(int(it.get("size") or 0) for it in items)
-            scored.append((len(items), size, u))
-        scored.sort(key=lambda x: (-x[0], -x[1]))
-        best = [x[2] for x in scored[:2]]
+            names = [str(it.get("file_name", "")).lower() for it in items]
+            hevc = sum(1 for n in names if ("265" in n or "hevc" in n))
+            h264 = sum(1 for n in names if ("264" in n or "avc" in n))
+            mp4 = sum(1 for n in names if n.endswith((".mp4", ".m4v")))
+            # 0=能硬解的优先，1=中性，2=纯 HEVC（盒子多半解不了）
+            grade = 0 if (h264 or (mp4 and not hevc)) else (2 if hevc >= max(1, len(names) // 2) else 1)
+            is4k = 1 if any(("2160" in n or "4k" in n or "uhd" in n) for n in names) else 0
+            scored.append((grade, -is4k, -len(items), u))
+        scored.sort()
+        best = [scored[0][3]] if scored else []
         self._qp_cache[key] = (time.time(), best)
         return best
 
@@ -1489,7 +1498,9 @@ class Spider(Spider):
                     quark_lines.append((len(eps), "#".join(eps)))
         play_from, play_url = [], []
         for i, (cnt, urls) in enumerate(sorted(quark_lines, key=lambda x: -x[0])):
-            play_from.append(f"趣盘·夸克4K {cnt}集")
+            low = str(urls).lower()
+            tag = "夸克4K" if ("2160" in low or "4k" in low) else "夸克"
+            play_from.append(f"趣盘·{tag} {cnt}集")
             play_url.append(urls)
         if not play_from:
             play_from, play_url = ["提示"], ["夸克分享已失效或未找到夸克链接，请返回换一条$none"]
