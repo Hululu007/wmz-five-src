@@ -3851,6 +3851,29 @@ def _dedup_lines(froms, urls):
 
 
 def _xmf_patch_detail(self, ids):
+    try:
+        _raw = ids[0] if isinstance(ids, (list, tuple)) and ids else ids
+        if isinstance(_raw, str) and _raw.startswith('XF|'):
+            r = _xf_detail(_raw[3:])
+            _it = (r.get('list') or [{}])[0]
+            if _it:
+                _fr = _it.get('vod_play_from') or ''
+                _pu = _it.get('vod_play_url') or ''
+                _new = []
+                for _grp in _pu.split('$$$'):
+                    _segs = []
+                    for _sg in _grp.split('#'):
+                        if '$' in _sg:
+                            _t, _sid = _sg.split('$', 1)
+                            _segs.append('%s$XF|%s' % (_t, _sid))
+                        elif _sg:
+                            _segs.append('XF|' + _sg)
+                    _new.append('#'.join(_segs))
+                _it['vod_play_url'] = '$$$'.join(_new)
+                _it['vod_play_from'] = _fr
+            return r
+    except Exception:
+        pass
     r = _XMF_ORIG_DETAIL(self, ids)
     try:
         it = (r.get('list') or [{}])[0]
@@ -3954,6 +3977,13 @@ def _xmf_patch_play(self, flag, id, vipFlags):
     except Exception:
         pass
     try:
+        if isinstance(id, str) and id.startswith('XF|'):
+            r = _xf_play(flag, id[3:])
+            if r:
+                return r
+    except Exception:
+        pass
+    try:
         if isinstance(id, str) and id.startswith('XMF|'):
             _, nm, ep, li = id.split('|', 3)
             r = _xmf_resolve(nm, int(ep), li)
@@ -3977,6 +4007,105 @@ def _pd_line_list(nm):
             if n:
                 return [('片帝·4K', 0, n)]
     return []
+
+
+_XF_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+           'gaijinxiang/wmz-five-src/main/src/xifan_agg.py')
+_XF_OBJ = {'o': None}
+
+
+def _xf_q(fn, *a, **k):
+    import contextlib
+    import io
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return fn(*a, **k)
+    except Exception:
+        return None
+
+
+def _xf_obj():
+    """稀饭聚合（Kishuto 多源）：只借用它的搜索/详情/播放"""
+    if _XF_OBJ['o'] is not None:
+        return _XF_OBJ['o'] or None
+    _XF_OBJ['o'] = False
+    try:
+        import requests as _rq
+        src = None
+        _loc = __import__('os').environ.get('XF_SRC')
+        if _loc and __import__('os').path.exists(_loc):
+            src = open(_loc, encoding='utf-8').read()
+        if not src:
+            src = _rq.get(_XF_URL, timeout=40).text
+        ns = {'__name__': 'xf_emb'}
+        exec(compile(src, 'xf_emb.py', 'exec'), ns)
+        o = ns['Spider']()
+        try:
+            o.init('')
+        except Exception:
+            pass
+        _XF_OBJ['o'] = o
+        return o
+    except Exception:
+        return None
+
+
+def _xf_search(kw, limit=6):
+    kw = re.sub(r'[&=]+', ' ', str(kw or '')).strip()
+    if not kw:
+        return []
+    o = _xf_obj()
+    if not o:
+        return []
+    r = _xf_q(o.searchContent, kw, False, '1')
+    if not isinstance(r, dict):
+        return []
+    out = []
+    _seen = set()
+    for it in (r.get('list') or [])[:limit * 3]:
+        nm = str(it.get('vod_name') or '').strip()
+        vid = str(it.get('vod_id') or '').strip()
+        if not nm or not vid:
+            continue
+        if nm in _seen:
+            continue
+        _seen.add(nm)
+        it = dict(it)
+        it['vod_id'] = 'XF|' + vid
+        it['vod_name'] = nm + '·4K聚合'
+        it['vod_remarks'] = str(it.get('vod_remarks') or '')
+        out.append(it)
+        if len(out) >= limit:
+            break
+    _k = re.sub(r'\s+', '', kw)
+
+    def _rk(it):
+        _n = re.sub(r'\s+', '', str(it.get('vod_name') or '').replace('·4K聚合', ''))
+        return 0 if _n == _k else (1 if _n.startswith(_k) or _k.startswith(_n) else 2)
+    out = [x for x in out if _k in re.sub(r'\s+', '', str(x.get('vod_name') or ''))]
+    out.sort(key=_rk)
+    return out[:3]
+
+
+def _xf_detail(vid):
+    o = _xf_obj()
+    if not o:
+        return {'list': []}
+    r = _xf_q(o.detailContent, [vid])
+    return r if isinstance(r, dict) else {'list': []}
+
+
+def _xf_play(flag, sid):
+    o = _xf_obj()
+    if not o:
+        return None
+    r = _xf_q(o.playerContent, flag, sid, None)
+    if not isinstance(r, dict):
+        return None
+    if str(r.get('url') or '').startswith('http'):
+        r.setdefault('jx', 0)
+        return r
+    return None
 
 _XPG_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
             'gaijinxiang/wmz-five-src/main/src/xpg4k.py')
@@ -4138,6 +4267,38 @@ def _xpg_play(nm, ep, idx=None):
             return res
     return None
 
+_XF_ORIG_SEARCH = Spider.searchContent
+
+
+def _xf_patch_search(self, key, quick=False, pg='1'):
+    base = {}
+    try:
+        base = _XF_ORIG_SEARCH(self, key, quick, pg) or {}
+    except Exception:
+        base = {}
+    try:
+        has = base.get('list') or []
+        if len(has) < 5:
+            extra = _xf_search(key)
+            if extra:
+                base.setdefault('list', [])
+                known = set(str(x.get('vod_name') or '').strip() for x in base['list'])
+                for it in extra:
+                    nm = str(it.get('vod_name') or '')
+                    if nm in known:
+                        continue
+                    known.add(nm)
+                    base['list'].append(it)
+                base.setdefault('page', 1)
+                base.setdefault('pagecount', 1)
+                base.setdefault('limit', 20)
+                base.setdefault('total', len(base['list']))
+    except Exception:
+        pass
+    return base
+
+
+Spider.searchContent = _xf_patch_search
 _XMF_ORIG_DETAIL = Spider.detailContent
 _XMF_ORIG_PLAY = Spider.playerContent
 Spider.detailContent = _xmf_patch_detail
