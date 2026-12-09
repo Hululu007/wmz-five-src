@@ -1237,7 +1237,7 @@ class Spider(Spider):
         self.site = site
         self.quark = QuarkDrive(ext.get("quark_cookie", "") or ext.get("cookie", ""))
         self.proxy = LocalStreamProxy.instance()
-        self.accel_on = str(ext.get("accel", "1")).strip().lower() not in ("0", "false", "no", "off")
+        self.accel_on = str(ext.get("accel", "0")).strip().lower() not in ("0", "false", "no", "off")
         try:
             self.proxy.thread = max(1, min(128, int(ext.get("accel_thread", "96") or 96)))
         except Exception:

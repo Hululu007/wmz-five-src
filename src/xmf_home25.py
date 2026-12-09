@@ -792,7 +792,7 @@ class Spider:
                 'header': {'User-Agent': 'okhttp/3.12.1'}}
 
     _HJ_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-               'gaijinxiang/wmz-five-src/main/src/quark_huajuan.py')
+               'gaijinxiang/wmz-five-src/main/src/quark_ouge.py')
 
     def _hj(self):
         obj = getattr(self, '_hj_obj', None)
@@ -831,7 +831,7 @@ class Spider:
         eps = []
         for i, t in enumerate(labels):
             eps.append('%s$HJ|%d|%s' % (t or ('第%d集' % (i + 1)), i + 1, name))
-        return [('花卷·夸克无限4K', '#'.join(eps))] if eps else []
+        return [('欧歌·夸克无限4K', '#'.join(eps))] if eps else []
 
     _HJ_CACHE = {}
 
@@ -899,7 +899,7 @@ class Spider:
             if not n:
                 continue
             tail = ('#%d' % (i + 1)) if multi else ''
-            out.append(('花卷·夸克无限4K%s' % tail, i, n))
+            out.append(('欧歌·夸克无限4K%s' % tail, i, n))
         return out
 
     def _hj_idx(self, name, ep, idx=None):
@@ -1728,9 +1728,9 @@ class Spider:
                 play_url.append('#'.join(
                     '第%d集$XM|h%d|%s|%d' % (k, _idx, _t, k) for k in range(1, _cnt + 1)))
         else:
-            play_from.append('花卷·夸克无限4K')
+            play_from.append('欧歌·夸克无限4K')
             play_url.append('#'.join(
-                '%s$XM|4|%s|%d' % ((lb or ('第%d集' % (k + 1))), _t, k + 1)
+                '%s$XM|h0|%s|%d' % ((lb or ('第%d集' % (k + 1))), _t, k + 1)
                 for k, lb in enumerate(_lbls)))
         _dtc[title] = (time.time() + 600, dict(_box))
         while len(_dtc) > 30:
@@ -1739,7 +1739,7 @@ class Spider:
         # 线序对齐四平台：全网 / 小酷 / 片帝 / 橘汁 / 花卷(可能多条)
         _order = {n: i for i, n in enumerate(_canon)}
         _def_order = lambda n: (_order[n] if n in _order else
-                                (4.5 if (str(n).startswith('花卷·') or str(n).startswith('双星·')) else (5.0 if '木偶·夸克' in str(n) else (5.2 if '木偶·UC' in str(n) else 99.0))))
+                                (4.5 if (str(n).startswith('欧歌·') or str(n).startswith('双星·')) else (5.0 if '木偶·夸克' in str(n) else (5.2 if '木偶·UC' in str(n) else 99.0))))
         if play_from:
             _pairs = sorted(zip(play_from, play_url), key=lambda p: _def_order(p[0]))
             _keep, _seen2 = [], set()
@@ -1945,6 +1945,11 @@ class Spider:
                     r = None
                 if isinstance(r, dict) and str(r.get('url') or '').startswith('http'):
                     return r
+        if li == 4:
+            try:
+                return self._hj_idx(nm, ep, None)
+            except Exception:
+                return None
         return None
 
     def _player(self, flag, id, vipFlags):

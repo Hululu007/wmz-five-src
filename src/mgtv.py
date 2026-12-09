@@ -17,7 +17,7 @@ CH = [('2', '电视剧'), ('3', '电影'), ('1', '综艺'),
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K', '花卷·夸克无限4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K', '欧歌·夸克无限4K']
 _XV = {}
 
 
@@ -448,7 +448,7 @@ def _pd_play(name, ep):
 
 
 _HJ_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_huajuan.py')
+           'gaijinxiang/wmz-five-src/main/src/quark_ouge.py')
 _HJ_OBJ = {'o': None}
 
 
@@ -539,7 +539,7 @@ def _hj_line_list(nm):
         if not n:
             continue
         tail = ('#%d' % (i + 1)) if multi else ''
-        out.append(('花卷·夸克无限4K%s' % tail, i, n))
+        out.append(('欧歌·夸克无限4K%s' % tail, i, n))
     return out
     multi = len(frs) > 1
     for i, (f, u) in enumerate(zip(frs, urs)):
