@@ -152,9 +152,16 @@ class Spider:
         if not o:
             return {'list': []}
         try:
-            return o.homeVideoContent()
+            r = o.homeVideoContent() or {}
         except Exception:
-            return {'list': []}
+            r = {}
+        for it in (r.get('list') or []):
+            try:
+                if not str(it.get('vod_id') or '').startswith(t + '|'):
+                    it['vod_id'] = '%s|%s' % (t, it.get('vod_id'))
+            except Exception:
+                pass
+        return r
 
     def categoryContent(self, tid, pg, filter, extend=''):
         tag, rest = _split(tid)
@@ -239,7 +246,8 @@ class Spider:
         raw = ids[0] if isinstance(ids, (list, tuple)) and ids else ids
         tag, rest = _split(raw)
         if not tag:
-            return {'list': []}
+            # 首页推荐等场景可能给的是裸 id：默认按第一个平台解析
+            tag, rest = self._tags[0], str(raw)
         o = _obj(tag)
         if not o:
             return {'list': []}
