@@ -2959,6 +2959,160 @@ def _hj_play(nm, ep):
 
 
 
+_QP_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py')
+_QP_OBJ = {'o': None}
+
+
+def _qp_obj():
+    if _QP_OBJ['o'] is not None:
+        return _QP_OBJ['o'] or None
+    _QP_OBJ['o'] = False
+    try:
+        src = _xmf_get(_QP_URL)
+        ns = {'__name__': 'hj_emb'}
+        exec(compile(src, 'hj_emb.py', 'exec'), ns)
+        o = ns['Spider']()
+        try:
+            o.init('')
+        except Exception:
+            pass
+        _QP_OBJ['o'] = o
+        return o
+    except Exception:
+        return None
+
+
+_QP_D = {}
+_QP_TTL = 180
+
+
+def _qp_detail(nm):
+    """趣盘详情按片名缓存：返回 (对象, 线路名列表, 各线路选集串)"""
+    now = time.time()
+    c = _QP_D.get(nm)
+    if c and now - c[0] < _QP_TTL:
+        return c[1], c[2], c[3]
+    o = _qp_obj()
+    if not o:
+        return None, [], []
+    cands = [nm]
+    m = re.search(r'《([^》]{1,30})》', nm)
+    if m:
+        cands.append(m.group(1).strip())
+    t = re.split(r'[，,。：:！!？?\s]+', nm)[0].strip()
+    if t and t not in cands:
+        cands.append(t)
+    lst = []
+    for cn in cands:
+        try:
+            r = o.searchContent(cn, False, '1')
+        except Exception:
+            r = None
+        if isinstance(r, dict) and (r.get('list') or []):
+            lst = r.get('list') or []
+            break
+    if not lst:
+        _QP_D[nm] = (now, None, [], [])
+        return None, [], []
+    key = re.sub(r'\s+', '', nm)
+    pick = None
+    for it in lst[:6]:
+        if re.sub(r'\s+', '', str(it.get('vod_name') or '')) == key:
+            pick = it
+            break
+    if pick is None:
+        pick = lst[0]
+    try:
+        d = o.detailContent([pick['vod_id']]) or {}
+        v = (d.get('list') or [None])[0]
+    except Exception:
+        v = None
+    if not v:
+        _QP_D[nm] = (now, None, [], [])
+        return None, [], []
+    frs = [x for x in (v.get('vod_play_from') or '').split('$$$') if x]
+    urs = (v.get('vod_play_url') or '').split('$$$')
+    if len(_QP_D) > 40:
+        _QP_D.clear()
+    _QP_D[nm] = (now, o, frs, urs)
+    return o, frs, urs
+
+
+def _qp_line_list(nm):
+    """趣盘：[(显示名, 线路下标, 集数)] 名称统一为 趣盘·夸克4K"""
+    o, frs, urs = _qp_detail(nm)
+    out = []
+    if not frs:
+        return out
+    multi = len(frs) > 1
+    for i, (f, u) in enumerate(zip(frs, urs)):
+        if '$none' in str(u) or '提示' in str(f):
+            continue
+        n = len([x for x in str(u).split('#') if x])
+        if not n:
+            continue
+        tail = ('#%d' % (i + 1)) if multi else ''
+        tag = '夸克4K' if '4K' in str(f) else '夸克'
+        out.append(('趣盘·%s%s' % (tag, tail), i, n))
+    return out
+    multi = len(frs) > 1
+    for i, (f, u) in enumerate(zip(frs, urs)):
+        n = len([x for x in str(u).split('#') if x])
+        if not n:
+            continue
+        base = re.sub(r'\s+', '', str(f)) or '夸克无限'
+        tail = ''
+        if multi and ('#' not in base and '第' not in base):
+            tail = '#%d' % (i + 1)
+        label = '趣盘·%s%s' % (base, tail)
+        out.append((label, i, n))
+    return out
+
+
+def _qp_play_idx(nm, ep, idx=None):
+    o, frs, urs = _qp_detail(nm)
+    if not frs:
+        return None
+    cand = []
+    if idx is not None and 0 <= idx < len(frs):
+        cand = [(frs[idx], urs[idx] if idx < len(urs) else '')]
+    if not cand or not str(cand[0][1]):
+        best = None
+        for f, u in zip(frs, urs):
+            n = len([x for x in str(u).split('#') if x])
+            if n and (best is None or n > best[0]):
+                best = (n, f, u)
+        if not best:
+            return None
+        cand = [(best[1], best[2])]
+    for f, u in cand:
+        segs = [x for x in str(u).split('#') if x]
+        if not segs:
+            continue
+        _epi = int(ep)
+        if _epi < 1 or _epi > len(segs):
+            return None
+        k = _epi - 1
+        seg = segs[k].split('$', 1)[-1]
+        try:
+            res = o.playerContent(f, seg, None) or {}
+        except Exception:
+            continue
+        if str(res.get('url') or '').startswith('http'):
+            res.setdefault('parse', 0)
+            res.setdefault('jx', 0)
+            return res
+    return None
+
+
+def _qp_play(nm, ep):
+    """趣盘·夸克无限（只走趣盘自家源）"""
+    return _qp_play_idx(nm, ep, None)
+
+
+
+
 _SX_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
            'gaijinxiang/wmz-five-src/main/src/webshare_sx.py')
 _SX_OBJ = {'o': None}
@@ -3605,6 +3759,12 @@ def _xmf_resolve(nm, ep, li):
             return _hj_play_idx(nm, ep, int(code[1:]))
         except Exception:
             return None
+    if code.startswith('q'):
+        # 趣盘补线：只有验证到能播的夸克分享才挂
+        try:
+            return _qp_play_idx(nm, ep, int(code[1:]))
+        except Exception:
+            return None
     try:
         li = int(li)
     except Exception:
@@ -3712,6 +3872,16 @@ def _xmf_patch_detail(self, ids):
                 parts.append('#'.join(
                     '%s$XMF|%s|%d|4' % (t, nm, k + 1)
                     for k, t in enumerate(eps)))
+            _qpx = []
+            try:
+                _qpx = _qp_line_list(nm)
+            except Exception:
+                _qpx = []
+            for label, idx, cnt in _qpx:
+                _names.append(label)
+                parts.append('#'.join(
+                    '第%d集$XMF|%s|%d|q%d' % (k + 1, nm, k + 1, idx)
+                    for k in range(cnt)))
             _fl, _ul = _dedup_lines(_names, parts)
             it['vod_play_from'] = '$$$'.join(_fl)
             it['vod_play_url'] = '$$$'.join(_ul)
