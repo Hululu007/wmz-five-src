@@ -3992,24 +3992,9 @@ def _xmf_patch_detail(self, ids):
                 _sxx = _run_to(lambda: _sx_line_list(nm), 5) or []
             except Exception:
                 _sxx = []
-            import threading as _th
-            _t_h0 = time.time()
-            _hybox = {}
-
-            def _hyw():
-                try:
-                    _hybox['r'] = _hy_line_list(nm)
-                except Exception:
-                    _hybox['r'] = []
-            _hyt = _th.Thread(target=_hyw, daemon=True)
-            _hyt.start()
             _res = _multi({'hj': lambda: _hj_line_list(nm),
                            'qp': lambda: _qp_line_list(nm),
                            'xpg': lambda: _xpg_line_list(nm)}, 2.5)
-            _left = 4.0 - (time.time() - _t_h0)
-            if _left > 0:
-                _hyt.join(_left)
-            _hyx = _hybox.get('r') or []
             _hjx = _res.get('hj') or []
             if _sxx:
                 for label, idx, cnt in _sxx:
@@ -4036,11 +4021,11 @@ def _xmf_patch_detail(self, ids):
                     for k, t in enumerate(eps)))
             _qpx = _res.get('qp') or []
             _xpx = _res.get('xpg') or []
-            for label, idx, cnt in _hyx:
-                _names.append(_HY_LAB)
-                parts.append('#'.join(
-                    '第%d集$XMF|%s|%d|y' % (k + 1, nm, k + 1)
-                    for k in range(cnt)))
+            # 华艺·蓝光4K：常驻一条（和真蓝光一样，先挂线，点开再解析片源）
+            _names.append(_HY_LAB)
+            parts.append('#'.join(
+                '第%d集$XMF|%s|%d|y' % (k + 1, nm, k + 1)
+                for k in range(len(eps))))
             for label, idx, cnt in _xpx:
                 _names.append(label)
                 parts.append('#'.join(
