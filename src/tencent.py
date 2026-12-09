@@ -1777,7 +1777,7 @@ def _hj_play(nm, ep):
 
 
 _QP_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=qp5')
+           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=qp6')
 _QP_OBJ = {'o': None}
 
 
@@ -2803,6 +2803,12 @@ def _xmf_patch_detail(self, ids):
                     '第%d集$XMF|%s|%d|q%d' % (k + 1, nm, k + 1, idx)
                     for k in range(cnt)))
             _fl, _ul = _dedup_lines(_names, parts)
+            # 趣盘提到第 2 条：线太多时它排在最后，壳的线路栏根本滑不到
+            for _i2 in range(2, len(_fl)):
+                if '趣盘' in _fl[_i2]:
+                    _fl.insert(1, _fl.pop(_i2))
+                    _ul.insert(1, _ul.pop(_i2))
+                    break
             it['vod_play_from'] = '$$$'.join(_fl)
             it['vod_play_url'] = '$$$'.join(_ul)
     except Exception:
