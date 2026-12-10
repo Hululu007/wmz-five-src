@@ -3208,15 +3208,6 @@ def _xmf_patch_detail(self, ids):
                     if '八零' in str(label) else
                     '第%d集$XMF|%s|%d|q%d' % (k + 1, nm, k + 1, idx)
                     for k in range(cnt)))
-            try:
-                _tx4 = _run_to(lambda: _tx4k_line_list(nm), 13.0) or []
-                if _tx4:
-                    _lb, _ix, _cn = _tx4[0]
-                    _names.insert(0, _lb)
-                    parts.insert(0, '#'.join(
-                        '第%d集$XMF|%s|%d|t0' % (k + 1, nm, k + 1) for k in range(_cn)))
-            except Exception:
-                pass
             _fl, _ul = _dedup_lines(_names, parts)
             # 趣盘提到第 2 条：线太多时它排在最后，壳的线路栏根本滑不到
             for _i2 in range(2, len(_fl)):
@@ -3225,10 +3216,10 @@ def _xmf_patch_detail(self, ids):
                     _ul.insert(1, _ul.pop(_i2))
                     break
             # 真蓝光/华艺固定靠前：线一多，壳的线路栏滑不到就等于没有
-            for _kw in ('全网·蓝光4K', '真蓝光', '华艺', '八零'):
+            for _kw in ('真蓝光', '华艺', '八零'):
                 for _i4 in range(1, len(_fl)):
                     if _kw in _fl[_i4]:
-                        _pos = {'全网·蓝光4K': 1, '真蓝光': 2, '华艺': 3, '八零': 4}.get(_kw, 4)
+                        _pos = {'真蓝光': 1, '华艺': 2, '八零': 3}.get(_kw, 3)
                         if _i4 > _pos:
                             _fl.insert(_pos, _fl.pop(_i4))
                             _ul.insert(_pos, _ul.pop(_i4))
