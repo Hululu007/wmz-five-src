@@ -19,7 +19,7 @@ _OBJ = {}
 
 
 _SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv'}
-_SRC_Q = 'v=1381&k=dm2'
+_SRC_Q = 'v=1382&k=dm3'
 _POOL = {}
 _SRC_BASE = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/',
@@ -482,7 +482,15 @@ def _pc_with_danmaku(self, flag, id, vipFlags=None):
                     nm, ep = parts[_i + 1], parts[_i + 2]
                     break
             if nm and ep:
-                dm = _dmx_danmaku(nm, ep)
+                dm = []
+                try:
+                    _f = (_NS.get('tx') or {}).get('_dm_by_name')
+                    if _f:
+                        dm = _f(_obj('tx'), nm, ep) or []
+                except Exception:
+                    dm = []
+                if not dm:
+                    dm = _dmx_danmaku(nm, ep)
                 if dm:
                     res['danmaku'] = dm
     except Exception:
