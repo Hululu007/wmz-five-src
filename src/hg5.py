@@ -1454,26 +1454,41 @@ def _cat_item(x):return _item(x)
 _HG_TAB_MAP={'all':('real-drama','热播短剧'),'human':('real-drama','热播真人剧'),'comic':('comic-drama','热播漫剧'),'ai':('ai-drama','热播AI剧')}
 _HG_SEASON_CACHE={}
 _HG_SEARCH_API=SITE+'/api/search/result/'
-_HG_SEASON_RE=re.compile('第\\s*([0-9]{1,3}|[一二三四五六七八九十]{1,3})\\s*[季部]')
+_HG_SEASON_RE=re.compile('第\\s*([0-9]{1,4}|[一二三四五六七八九十百千零两]{1,6})\\s*[季部]')
 _HG_PART_RE=re.compile('(?:[\\s·\\-—_：:.、]+|[（(])\\s*([上中下])\\s*部?\\s*[)）]?\\s*$')
 _HG_PART_NUM={'上':1,'中':2,'下':3}
-_HG_TAIL_RE=re.compile('(?:[\\s·\\-—_：:.、]+)?(?<![0-9])([0-9]{1,3}|[一二三四五六七八九十]{1,3})\\s*$')
+_HG_TAIL_RE=re.compile('(?:[\\s·\\-—_：:.、]+)?(?<![0-9])([0-9]{1,4}|[一二三四五六七八九十百千零两]{1,6})\\s*$')
 _HG_MAIN_TAIL_RE=re.compile('(?:[\\s·\\-—_]*)(?:[（(]\\s*([0-9]{1,2})\\s*[)）]|(?<![0-9])([0-9]{1,2}))\\s*$')
 _HG_CN='零一二三四五六七八九十'
 def _hg_cn(n):
 	try:n=int(n)
 	except Exception:return str(n)
-	if n<=10:return _HG_CN[n]
+	if n<=0:return str(n)
+	if n<11:return _HG_CN[n]
 	if n<20:return'十'+_HG_CN[n%10]
 	if n<100:return _HG_CN[n//10]+'十'+(_HG_CN[n%10]if n%10 else'')
+	if n<1000:
+		h,rest=n//100,n%100
+		out=_HG_CN[h]+'百'
+		if rest==0:return out
+		if rest<10:return out+'零'+_HG_CN[rest]
+		if rest<20:return out+'一十'+(_HG_CN[rest%10]if rest%10 else'')
+		return out+_HG_CN[rest//10]+'十'+(_HG_CN[rest%10]if rest%10 else'')
 	return str(n)
+_HG_DG={'零':0,'〇':0,'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9}
 def _hg_num(t):
-	t=str(t or'')
+	"""中文/阿拉伯数字通用解析：四十九->49、一百零八->108、两千->2000"""
+	t=str(t or'').strip()
+	if not t:return 0
 	if t.isdigit():return int(t)
-	if t=='十':return 10
-	if t.startswith('十'):return 10+(_HG_CN.index(t[1])if len(t)>1 and t[1]in _HG_CN else 0)
-	if'十'in t:a,_,b=t.partition('十');return _HG_CN.index(a)*10+(_HG_CN.index(b)if b and b in _HG_CN else 0)
-	return _HG_CN.index(t)if t in _HG_CN else 0
+	num=0;cur=0;has=False
+	for ch in t:
+		if ch in _HG_DG:cur=_HG_DG[ch];has=True
+		elif ch=='十':num+=(cur or 1)*10;cur=0;has=True
+		elif ch=='百':num+=(cur or 1)*100;cur=0;has=True
+		elif ch=='千':num+=(cur or 1)*1000;cur=0;has=True
+	if not has:return 0
+	return num+cur
 def _hg_season_no(name):
 	m=_HG_SEASON_RE.search(name or'')
 	if m:return _hg_num(m.group(1))
