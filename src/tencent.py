@@ -1777,7 +1777,7 @@ def _hj_play(nm, ep):
 
 
 _QP_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=dm3')
+           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=dm4')
 _QP_OBJ = {'o': None}
 
 
@@ -3387,8 +3387,29 @@ def _dm_by_name(spider, name, ep, budget=8.0):
 _TX_O_PC = Spider.playerContent
 
 
+def _dmp_push(u):
+    """老壳不读 playerContent.danmaku，走壳本地 9978 接口补推一次（只投递不等）"""
+    if not u:
+        return
+    def _run():
+        try:
+            import urllib.request as _ur
+            from urllib.parse import quote as _q
+            q = ('http://127.0.0.1:9978/action?do=refresh&type=danmaku&path='
+                 + _q(str(u), safe=''))
+            _ur.urlopen(_ur.Request(q, headers={'User-Agent': 'okhttp/3.12.0'}), timeout=1).read()
+        except Exception:
+            pass
+    try:
+        import threading as _th
+        _th.Thread(target=_run, daemon=True).start()
+    except Exception:
+        pass
+
+
 def _pc_with_dm(self, flag, id, vipFlags=None):
     res = _TX_O_PC(self, flag, id, vipFlags)
+    _dmp_push((res or {}).get('danmaku_url') if isinstance(res, dict) else '')
     try:
         if isinstance(res, dict) and not res.get('danmaku'):
             _vid = ''
@@ -3398,12 +3419,16 @@ def _pc_with_dm(self, flag, id, vipFlags=None):
                     dm = _dm_by_name(self, _p2[1], _p2[2])
                     if dm:
                         res['danmaku'] = dm
+                        res['danmaku_url'] = dm[0].get('url') or ''
+                        _dmp_push(res['danmaku_url'])
             else:
                 _u, _vid, _c = _decode_token(id)
             if _vid:
                 dm = _tx_danmaku(_vid)
                 if dm:
                     res['danmaku'] = dm
+                    res['danmaku_url'] = dm[0].get('url') or ''
+                    _dmp_push(res['danmaku_url'])
     except Exception:
         pass
     return res

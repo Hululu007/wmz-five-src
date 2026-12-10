@@ -2109,6 +2109,25 @@ Spider.searchContent = _xf_patch_search
 # ---------------------------------------------------------------------------
 # 官方弹幕（腾讯源）：按片名+集号取腾讯官方 mfm 弹幕，本机 XML 服务给壳读
 # ---------------------------------------------------------------------------
+def _dmp_push(u):
+    """老壳不读 playerContent.danmaku，走壳本地 9978 接口补推一次（只投递不等）"""
+    if not u:
+        return
+    def _run():
+        try:
+            import urllib.request as _ur
+            from urllib.parse import quote as _q
+            q = ('http://127.0.0.1:9978/action?do=refresh&type=danmaku&path='
+                 + _q(str(u), safe=''))
+            _ur.urlopen(_ur.Request(q, headers={'User-Agent': 'okhttp/3.12.0'}), timeout=1).read()
+        except Exception:
+            pass
+    try:
+        import threading as _th
+        _th.Thread(target=_run, daemon=True).start()
+    except Exception:
+        pass
+
 _DMX_SRV = {'port': 0, 'data': {}}
 _DMX_CID = {}
 _DMX_OUT = {}
@@ -2303,6 +2322,8 @@ def _pc_with_danmaku(self, flag, id, vipFlags=None):
                 dm = _dmx_danmaku(nm, ep)
                 if dm:
                     res['danmaku'] = dm
+                    res['danmaku_url'] = dm[0].get('url') or ''
+                    _dmp_push(res['danmaku_url'])
     except Exception:
         pass
     return res
