@@ -2811,6 +2811,146 @@ _QP_D = {}
 _QP_TTL = 180
 
 
+# ---------------- 八零（woog/nxog 站）：网页搜片 -> 云盘列表 -> 夸克文件 ----------------
+_BL_SITES = ('https://woog.nxog.eu.org', 'https://ogkk.nxog.eu.org', 'https://woog.430520.xyz')
+_BL_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36')
+_BL_D = {}
+_BL_TTL = 600
+
+
+def _bl_get(url, timeout=9):
+    import urllib.request as _ur
+    import ssl as _ssl
+    base = 'https://' + (url.split('//', 1)[1].split('/', 1)[0])
+    req = _ur.Request(url, headers={'User-Agent': _BL_UA, 'Referer': base + '/',
+                                    'Accept': 'text/html,application/xhtml+xml'})
+    try:
+        return _ur.urlopen(req, timeout=timeout, context=_ssl._create_unverified_context()).read().decode('utf-8', 'replace')
+    except Exception:
+        return ''
+
+
+def _bl_search_ids(key):
+    """八零站搜索 -> [(标题, 详情id, 站点)]"""
+    kw = str(key or '').strip()
+    if not kw:
+        return []
+    import urllib.parse as _up
+    out = []
+    for site in _BL_SITES:
+        for pg in range(1, 3):
+            u = ('%s/index.php/vod/search/page/%d/wd/%s.html' % (site, pg, _up.quote(kw))
+                 if pg > 1 else '%s/index.php/vod/search/wd/%s.html' % (site, _up.quote(kw)))
+            h = _bl_get(u)
+            if not h:
+                continue
+            for m in re.finditer(r'<a[^>]+href="/index.php/vod/detail/id/(\d+)\.html"[^>]*title="([^"]+)"', h):
+                out.append((m.group(2).strip(), m.group(1), site))
+            if out:
+                break
+        if out:
+            break
+    return out
+
+
+def _bl_match(key, items):
+    k = re.sub(r'\s+', '', str(key or ''))
+    best = None
+    for nm, sid, site in items:
+        n = re.sub(r'\s+', '', nm)
+        sc = 3 if n == k else (2 if k in n else (1 if n in k and len(n) >= 4 else 0))
+        if sc and (best is None or sc > best[0]):
+            best = (sc, nm, sid, site)
+    return best
+
+
+def _bl_pan_urls(site, vid):
+    """详情/播放页 -> 云盘分享链接（夸克优先）"""
+    h = _bl_get('%s/index.php/vod/play/id/%s/sid/1/nid/1.html' % (site, vid))
+    if not h:
+        h = _bl_get('%s/index.php/vod/detail/id/%s.html' % (site, vid))
+    out = []
+    for m in re.finditer(r'https?://pan\.quark\.cn/s/[0-9a-zA-Z]+(?:\?pwd=[0-9a-zA-Z]+)?', h):
+        if m.group(0) not in out:
+            out.append(m.group(0))
+    for m in re.finditer(r'https?://drive\.uc\.cn/s/[0-9a-zA-Z]+', h):
+        if m.group(0) not in out:
+            out.append(m.group(0))
+    return out
+
+
+def _bl_files(nm):
+    """片名 -> 八零站夸克分享里的视频文件（按集序）"""
+    now = time.time()
+    c = _BL_D.get(nm)
+    if c and now - c[0] < _BL_TTL:
+        return c[1]
+    files = []
+    try:
+        o = _qp_obj()
+        hit = _bl_match(nm, _bl_search_ids(nm))
+        if o and hit:
+            for u in _bl_pan_urls(hit[3], hit[2])[:3]:
+                if 'pan.quark.cn/s/' not in u:
+                    continue
+                try:
+                    items = o.quark.list_videos(u, limit=900)
+                except Exception:
+                    items = []
+                if items:
+                    def _k(it):
+                        f = str(it.get('file_name') or '')
+                        m = re.search(r'(\d{1,4})', f)
+                        return (int(m.group(1)) if m else 9999, len(f))
+                    items = [x for x in items if not _is_junk_bl(x.get('file_name'))]
+                    items.sort(key=_k)
+                    if len(items) > len(files):
+                        files = items
+    except Exception:
+        files = []
+    if len(_BL_D) > 30:
+        _BL_D.clear()
+    _BL_D[nm] = (now, files)
+    return files
+
+
+def _is_junk_bl(fname):
+    s = str(fname or '')
+    for w in ('预告', '花絮', '特辑', '彩蛋', '先导', '幕后', '采访', 'reaction', '合集', '周边', '预告片', '未播'):
+        if w in s:
+            return True
+    return False
+
+
+def _bl_line_list(nm):
+    """八零线路：[('八零·夸克4K', 0, 集数)]"""
+    files = _bl_files(nm)
+    if not files:
+        return []
+    return [('八零·夸克4K', 0, len(files))]
+
+
+def _bl_play_idx(nm, ep, idx=None):
+    files = _bl_files(nm)
+    if not files:
+        return None
+    try:
+        ep = int(ep)
+    except Exception:
+        return None
+    if ep < 1 or ep > len(files):
+        return None
+    it = files[ep - 1]
+    o = _qp_obj()
+    if not o:
+        return None
+    try:
+        return o._quark_play(it.get('pwd_id'), it.get('fid'), it.get('share_fid_token'))
+    except Exception:
+        return None
+
+
 def _qp_detail(nm):
     """趣盘详情按片名缓存：返回 (对象, 线路名列表, 各线路选集串)"""
     now = time.time()
@@ -3589,6 +3729,29 @@ def _xmf_resolve(nm, ep, li):
             except Exception:
                 continue
         return None
+    if code.startswith('b'):
+        _rb = None
+        try:
+            _rb = _bl_play_idx(nm, ep, int(code[1:]) if code[1:].isdigit() else 0)
+        except Exception:
+            _rb = None
+        if _rb:
+            return _rb
+        for _s in ('q0', 'hj0', 'mn0', 'mn1'):
+            try:
+                if _s == 'q0':
+                    _rb = _qp_play_idx(nm, ep, 0)
+                elif _s == 'hj0':
+                    _rb = _hj_play_idx(nm, ep, 0)
+                elif _s == 'mn0':
+                    _rb = _mino_play(nm, ep, 0, idx=0)
+                else:
+                    _rb = _mino_play(nm, ep, 1, idx=1)
+                if _rb:
+                    return _rb
+            except Exception:
+                continue
+        return None
     if code.startswith('q'):
         # 趣盘补线：网盘没这一集就退觅盘、再退官方
         _r = None
@@ -3790,7 +3953,7 @@ def _xmf_patch_detail(self, ids):
                     '%s$XMF|%s|%d|h0' % (t, nm, k + 1)
                     for k, t in enumerate(eps)))
             # 趣盘单独给更长预算：它要搜分享+扫全部文件，塞在 3.8 秒里会被整块丢掉
-            _qpx = []  # 趣盘已按要求下线，改由「八零」独立站点承接
+            _qpx = _run_to(lambda: _bl_line_list(nm), 8.0) or []  # 八零：八零站云盘 -> 夸克文件
             _xpx = _res.get('xpg') or []
             # 华艺·蓝光4K：常驻一条（和真蓝光一样，先挂线，点开再解析片源）
             _names.append(_HY_LAB)
@@ -3807,6 +3970,8 @@ def _xmf_patch_detail(self, ids):
                     cnt = len(eps)
                 _names.append(label)
                 parts.append('#'.join(
+                    '第%d集$XMF|%s|%d|b%d' % (k + 1, nm, k + 1, idx)
+                    if '八零' in str(label) else
                     '第%d集$XMF|%s|%d|q%d' % (k + 1, nm, k + 1, idx)
                     for k in range(cnt)))
             _fl, _ul = _dedup_lines(_names, parts)
@@ -3817,10 +3982,10 @@ def _xmf_patch_detail(self, ids):
                     _ul.insert(1, _ul.pop(_i2))
                     break
             # 真蓝光/华艺固定靠前：线一多，壳的线路栏滑不到就等于没有
-            for _kw in ('真蓝光', '华艺'):
+            for _kw in ('真蓝光', '华艺', '八零'):
                 for _i4 in range(1, len(_fl)):
                     if _kw in _fl[_i4]:
-                        _pos = 1 if _kw == '真蓝光' else 2
+                        _pos = {'真蓝光': 1, '华艺': 2, '八零': 3}.get(_kw, 3)
                         if _i4 > _pos:
                             _fl.insert(_pos, _fl.pop(_i4))
                             _ul.insert(_pos, _ul.pop(_i4))
