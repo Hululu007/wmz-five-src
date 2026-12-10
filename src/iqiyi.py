@@ -3209,6 +3209,107 @@ def _bl_play_idx(nm, ep, idx=None):
         return None
 
 
+# ---------------- 腾讯官方 4K（照芒果 MGTV4K 的路子）----------------
+_TX4K_D = {}
+_TX4K_TTL = 900
+
+
+def _tx_keys(nm):
+    s = str(nm or '').strip()
+    out = []
+    for k in (s, re.sub(r'\s+', '', s),
+              re.sub(r'[\s第0-9一二三四五六七八九十零〇]+季', '', s),
+              (re.search(r'《([^》]{1,30})》', s).group(1) if re.search(r'《([^》]{1,30})》', s) else ''),
+              re.split(r'[，,。：:！!？?\s]+', s)[0]):
+        k = str(k or '').strip()
+        if k and k not in out:
+            out.append(k)
+    return out[:4]
+
+
+def _tx4k_search_album(key):
+    """腾讯官方搜索 -> 与片名最贴的 cover id"""
+    body = {
+        "version": "25042201", "clientType": 1, "filterValue": "", "uuid": "tx-4k-%d" % int(time.time()),
+        "retry": 0, "query": str(key or '').strip(), "pagenum": 0, "isPrefetch": True, "pagesize": 30,
+        "queryFrom": 0, "searchDatakey": "", "transInfo": "", "isneedQc": True, "preQid": "",
+        "adClientInfo": "",
+        "extraInfo": {"isNewMarkLabel": "1", "multi_terminal_pc": "1", "themeType": "1",
+                      "sugRelatedIds": "{}", "appVersion": ""},
+    }
+    try:
+        payload = _api_json(SEARCH_API, body, {"Origin": "https://v.qq.com"}, 20)
+    except Exception:
+        return ''
+    items = (((payload.get('data') or {}).get('normalList') or {}).get('itemList') or [])
+    k = re.sub(r'\s+', '', str(key or ''))
+    best = None
+    for row in items:
+        doc = row.get('doc') or {}
+        info = row.get('videoInfo') or {}
+        album = str(doc.get('id') or '')
+        name = _text(info.get('title'))
+        if not VALID_ID.fullmatch(album):
+            continue
+        n = re.sub(r'\s+', '', name)
+        sc = 4 if n == k else (3 if n.startswith(k) else (2 if k in n else 0))
+        if sc and (best is None or sc > best[0]):
+            best = (sc, album, name)
+    return best[1] if best else ''
+
+
+def _tx4k_detail(nm):
+    """片名 -> {'album','name','pic','vids'}"""
+    now = time.time()
+    c = _TX4K_D.get(nm)
+    if c and now - c[0] < _TX4K_TTL:
+        return c[1]
+    out = None
+    try:
+        album = ''
+        for kw in _tx_keys(nm):
+            album = _tx4k_search_album(kw)
+            if album:
+                break
+        if album:
+            payload = _api_json(DETAIL_API + album, timeout=20)
+            core = payload.get('c') or {}
+            vids = [str(v) for v in (core.get('video_ids') or []) if VALID_ID.fullmatch(str(v))]
+            if vids:
+                out = {'album': album, 'name': _text(core.get('title')) or str(nm),
+                       'pic': _full(core.get('pic')), 'vids': vids}
+    except Exception:
+        out = None
+    if len(_TX4K_D) > 40:
+        _TX4K_D.clear()
+    _TX4K_D[nm] = (now, out)
+    return out
+
+
+def _tx4k_line_list(nm):
+    d = _tx4k_detail(nm)
+    if not d:
+        return []
+    return [('腾讯TV·4K', 0, len(d['vids']))]
+
+
+def _tx4k_play(nm, ep):
+    d = _tx4k_detail(nm)
+    if not d:
+        return None
+    try:
+        ep = int(ep)
+    except Exception:
+        return None
+    if ep < 1 or ep > len(d['vids']):
+        return None
+    page = _video_url(d['album'], d['vids'][ep - 1])
+    u = _ox_resolve(page) or _qq_direct(page)
+    if u:
+        return {'parse': 0, 'url': u, 'header': {'User-Agent': UA, 'Referer': 'https://v.qq.com/'}}
+    return None
+
+
 def _qp_detail(nm):
     """趣盘详情按片名缓存：返回 (对象, 线路名列表, 各线路选集串)"""
     now = time.time()
@@ -3987,6 +4088,26 @@ def _xmf_resolve(nm, ep, li):
             except Exception:
                 continue
         return None
+    if str(li or '').startswith('t'):
+        try:
+            _rt = _tx4k_play(nm, ep)
+            if _rt:
+                return _rt
+        except Exception:
+            pass
+        for _s in ('hj0', 'mn0', 'mn1'):
+            try:
+                if _s == 'hj0':
+                    _rt = _hj_play_idx(nm, ep, 0)
+                elif _s == 'mn0':
+                    _rt = _mino_play(nm, ep, 0, idx=0)
+                else:
+                    _rt = _mino_play(nm, ep, 1, idx=1)
+                if _rt:
+                    return _rt
+            except Exception:
+                continue
+        return None
     if code.startswith('b'):
         _rb = None
         try:
@@ -4232,6 +4353,15 @@ def _xmf_patch_detail(self, ids):
                     if '八零' in str(label) else
                     '第%d集$XMF|%s|%d|q%d' % (k + 1, nm, k + 1, idx)
                     for k in range(cnt)))
+            try:
+                _tx4 = _run_to(lambda: _tx4k_line_list(nm), 9.0) or []
+                if _tx4:
+                    _lb, _ix, _cn = _tx4[0]
+                    _names.insert(0, _lb)
+                    parts.insert(0, '#'.join(
+                        '第%d集$XMF|%s|%d|t0' % (k + 1, nm, k + 1) for k in range(_cn)))
+            except Exception:
+                pass
             _fl, _ul = _dedup_lines(_names, parts)
             # 趣盘提到第 2 条：线太多时它排在最后，壳的线路栏根本滑不到
             for _i2 in range(2, len(_fl)):
@@ -4240,10 +4370,10 @@ def _xmf_patch_detail(self, ids):
                     _ul.insert(1, _ul.pop(_i2))
                     break
             # 真蓝光/华艺固定靠前：线一多，壳的线路栏滑不到就等于没有
-            for _kw in ('真蓝光', '华艺', '八零'):
+            for _kw in ('全网·蓝光4K', '真蓝光', '华艺', '八零'):
                 for _i4 in range(1, len(_fl)):
                     if _kw in _fl[_i4]:
-                        _pos = {'真蓝光': 1, '华艺': 2, '八零': 3}.get(_kw, 3)
+                        _pos = {'全网·蓝光4K': 1, '真蓝光': 2, '华艺': 3, '八零': 4}.get(_kw, 4)
                         if _i4 > _pos:
                             _fl.insert(_pos, _fl.pop(_i4))
                             _ul.insert(_pos, _ul.pop(_i4))
