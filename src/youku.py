@@ -2784,7 +2784,7 @@ def _hj_play(nm, ep):
 
 
 _QP_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=qp6')
+           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=lb1')
 _QP_OBJ = {'o': None}
 
 
@@ -3790,7 +3790,7 @@ def _xmf_patch_detail(self, ids):
                     '%s$XMF|%s|%d|h0' % (t, nm, k + 1)
                     for k, t in enumerate(eps)))
             # 趣盘单独给更长预算：它要搜分享+扫全部文件，塞在 3.8 秒里会被整块丢掉
-            _qpx = _run_to(lambda: _qp_line_list(nm), 4.6) or []
+            _qpx = _run_to(lambda: _qp_line_list(nm), 7.0) or []
             _xpx = _res.get('xpg') or []
             # 华艺·蓝光4K：常驻一条（和真蓝光一样，先挂线，点开再解析片源）
             _names.append(_HY_LAB)
@@ -3816,6 +3816,15 @@ def _xmf_patch_detail(self, ids):
                     _fl.insert(1, _fl.pop(_i2))
                     _ul.insert(1, _ul.pop(_i2))
                     break
+            # 真蓝光/华艺固定靠前：线一多，壳的线路栏滑不到就等于没有
+            for _kw in ('真蓝光', '华艺'):
+                for _i4 in range(1, len(_fl)):
+                    if _kw in _fl[_i4]:
+                        _pos = 1 if _kw == '真蓝光' else 2
+                        if _i4 > _pos:
+                            _fl.insert(_pos, _fl.pop(_i4))
+                            _ul.insert(_pos, _ul.pop(_i4))
+                        break
             it['vod_play_from'] = '$$$'.join(_fl)
             it['vod_play_url'] = '$$$'.join(_ul)
     except Exception:
