@@ -2784,7 +2784,7 @@ def _hj_play(nm, ep):
 
 
 _QP_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=lb1')
+           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=qp0')
 _QP_OBJ = {'o': None}
 
 
@@ -3790,7 +3790,7 @@ def _xmf_patch_detail(self, ids):
                     '%s$XMF|%s|%d|h0' % (t, nm, k + 1)
                     for k, t in enumerate(eps)))
             # 趣盘单独给更长预算：它要搜分享+扫全部文件，塞在 3.8 秒里会被整块丢掉
-            _qpx = _run_to(lambda: _qp_line_list(nm), 7.0) or []
+            _qpx = []  # 趣盘已按要求下线，改由「八零」独立站点承接
             _xpx = _res.get('xpg') or []
             # 华艺·蓝光4K：常驻一条（和真蓝光一样，先挂线，点开再解析片源）
             _names.append(_HY_LAB)
