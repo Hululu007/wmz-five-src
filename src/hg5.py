@@ -2181,25 +2181,29 @@ _HG_SEARCH_UA='Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mob
 
 
 def _search_api(key:str,page:int=1)->dict:
-	empty={'searchList':[],'totalCount':0,'totalPages':1,'hasMore':False};params={'aid':'8662','query':str(key or''),'page':str(max(1,int(page or 1)))}
+	empty={'searchList':[],'totalCount':0,'totalPages':1,'hasMore':False}
+	params={'aid':'8662','query':str(key or''),'page':str(max(1,int(page or 1)))}
+	_hd={'Accept':'application/json, text/plain, */*','User-Agent':_HG_SEARCH_UA,'Referer':SITE+'/','Origin':SITE}
+
 	def _once():
+		import urllib.request as _ur
+		import urllib.parse as _up
+		import ssl as _ssl
 		try:
-			r=_hg_session().get(SITE+'/api/search/result',params=params,timeout=8,headers={'Accept':'application/json, text/plain, */*','User-Agent':_HG_SEARCH_UA})
-			if r.status_code==503:
-				try:_hg_session().get(SITE+'/',timeout=8,headers={'User-Agent':_HG_SEARCH_UA,'Accept':'text/html'})
-				except Exception:0
-				r=_hg_session().get(SITE+'/api/search/result',params=params,timeout=8,headers={'Accept':'application/json, text/plain, */*','User-Agent':_HG_SEARCH_UA})
-			if r.status_code!=200:return None
-			return r.json()
-		except Exception:return None
+			u=SITE+'/api/search/result?'+_up.urlencode(params)
+			req=_ur.Request(u,headers=_hd)
+			raw=_ur.urlopen(req,timeout=9,context=_ssl._create_unverified_context()).read()
+			return json.loads(raw.decode('utf-8','replace'))
+		except Exception:
+			return None
+
 	data=_once()
 	try:
 		if not(isinstance(data,dict)and data.get('searchList'))and not _HG_SEARCH_PRIMED[0]:
 			_HG_SEARCH_PRIMED[0]=True
-			try:_hg_session().get(SITE+'/',timeout=8,headers={'User-Agent':_HG_SEARCH_UA,'Accept':'text/html'})
-			except Exception:0
 			data=_once()
-	except Exception:data=data if isinstance(data,dict)else None
+	except Exception:
+		data=data if isinstance(data,dict)else None
 	if not isinstance(data,dict):return empty
 	try:
 		rows=data.get('searchList')or[]
@@ -2622,7 +2626,14 @@ class Spider(_BaseSpider):
 		key=str(key or'').strip()or'短剧';low=key.lower()
 		if key in('AI漫剧','ai漫剧')or'ai漫'in low:return _search_by_keywords(_AI_MANJU_KEYWORDS,page)
 		if key in('漫剧','动漫短剧'):return _search_by_keywords(_MANJU_KEYWORDS,page)
-		p=_search_loader(key,page);rows=p.get('searchList')or[]
+		p=_search_loader(key,page);rows=list(p.get('searchList')or[])
+		# 多季短剧一页十条几乎全是同一部的各季 → 一次把后续页也拉回来，季数才全
+		try:
+			_tp=min(6,max(1,int(p.get('totalPages')or 1)))
+			for _pg in range(1,_tp+1):
+				if _pg==page:continue
+				rows.extend(_search_api(key,_pg).get('searchList')or[])
+		except Exception:0
 		if not rows:
 			scanned=_hg_search_scan(key,page)
 			if scanned.get('list'):return scanned
@@ -2651,14 +2662,14 @@ class Spider(_BaseSpider):
 					_e=_grp[_b];_it=dict(_e['best'])
 					if _e['cnt']>1:
 						_rk=str(_it.get('vod_remarks')or'').strip()
-						_it['vod_remarks']='第%s季·多季%s'%(_hg_cn(_e['no']if _e['no']else _e['cnt']),(' '+_rk)if _rk else'')
+						_it['vod_remarks']='共%s季·最新 第%s季%s'%(_hg_cn(_e['cnt']),_hg_cn(_e['no']if _e['no']else _e['cnt']),(' '+_rk)if _rk else'')
 					_mg.append(_it)
 				out=_mg
 		except Exception:0
-		if not total:total=len(out)
 		try:_hg_prefetch([x.get('vod_id')for x in out],2)
 		except Exception:0
-		return{'page':page,'pagecount':max(1,min(50,total_pages if total_pages else 1)),'limit':len(out),'total':total,'list':out}
+		# 多页已合并成一份结果，一页给完，避免壳翻页时反复看到同一批季
+		return{'page':page,'pagecount':1,'limit':len(out),'total':len(out),'list':out}
 	def detailContent(self,ids):
 		sid=str(ids[0]if isinstance(ids,(list,tuple))else ids);sid=sid.replace('hg-series-v1:','');s={};seasons=[]
 		try:
