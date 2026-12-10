@@ -1777,7 +1777,7 @@ def _hj_play(nm, ep):
 
 
 _QP_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=dm4')
+           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=dm5')
 _QP_OBJ = {'o': None}
 
 
@@ -3226,46 +3226,60 @@ def _dm_xml(rows):
     return ''.join(out).encode('utf-8')
 
 
-def _tx_dm_rows(vid, budget=8.0):
-    vid = str(vid or '')
+def _tx_dm_rows(vid, budget=9.0):
+    """腾讯官方弹幕全片：/barrage/base 拿分段索引，逐段 /barrage/segment 拉取"""
     if not vid:
         return []
     hit = _TX_DM_CACHE.get(vid)
     if hit and hit[1] > time.time():
         return hit[0]
+    import threading
+    import urllib.request
+    hdr = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://v.qq.com/'}
+    segs = []
+    try:
+        b = json.loads(urllib.request.urlopen(urllib.request.Request(
+            'https://dm.video.qq.com/barrage/base/' + vid, headers=hdr), timeout=6
+        ).read().decode('utf-8', 'replace'))
+        segs = [x.get('segment_name') for x in (b.get('segment_index') or {}).values()
+                if isinstance(x, dict) and x.get('segment_name')]
+    except Exception:
+        segs = []
     got, lock = [], threading.Lock()
-    stop = time.time() + budget
 
-    def one(sec):
-        if time.time() > stop:
-            return
+    def one(sn):
         try:
-            u = ('https://mfm.video.qq.com/danmu?otype=json&target_id=%s&time=%d'
-                 '&count=200&second_count=5&session=') % (vid, sec)
-            d = json.loads(_request(u, None, {'Referer': 'https://v.qq.com/'}, 6))
+            d = json.loads(urllib.request.urlopen(urllib.request.Request(
+                'https://dm.video.qq.com/barrage/segment/%s/%s' % (vid, sn), headers=hdr
+            ), timeout=7).read().decode('utf-8', 'replace'))
         except Exception:
             return
         cur = []
-        for c in (d.get('comments') or []):
+        for c in (d.get('barrage_list') or []):
             try:
-                t = float(c.get('timepoint') or 0)
+                sec = float(c.get('time_offset') or 0) / 1000.0
             except Exception:
-                t = 0
-            tx = _text(c.get('content'))
+                sec = 0.0
+            tx = re.sub(r'\s+', ' ', str(c.get('content') or '')).strip()
             if tx:
-                cur.append((t, tx))
+                cur.append((sec, tx))
         if cur:
             with lock:
                 got.extend(cur)
 
-    ts = [threading.Thread(target=one, args=(s,), daemon=True) for s in range(0, 1800, 60)]
-    for t in ts:
+    pool = []
+    for sn in segs:
+        t = threading.Thread(target=one, args=(sn,), daemon=True)
         t.start()
-    for t in ts:
+        pool.append(t)
+        if len(pool) >= 8:
+            pool[0].join(7)
+            pool = pool[1:]
+    for t in pool:
         t.join(7)
     rows = sorted(set(got), key=lambda x: x[0])
     if rows:
-        _TX_DM_CACHE[vid] = (rows, time.time() + 3600)
+        _TX_DM_CACHE[vid] = (rows, time.time() + 1800)
     return rows
 
 
