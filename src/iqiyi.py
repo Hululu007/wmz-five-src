@@ -4354,7 +4354,7 @@ def _xmf_patch_detail(self, ids):
                     '第%d集$XMF|%s|%d|q%d' % (k + 1, nm, k + 1, idx)
                     for k in range(cnt)))
             try:
-                _tx4 = _run_to(lambda: _tx4k_line_list(nm), 9.0) or []
+                _tx4 = _run_to(lambda: _tx4k_line_list(nm), 13.0) or []
                 if _tx4:
                     _lb, _ix, _cn = _tx4[0]
                     _names.insert(0, _lb)
