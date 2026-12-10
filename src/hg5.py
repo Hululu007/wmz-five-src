@@ -2646,26 +2646,26 @@ class Spider(_BaseSpider):
 			it=_item(x);vid=str(it.get('vod_id')or'')
 			if not vid or vid in seen:continue
 			seen.add(vid);out.append(it)
-		# 搜索列表里同部剧的各季会刷屏（一页十条里七条是同一部的第X季）→ 合并成一条
+		# 多季不合并：每季单独一条，备注补「第N季 · 共M季」，同剧聚在一起按季号升序
 		try:
 			if out:
 				_grp={};_order=[]
 				for _it in out:
 					_nm=str(_it.get('vod_name')or'');_b=_hg_base_name(_nm)or _nm;_n=_hg_season_no(_nm)
-					_e=_grp.get(_b)
-					if not _e:
-						_e={'best':_it,'no':_n,'cnt':0};_grp[_b]=_e;_order.append(_b)
-					_e['cnt']+=1
-					if _n and _n>_e['no']:_e['best']=_it;_e['no']=_n
+					if _b not in _grp:_grp[_b]=[];_order.append(_b)
+					_grp[_b].append((_n or 1,_it))
 				_mg=[]
 				for _b in _order:
-					_e=_grp[_b];_it=dict(_e['best'])
-					if _e['cnt']>1 or (_e['no'] or 0)>1:
+					_rows=sorted(_grp[_b],key=lambda x:x[0])
+					_cnt=len(_rows);_maxn=max(x[0] for x in _rows)
+					for _n,_it in _rows:
+						_it=dict(_it)
 						_rk=str(_it.get('vod_remarks')or'').strip()
-						_cnt=max(int(_e['cnt'] or 1),int(_e['no'] or 1))
-						_no=int(_e['no'] or _cnt)
-						_it['vod_remarks']='共%s季·最新 第%s季%s'%(_hg_cn(_cnt),_hg_cn(_no),(' '+_rk)if _rk else'')
-					_mg.append(_it)
+						_tg=[]
+						if _cnt>1 or _n>1:_tg.append('第%s季'%_hg_cn(_n))
+						if _cnt>1:_tg.append('共%s季'%_hg_cn(max(_cnt,_maxn)))
+						if _tg:_it['vod_remarks']=' '.join(_tg)+(' '+_rk if _rk else '')
+						_mg.append(_it)
 				out=_mg
 		except Exception:0
 		try:_hg_prefetch([x.get('vod_id')for x in out],2)
