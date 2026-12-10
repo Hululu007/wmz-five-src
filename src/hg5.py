@@ -2764,7 +2764,15 @@ class Spider(_BaseSpider):
 						if _v and _v not in _seen_vid:_seen_vid.add(_v);_dm_remember_series(_v,sid)
 			if _seen_vid:_dm_series_save()
 		except Exception:0
-		return{'list':[{'vod_id':sid,'vod_name':str(s.get('series_name')or''),'vod_pic':str(s.get('series_cover')or''),'vod_year':'','vod_area':'','vod_director':'','vod_actor':','.join(actors),'vod_content':str(s.get('series_intro')or''),'vod_remarks':str(s.get('episode_right_text')or''),'vod_play_from':'$$$'.join(play_from),'vod_play_url':'$$$'.join(play_url)}]}
+		_dk=str(s.get('episode_right_text')or'')
+		try:
+			_nm=str(s.get('series_name')or'');_sno=_hg_season_no(_nm);_sc=len(seasons) if seasons else 1
+			_tg=[]
+			if _sno>1:_tg.append('第%d季'%_sno)
+			if _sc>1:_tg.append('共%d季'%max(_sc,_sno))
+			if _tg:_dk=' '.join(_tg)+(' '+_dk if _dk else '')
+		except Exception:0
+		return{'list':[{'vod_id':sid,'vod_name':str(s.get('series_name')or''),'vod_pic':str(s.get('series_cover')or''),'vod_year':'','vod_area':'','vod_director':'','vod_actor':','.join(actors),'vod_content':str(s.get('series_intro')or''),'vod_remarks':_dk,'vod_play_from':'$$$'.join(play_from),'vod_play_url':'$$$'.join(play_url)}]}
 	def playerContent(self,flag,id,vipFlags=None):
 		self._adopt_working_pair();force_proxy=False;_raw_id=str(id or'')
 		if _raw_id.startswith('hgx-'):force_proxy=True;_raw_id=_raw_id[4:]
