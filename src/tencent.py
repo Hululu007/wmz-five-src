@@ -2050,6 +2050,103 @@ def _tx4k_line_list(nm):
     return [('腾讯TV·4K', 0, len(d['vids']))]
 
 
+
+# ---- 腾讯 4K 的 m3u8 必须带 Referer/UA 才能取分片，壳不会带 -> 走本机小代理补齐 ----
+import urllib.parse as _turl
+import urllib.request as _turq
+import http.server as _ths
+import socketserver as _tsoc
+import threading as _tth
+
+
+class _Tx4kHandler(_ths.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *a):
+        pass
+
+    def do_HEAD(self):
+        self._go(head=True)
+
+    def do_GET(self):
+        self._go(head=False)
+
+    def _go(self, head=False):
+        try:
+            q = _turl.parse_qs(_turl.urlparse(self.path).query)
+            target = (q.get('u') or [''])[0]
+            if not target.startswith('http'):
+                self.send_error(403)
+                return
+            hd = {'User-Agent': UA, 'Referer': 'https://v.qq.com/'}
+            rng = self.headers.get('Range')
+            if rng:
+                hd['Range'] = rng
+            req = _turq.Request(target, headers=hd)
+            try:
+                resp = _turq.urlopen(req, timeout=25)
+            except Exception as e:
+                self.send_error(502, str(e)[:80])
+                return
+            body = resp.read()
+            ctype = resp.headers.get('Content-Type', '')
+            if (target.split('?')[0].endswith('.m3u8')) or body[:7] == b'#EXTM3U':
+                txt = body.decode('utf-8', 'replace')
+                out = []
+                for line in txt.splitlines():
+                    t = line.strip()
+                    if not t or t.startswith('#'):
+                        out.append(line)
+                        continue
+                    absu = _turl.urljoin(target, t)
+                    out.append('/tx4k?u=' + _turl.quote(absu, safe=''))
+                body = '\n'.join(out).encode('utf-8')
+                ctype = 'application/vnd.apple.mpegurl'
+            self.send_response(200)
+            self.send_header('Content-Type', ctype or 'application/octet-stream')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Accept-Ranges', 'bytes')
+            self.end_headers()
+            if not head:
+                self.wfile.write(body)
+        except Exception:
+            try:
+                self.send_error(500)
+            except Exception:
+                pass
+
+
+class _Tx4kProxy:
+    port = 0
+    srv = None
+
+    @classmethod
+    def ensure(cls):
+        if cls.srv:
+            return cls.port
+        try:
+            srv = _tsoc.ThreadingTCPServer(('127.0.0.1', 0), _Tx4kHandler)
+            srv.daemon_threads = True
+            srv.allow_reuse_address = True
+            cls.port = srv.server_address[1]
+            cls.srv = srv
+            t = _tth.Thread(target=srv.serve_forever, args=())
+            t.daemon = True
+            t.start()
+            return cls.port
+        except Exception:
+            cls.srv = None
+            cls.port = 0
+            return 0
+
+    @classmethod
+    def wrap(cls, m3u8_url):
+        p = cls.ensure()
+        if not p or not str(m3u8_url).startswith('http'):
+            return m3u8_url
+        return 'http://127.0.0.1:%d/tx4k?u=%s' % (p, _turl.quote(m3u8_url, safe=''))
+
+
 def _tx4k_play(nm, ep):
     d = _tx4k_detail(nm)
     if not d:
@@ -2063,6 +2160,7 @@ def _tx4k_play(nm, ep):
     page = _video_url(d['album'], d['vids'][ep - 1])
     u = _ox_resolve(page) or _qq_direct(page)
     if u:
+        # 直连腾讯 CDN：m3u8 与分片都不过本地 Python 代理（逐片转发会成为瓶颈，整集卡死）
         return {'parse': 0, 'url': u, 'header': {'User-Agent': UA, 'Referer': 'https://v.qq.com/'}}
     return None
 
