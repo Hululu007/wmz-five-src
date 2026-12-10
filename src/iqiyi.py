@@ -3118,6 +3118,19 @@ def _bl_pan_urls(site, vid):
     return out
 
 
+def _bl_keys(nm):
+    """片名 -> 搜索候选：原名、去空格、去季号、书名号内、首段"""
+    s = str(nm or '').strip()
+    out = []
+    for k in (s, re.sub(r'\s+', '', s), re.sub(r'[\s第0-9一二三四五六七八九十零〇]+季', '', s),
+              (re.search(r'《([^》]{1,30})》', s).group(1) if re.search(r'《([^》]{1,30})》', s) else ''),
+              re.split(r'[，,。：:！!？?\s]+', s)[0]):
+        k = str(k or '').strip()
+        if k and k not in out:
+            out.append(k)
+    return out[:5]
+
+
 def _bl_files(nm):
     """片名 -> 八零站夸克分享里的视频文件（按集序）"""
     now = time.time()
@@ -3127,7 +3140,14 @@ def _bl_files(nm):
     files = []
     try:
         o = _qp_obj()
-        hit = _bl_match(nm, _bl_search_ids(nm))
+        hit = None
+        for kw in _bl_keys(nm):
+            try:
+                hit = _bl_match(nm, _bl_search_ids(kw))
+            except Exception:
+                hit = None
+            if hit:
+                break
         if o and hit:
             for u in _bl_pan_urls(hit[3], hit[2])[:3]:
                 if 'pan.quark.cn/s/' not in u:
