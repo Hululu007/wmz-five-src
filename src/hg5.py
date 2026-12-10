@@ -2660,9 +2660,11 @@ class Spider(_BaseSpider):
 				_mg=[]
 				for _b in _order:
 					_e=_grp[_b];_it=dict(_e['best'])
-					if _e['cnt']>1:
+					if _e['cnt']>1 or (_e['no'] or 0)>1:
 						_rk=str(_it.get('vod_remarks')or'').strip()
-						_it['vod_remarks']='共%s季·最新 第%s季%s'%(_hg_cn(_e['cnt']),_hg_cn(_e['no']if _e['no']else _e['cnt']),(' '+_rk)if _rk else'')
+						_cnt=max(int(_e['cnt'] or 1),int(_e['no'] or 1))
+						_no=int(_e['no'] or _cnt)
+						_it['vod_remarks']='共%s季·最新 第%s季%s'%(_hg_cn(_cnt),_hg_cn(_no),(' '+_rk)if _rk else'')
 					_mg.append(_it)
 				out=_mg
 		except Exception:0
