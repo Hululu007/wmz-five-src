@@ -2649,6 +2649,32 @@ class Spider(_BaseSpider):
 				if _pg==page:continue
 				rows.extend(_search_api(key,_pg).get('searchList')or[])
 		except Exception:0
+		# 季数补全：搜到「第N季」却只回一条时，用去掉季号的剧名再搜，把同剧其它季并进来
+		try:
+			_mb={}
+			for _x in rows:
+				_nm=str(_item(_x).get('vod_name')or'');_b=_hg_base_name(_nm)or _nm;_n=_hg_season_no(_nm)
+				if _b and _n>1:_mb[_b]=max(_mb.get(_b,0),_n)
+			for _b,_M in list(_mb.items()):
+				if _M<=1:continue
+				_have=set()
+				for _x in rows:
+					_nm2=str(_item(_x).get('vod_name')or'');_b2=_hg_base_name(_nm2)or _nm2
+					if _b2==_b:_have.add(_hg_season_no(_nm2)or 1)
+				if len(_have)>=_M:continue
+				for _pg in (1,2,3):
+					try:_res=_search_api(_b,_pg).get('searchList')or[]
+					except Exception:_res=[]
+					if not _res:break
+					for _x2 in _res:
+						if isinstance(_x2,dict):
+							rows.append(_x2)
+							try:
+								_nm3=str(_item(_x2).get('vod_name')or'')
+								if (_hg_base_name(_nm3)or _nm3)==_b:_have.add(_hg_season_no(_nm3)or 1)
+							except Exception:0
+					if len(_have)>=_M:break
+		except Exception:0
 		if not rows:
 			scanned=_hg_search_scan(key,page)
 			if scanned.get('list'):return scanned
