@@ -2672,6 +2672,9 @@ class Spider(_BaseSpider):
 				_mg=[]
 				for _b in _order:
 					_rows=sorted(_grp[_b],key=lambda x:x[0])
+					# 名字里都没写季号时（同名多季最常见）按返回顺序补 1..M，否则一排全是「第1季」
+					if len(_rows)>1 and not any(x[0]>1 for x in _rows):
+						_rows=[(i+1,it) for i,(_n0,it) in enumerate(_rows)]
 					_cnt=len(_rows);_maxn=max(x[0] for x in _rows)
 					for _n,_it in _rows:
 						_it=dict(_it)
