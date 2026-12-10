@@ -1777,7 +1777,7 @@ def _hj_play(nm, ep):
 
 
 _QP_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=qp6')
+           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=dm1')
 _QP_OBJ = {'o': None}
 
 
@@ -3177,3 +3177,187 @@ _XMF_ORIG_DETAIL = Spider.detailContent
 _XMF_ORIG_PLAY = Spider.playerContent
 Spider.detailContent = _xmf_patch_detail
 Spider.playerContent = _xmf_patch_play
+
+# ---------------------------------------------------------------------------
+# 弹幕：腾讯官方 mfm 接口 -> 本机 XML 服务（壳直接读 127.0.0.1，不用外部弹幕库）
+# ---------------------------------------------------------------------------
+_DM_SRV = {'port': 0, 'data': {}}
+_TX_DM_CACHE = {}
+
+
+def _dm_serve():
+    if _DM_SRV['port']:
+        return _DM_SRV['port']
+    try:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class _H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                k = self.path.split('/dm/', 1)[-1].split('.xml')[0]
+                x = _DM_SRV['data'].get(k) or b''
+                if not x:
+                    self.send_response(404)
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/xml; charset=utf-8')
+                self.send_header('Content-Length', str(len(x)))
+                self.end_headers()
+                self.wfile.write(x)
+
+        srv = ThreadingHTTPServer(('127.0.0.1', 0), _H)
+        _DM_SRV['port'] = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    except Exception:
+        _DM_SRV['port'] = 0
+    return _DM_SRV['port']
+
+
+def _dm_xml(rows):
+    out = ['<?xml version="1.0" encoding="UTF-8"?><i><chatid>0</chatid><maxlimit>100000</maxlimit>']
+    for sec, txt in rows:
+        t = str(txt).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        out.append('<p p="%.2f,1,25,16777215,0,0,0,0">%s</p>' % (float(sec), t))
+    out.append('</i>')
+    return ''.join(out).encode('utf-8')
+
+
+def _tx_dm_rows(vid, budget=8.0):
+    vid = str(vid or '')
+    if not vid:
+        return []
+    hit = _TX_DM_CACHE.get(vid)
+    if hit and hit[1] > time.time():
+        return hit[0]
+    got, lock = [], threading.Lock()
+    stop = time.time() + budget
+
+    def one(sec):
+        if time.time() > stop:
+            return
+        try:
+            u = ('https://mfm.video.qq.com/danmu?otype=json&target_id=%s&time=%d'
+                 '&count=200&second_count=5&session=') % (vid, sec)
+            d = json.loads(_request(u, None, {'Referer': 'https://v.qq.com/'}, 6))
+        except Exception:
+            return
+        cur = []
+        for c in (d.get('comments') or []):
+            try:
+                t = float(c.get('timepoint') or 0)
+            except Exception:
+                t = 0
+            tx = _text(c.get('content'))
+            if tx:
+                cur.append((t, tx))
+        if cur:
+            with lock:
+                got.extend(cur)
+
+    ts = [threading.Thread(target=one, args=(s,), daemon=True) for s in range(0, 1800, 60)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(7)
+    rows = sorted(set(got), key=lambda x: x[0])
+    if rows:
+        _TX_DM_CACHE[vid] = (rows, time.time() + 3600)
+    return rows
+
+
+def _tx_danmaku(vid):
+    rows = _tx_dm_rows(vid, 8.0)
+    if not rows:
+        return []
+    port = _dm_serve()
+    if not port:
+        return []
+    k = 'tx_%s' % re.sub(r'[^0-9a-zA-Z]', '', vid)[-20:]
+    _DM_SRV['data'][k] = _dm_xml(rows)
+    return [{'name': '腾讯官方弹幕', 'url': 'http://127.0.0.1:%d/dm/%s.xml' % (port, k)}]
+
+
+_TX_ALBUM_CACHE = {}
+_TX_NAME_DM = {}
+
+
+def _tx_vids_by_name(spider, name, budget=8.0):
+    """片名 -> 腾讯官方剧集 vid 列表（复用站内搜索，命中率最高）"""
+    key = re.sub(r"\s+", "", str(name or ""))
+    hit = _TX_ALBUM_CACHE.get(key)
+    if hit and hit[1] > time.time():
+        return hit[0]
+    vids = []
+    try:
+        lst = (spider.searchContent(name, True, "1").get("list") or [])[:6]
+        pick = None
+        for it in lst:
+            nm = re.sub(r"\s+", "", _text(it.get("vod_name")))
+            if not nm:
+                continue
+            sc = 2 if nm == key else (1 if (key in nm and len(nm) <= len(key) + 8) else 0)
+            if sc and (pick is None or sc > pick[0]):
+                pick = (sc, str(it.get("vod_id") or ""))
+        if pick and pick[1]:
+            d = _api_json(DETAIL_API + quote(pick[1]), None, None, budget)
+            vids = [v for v in ((d.get("c") or {}).get("video_ids") or []) if v]
+    except Exception:
+        vids = []
+    _TX_ALBUM_CACHE[key] = (vids, time.time() + 1800)
+    return vids
+
+
+def _dm_by_name(spider, name, ep, budget=8.0):
+    """片名+集号 -> 腾讯官方弹幕（拿不到就返回空，绝不编弹幕）"""
+    nm = str(name or "").strip()
+    try:
+        n = int(ep)
+    except Exception:
+        n = 1
+    if not nm or n < 1:
+        return []
+    k = (nm, n)
+    hit = _TX_NAME_DM.get(k)
+    if hit and hit[1] > time.time():
+        return hit[0]
+    dm = []
+    try:
+        vids = _tx_vids_by_name(spider, nm)
+        if vids and n <= len(vids):
+            dm = _tx_danmaku(vids[n - 1])
+    except Exception:
+        dm = []
+    _TX_NAME_DM[k] = (dm, time.time() + 1800)
+    return dm
+
+
+_TX_O_PC = Spider.playerContent
+
+
+def _pc_with_dm(self, flag, id, vipFlags=None):
+    res = _TX_O_PC(self, flag, id, vipFlags)
+    try:
+        if isinstance(res, dict) and not res.get('danmaku'):
+            _vid = ''
+            if isinstance(id, str) and id.startswith('XMF|'):
+                _p2 = id.split('|')
+                if len(_p2) >= 3:
+                    dm = _dm_by_name(self, _p2[1], _p2[2])
+                    if dm:
+                        res['danmaku'] = dm
+            else:
+                _u, _vid, _c = _decode_token(id)
+            if _vid:
+                dm = _tx_danmaku(_vid)
+                if dm:
+                    res['danmaku'] = dm
+    except Exception:
+        pass
+    return res
+
+
+Spider.playerContent = _pc_with_dm

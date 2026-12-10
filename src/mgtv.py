@@ -2105,3 +2105,207 @@ def _xf_patch_search(self, key, quick=False, pg='1'):
 
 
 Spider.searchContent = _xf_patch_search
+
+# ---------------------------------------------------------------------------
+# 官方弹幕（腾讯源）：按片名+集号取腾讯官方 mfm 弹幕，本机 XML 服务给壳读
+# ---------------------------------------------------------------------------
+_DMX_SRV = {'port': 0, 'data': {}}
+_DMX_CID = {}
+_DMX_OUT = {}
+_DMX_TX_SEARCH = ('https://pbaccess.video.qq.com/trpc.videosearch.mobile_search.'
+                  'MultiTerminalSearch/MbSearch?vplatform=2')
+_DMX_TX_DETAIL = 'https://node.video.qq.com/x/api/float_vinfo2?cid='
+
+
+def _dmx_json(url, body=None, timeout=10):
+    import urllib.request as _ur
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode('utf-8')
+    req = _ur.Request(url, data=data, headers={
+        'User-Agent': 'Mozilla/5.0', 'Referer': 'https://v.qq.com/',
+        'Origin': 'https://v.qq.com', 'Content-Type': 'application/json'})
+    return json.loads(_ur.urlopen(req, timeout=timeout).read().decode('utf-8', 'replace'))
+
+
+def _dmx_clean(v):
+    return re.sub(r'<[^>]*>', '', str(v or '')).replace('&amp;', '&').strip()
+
+
+def _dmx_serve():
+    if _DMX_SRV['port']:
+        return _DMX_SRV['port']
+    try:
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class _H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                k = self.path.split('/dm/', 1)[-1].split('.xml')[0]
+                x = _DMX_SRV['data'].get(k) or b''
+                if not x:
+                    self.send_response(404)
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/xml; charset=utf-8')
+                self.send_header('Content-Length', str(len(x)))
+                self.end_headers()
+                self.wfile.write(x)
+
+        srv = ThreadingHTTPServer(('127.0.0.1', 0), _H)
+        _DMX_SRV['port'] = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    except Exception:
+        _DMX_SRV['port'] = 0
+    return _DMX_SRV['port']
+
+
+def _dmx_xml(rows):
+    out = ['<?xml version="1.0" encoding="UTF-8"?><i><chatid>0</chatid><maxlimit>100000</maxlimit>']
+    for sec, txt in rows:
+        t = str(txt).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        out.append('<p p="%.2f,1,25,16777215,0,0,0,0">%s</p>' % (float(sec), t))
+    out.append('</i>')
+    return ''.join(out).encode('utf-8')
+
+
+def _dmx_vids(name, budget=9.0):
+    key = re.sub(r'\s+', '', str(name or ''))
+    if not key:
+        return []
+    hit = _DMX_CID.get(key)
+    if hit and hit[1] > time.time():
+        return hit[0]
+    vids = []
+    try:
+        body = {"version": "25042201", "clientType": 1, "filterValue": "",
+                "uuid": "dmx-%d" % int(time.time()), "retry": 0, "query": name,
+                "pagenum": 0, "isPrefetch": True, "pagesize": 30, "queryFrom": 0,
+                "searchDatakey": "", "transInfo": "", "isneedQc": True, "preQid": "",
+                "adClientInfo": "", "extraInfo": {"isNewMarkLabel": "1",
+                "multi_terminal_pc": "1", "themeType": "1", "sugRelatedIds": "{}", "appVersion": ""}}
+        p = _dmx_json(_DMX_TX_SEARCH, body, budget)
+        best = None
+        rows = (((p.get('data') or {}).get('normalList') or {}).get('itemList') or [])
+        for r in rows:
+            doc = r.get('doc') or {}
+            if doc.get('dataType') != 2:
+                continue
+            cid = str(doc.get('id') or '')
+            nm = re.sub(r'\s+', '', _dmx_clean((r.get('videoInfo') or {}).get('title')))
+            if not cid or not nm:
+                continue
+            sc = 2 if nm == key else (1 if (key in nm and len(nm) <= len(key) + 8) else 0)
+            if sc and (best is None or sc > best[0]):
+                best = (sc, cid)
+        if best:
+            d = _dmx_json(_DMX_TX_DETAIL + best[1], None, budget)
+            vids = [v for v in ((d.get('c') or {}).get('video_ids') or []) if v]
+    except Exception:
+        vids = []
+    _DMX_CID[key] = (vids, time.time() + 1800)
+    return vids
+
+
+def _dmx_rows(vid, budget=8.0):
+    if not vid:
+        return []
+    hit = _DMX_OUT.get(('r', vid))
+    if hit and hit[1] > time.time():
+        return hit[0]
+    import threading
+    got, lock = [], threading.Lock()
+    stop = time.time() + budget
+
+    def one(sec):
+        if time.time() > stop:
+            return
+        try:
+            d = _dmx_json(('https://mfm.video.qq.com/danmu?otype=json&target_id=%s'
+                           '&time=%d&count=200&second_count=5&session=') % (vid, sec), None, 6)
+        except Exception:
+            return
+        cur = []
+        for c in (d.get('comments') or []):
+            try:
+                t = float(c.get('timepoint') or 0)
+            except Exception:
+                t = 0
+            tx = _dmx_clean(c.get('content'))
+            if tx:
+                cur.append((t, tx))
+        if cur:
+            with lock:
+                got.extend(cur)
+
+    ts = [threading.Thread(target=one, args=(s,), daemon=True) for s in range(0, 1800, 60)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(7)
+    rows = sorted(set(got), key=lambda x: x[0])
+    if rows:
+        _DMX_OUT[('r', vid)] = (rows, time.time() + 1800)
+    return rows
+
+
+def _dmx_danmaku(name, ep):
+    nm = str(name or '').strip()
+    try:
+        n = int(ep)
+    except Exception:
+        n = 1
+    if not nm or n < 1:
+        return []
+    k = (nm, n)
+    hit = _DMX_OUT.get(k)
+    if hit and hit[1] > time.time():
+        return hit[0]
+    dm = []
+    try:
+        vids = _dmx_vids(nm)
+        if vids and n <= len(vids):
+            rows = _dmx_rows(vids[n - 1])
+            port = _dmx_serve() if rows else 0
+            if rows and port:
+                key = 'dmx_%s_%d' % (re.sub(r'[^0-9a-zA-Z]', '', nm)[-16:], n)
+                _DMX_SRV['data'][key] = _dmx_xml(rows)
+                dm = [{'name': '腾讯官方弹幕',
+                       'url': 'http://127.0.0.1:%d/dm/%s.xml' % (port, key)}]
+    except Exception:
+        dm = []
+    _DMX_OUT[k] = (dm, time.time() + 1800)
+    return dm
+
+
+_DMX_O_PC = Spider.playerContent
+
+
+def _pc_with_danmaku(self, flag, id, vipFlags=None):
+    res = _DMX_O_PC(self, flag, id, vipFlags)
+    try:
+        if isinstance(res, dict) and not res.get('danmaku') and isinstance(id, str):
+            nm = ep = ''
+            if id.startswith('XMF|'):
+                p = id.split('|')
+                if len(p) >= 3:
+                    nm, ep = p[1], p[2]
+            elif id.startswith('MGTV4K|'):
+                p = id.split('|')
+                if len(p) >= 3:
+                    nm, ep = p[1], p[2]
+            if nm and ep:
+                dm = _dmx_danmaku(nm, ep)
+                if dm:
+                    res['danmaku'] = dm
+    except Exception:
+        pass
+    return res
+
+
+Spider.playerContent = _pc_with_danmaku
