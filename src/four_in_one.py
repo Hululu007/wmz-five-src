@@ -19,7 +19,7 @@ _OBJ = {}
 
 
 _SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv'}
-_SRC_Q = 'v=1380&k=dm1'
+_SRC_Q = 'v=1381&k=dm2'
 _POOL = {}
 _SRC_BASE = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/',
@@ -385,7 +385,7 @@ def _dmx_vids(name, budget=9.0):
             nm = re.sub(r'\s+', '', _dmx_clean((r.get('videoInfo') or {}).get('title')))
             if not cid or not nm:
                 continue
-            sc = 2 if nm == key else (1 if (key in nm and len(nm) <= len(key) + 8) else 0)
+            sc = 2 if nm == key else (1 if (nm in key or (key in nm and len(nm) <= len(key) + 8)) else 0)
             if sc and (best is None or sc > best[0]):
                 best = (sc, cid)
         if best:

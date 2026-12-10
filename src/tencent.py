@@ -1777,7 +1777,7 @@ def _hj_play(nm, ep):
 
 
 _QP_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=dm1')
+           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=dm2')
 _QP_OBJ = {'o': None}
 
 
@@ -3285,26 +3285,75 @@ _TX_ALBUM_CACHE = {}
 _TX_NAME_DM = {}
 
 
+def _tx_detail_vids(cid, budget=6.0):
+    try:
+        d = _api_json(DETAIL_API + quote(str(cid)), None, None, budget)
+    except Exception:
+        return []
+    return [v for v in ((d.get("c") or {}).get("video_ids") or []) if v]
+
+
+def _tx_search_cids(query, budget=8.0):
+    body = {"version": "25042201", "clientType": 1, "filterValue": "",
+            "uuid": "tx-dm-%d" % int(time.time()), "retry": 0, "query": query,
+            "pagenum": 0, "isPrefetch": True, "pagesize": 30, "queryFrom": 0,
+            "searchDatakey": "", "transInfo": "", "isneedQc": True, "preQid": "",
+            "adClientInfo": "", "extraInfo": {"isNewMarkLabel": "1",
+            "multi_terminal_pc": "1", "themeType": "1", "sugRelatedIds": "{}", "appVersion": ""}}
+    try:
+        p = _api_json(SEARCH_API, body, {"Origin": "https://v.qq.com"}, budget)
+    except Exception:
+        return []
+    key = re.sub(r"\s+", "", query)
+    rows = (((p.get("data") or {}).get("normalList") or {}).get("itemList") or [])
+    cand = []
+    for r in rows:
+        doc = r.get("doc") or {}
+        cid = str(doc.get("id") or "")
+        if not cid or doc.get("dataType") != 2:
+            continue
+        nm = re.sub(r"\s+", "", re.sub(r"<[^>]*>", "", str((r.get("videoInfo") or {}).get("title") or "")))
+        sc = 2 if nm == key else (1 if (key in nm and len(nm) <= len(key) + 8) else 0)
+        if sc:
+            cand.append((sc + 1 if "sdp" in cid else sc, cid))
+    cand.sort(key=lambda x: -x[0])
+    return [c for _, c in cand]
+
+
 def _tx_vids_by_name(spider, name, budget=8.0):
-    """片名 -> 腾讯官方剧集 vid 列表（复用站内搜索，命中率最高）"""
+    """片名 -> 腾讯官方剧集 vid 列表（站内搜索多候选取 cid，逐个试 detail）"""
     key = re.sub(r"\s+", "", str(name or ""))
     hit = _TX_ALBUM_CACHE.get(key)
     if hit and hit[1] > time.time():
         return hit[0]
     vids = []
+    mains = [name]
+    main = re.sub(r"第[0-9一二三四五六七八九十]+[季部期]", "", name).strip()
+    if main and main != name:
+        mains.append(main)
     try:
-        lst = (spider.searchContent(name, True, "1").get("list") or [])[:6]
-        pick = None
-        for it in lst:
-            nm = re.sub(r"\s+", "", _text(it.get("vod_name")))
-            if not nm:
-                continue
-            sc = 2 if nm == key else (1 if (key in nm and len(nm) <= len(key) + 8) else 0)
-            if sc and (pick is None or sc > pick[0]):
-                pick = (sc, str(it.get("vod_id") or ""))
-        if pick and pick[1]:
-            d = _api_json(DETAIL_API + quote(pick[1]), None, None, budget)
-            vids = [v for v in ((d.get("c") or {}).get("video_ids") or []) if v]
+        for q in mains:
+            try:
+                lst = (spider.searchContent(q, True, "1").get("list") or [])[:8]
+            except Exception:
+                lst = []
+            cids = []
+            for it in lst:
+                cid = str(it.get("vod_id") or "")
+                nm = re.sub(r"\s+", "", str(it.get("vod_name") or ""))
+                if not cid or "/" in cid:
+                    continue
+                sc = 2 if nm == key else (1 if (nm in key or (key in nm and len(nm) <= len(key) + 10)) else 0)
+                if sc:
+                    cids.append((sc, cid))
+            cids.sort(key=lambda x: -x[0])
+            for _, cid in cids[:4]:
+                v = _tx_detail_vids(cid, 6)
+                if v:
+                    vids = v
+                    break
+            if vids:
+                break
     except Exception:
         vids = []
     _TX_ALBUM_CACHE[key] = (vids, time.time() + 1800)

@@ -3022,7 +3022,7 @@ def _hj_play(nm, ep):
 
 
 _QP_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=dm1')
+           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=dm2')
 _QP_OBJ = {'o': None}
 
 
@@ -4517,7 +4517,7 @@ def _dmx_vids(name, budget=9.0):
             nm = re.sub(r'\s+', '', _dmx_clean((r.get('videoInfo') or {}).get('title')))
             if not cid or not nm:
                 continue
-            sc = 2 if nm == key else (1 if (key in nm and len(nm) <= len(key) + 8) else 0)
+            sc = 2 if nm == key else (1 if (nm in key or (key in nm and len(nm) <= len(key) + 8)) else 0)
             if sc and (best is None or sc > best[0]):
                 best = (sc, cid)
         if best:
