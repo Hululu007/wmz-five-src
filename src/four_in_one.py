@@ -7,6 +7,7 @@
 - 生成脚本: build_four.py；源: wmz-five-src/src/{tencent,iqiyi,youku,mgtv}.py
 """
 import base64
+import concurrent.futures
 import urllib.request
 import re
 import zlib
@@ -250,6 +251,10 @@ class Spider:
             it['vod_id'] = '%s|%s' % (t, it.get('vod_id') or '')
             # 来源·年份·分类·原备注：卡片上一眼看出是哪家、哪年、什么类型
             _rk = str(it.get('vod_remarks') or '').strip()
+            _nmc = re.sub(r'\s+', '', str(it.get('vod_name') or ''))
+            if _rk and _nmc and (_nmc in re.sub(r'\s+', '', _rk) or re.sub(r'\s+', '', _rk) in _nmc):
+                _rk = ''
+            it['_rk0'] = _rk
             _yr = str(it.get('vod_year') or '').strip()
             _ty = str(it.get('vod_type') or '').strip()
             _ar = str(it.get('vod_area') or '').strip()
@@ -266,6 +271,76 @@ class Spider:
             out.append(it)
             if len(out) >= 30:
                 break
+        # 集数：先跨平台互借（同名剧别家可能写着「全36集/更新至24集」），再从腾讯浮层补已更新集数
+        try:
+            import json as _js
+            _rkmap = {}
+            for _x in out:
+                _n2 = re.sub(r'\s+', '', str(_x.get('vod_name') or ''))
+                _q = str(_x.get('_rk0') or '')
+                if _q and re.search(r'\d', _q):
+                    _rkmap.setdefault(_n2, _q)
+            for _x in out:
+                if not str(_x.get('_rk0') or '').strip():
+                    _n2 = re.sub(r'\s+', '', str(_x.get('vod_name') or ''))
+                    if _n2 in _rkmap:
+                        _x['_rk0'] = _rkmap[_n2]
+
+            def _tx_eps(album):
+                try:
+                    u = 'https://node.video.qq.com/x/api/float_vinfo2?cid=%s' % album
+                    rq = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0 Chrome/122', 'Referer': 'https://v.qq.com/'})
+                    b = urllib.request.urlopen(rq, timeout=8).read().decode('utf-8', 'replace')
+                    d = _js.loads(re.sub(r'^[^(]*\(', '', b).rstrip(')')) if b[:1] in 'Qq' else _js.loads(b)
+                    def _f(o):
+                        if isinstance(o, dict):
+                            if 'video_ids' in o:
+                                return o
+                            for v in o.values():
+                                r = _f(v)
+                                if r:
+                                    return r
+                        return None
+                    c = _f(d) or {}
+                    return len(c.get('video_ids') or [])
+                except Exception:
+                    return 0
+
+            _tq = [x for x in out if str(x.get('vod_id') or '').startswith('tx|') and not str(x.get('_rk0') or '').strip()][:12]
+            if _tq:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=6) as _ex:
+                    _res = list(_ex.map(lambda x: _tx_eps(str(x.get('vod_id') or '').split('|', 1)[1]), _tq))
+                for _x, _num in zip(_tq, _res):
+                    if _num:
+                        _x['_rk0'] = '已更%d集' % _num
+
+            for _x in out:
+                _rk = str(_x.pop('_rk0', '') or '').strip()
+                _tag = str(_x.get('vod_id') or '').split('|', 1)[0]
+                _yr = str(_x.get('vod_year') or '').strip()
+                _ty = str(_x.get('vod_type') or '').strip()
+                _ar = str(_x.get('vod_area') or '').strip()
+                _bits = [_NAMES.get(_tag, _tag)]
+                if _yr:
+                    _bits.append(_yr)
+                if _ty:
+                    _bits.append(_ty)
+                elif _ar:
+                    _bits.append(_ar)
+                if _rk:
+                    _bits.append(_rk)
+                _x['vod_remarks'] = ' · '.join(_bits)
+        except Exception:
+            for _x in out:
+                _rk = str(_x.pop('_rk0', '') or '').strip()
+                _tag = str(_x.get('vod_id') or '').split('|', 1)[0]
+                _bits = [_NAMES.get(_tag, _tag)]
+                _yr = str(_x.get('vod_year') or '').strip()
+                if _yr:
+                    _bits.append(_yr)
+                if _rk:
+                    _bits.append(_rk)
+                _x['vod_remarks'] = ' · '.join(_bits)
         if not first_page:
             out = []
         return {'list': out, 'page': int(pg) if str(pg).isdigit() else 1,
