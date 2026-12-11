@@ -66,6 +66,22 @@ _EPNUM_PAT = (r'第\s*(\d{1,4})\s*[集话期]', r'[Ss]\d{1,2}[Ee](\d{1,3})',
               r'[Ee][Pp]?\s*0*(\d{1,4})', r'[-_ .](\d{1,4})(?=\D*$)')
 
 
+def _fam_key(name):
+    s = re.sub(r'\.(mp4|mkv|avi|ts|m2ts|flv|wmv|mov|rmvb|rm|webm|m4v|mpg|mpeg|iso|m3u8)$', '', str(name or ''), flags=re.I)
+    return re.sub(r'\d+', '#', s)
+
+
+def _pick_family(items):
+    """一个分享里常混着几套命名（F.S01E001 与 144 4K(v2)），集号会撞车；只留文件数最多的那套"""
+    if not items:
+        return items
+    g = {}
+    for x in items:
+        g.setdefault(_fam_key(x.get('file_name')), []).append(x)
+    if len(g) <= 1:
+        return items
+    best = max(g.values(), key=len)
+    return best if len(best) > len(items) * 0.3 else items
 def _ep_num(nm):
     """从文件名抠真实集号；先剔掉 2160p/1080P/1920x1080 这类分辨率，免得被当集号"""
     s = str(nm or '')
@@ -1491,6 +1507,7 @@ class Spider(Spider):
                 items = []
             if items:
                 items = [x for x in items if not _is_junk(x.get('file_name'))]
+                items = _pick_family(items)
                 eps = []
                 items.sort(key=lambda x: ((_ep_num(x.get("file_name")) or 10 ** 6), str(x.get("file_name"))))
                 for i, it in enumerate(items):
