@@ -6842,23 +6842,38 @@ def _hg_search_scan(key, page=1, max_pages=8):
 
     hits = []
     seen = set()
+    ex = None
     try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
-            for rows in ex.map(work, jobs):
-                for x in rows:
-                    if not isinstance(x, dict):
-                        continue
-                    nm = str(x.get("series_name") or x.get("series_title") or "")
-                    if key and key not in nm:
-                        continue
-                    it = _item(x)
-                    vid = str(it.get("vod_id") or "")
-                    if not vid or vid in seen:
-                        continue
-                    seen.add(vid)
-                    hits.append(it)
+        ex = concurrent.futures.ThreadPoolExecutor(max_workers=8)
+        futs = [ex.submit(work, rp) for rp in jobs]
+        # 边出边收，命中够了立刻停，不再把整张分类页扫完（此前最慢要 6-7 秒）
+        for fu in concurrent.futures.as_completed(futs):
+            try:
+                rows = fu.result()
+            except Exception:
+                continue
+            for x in rows:
+                if not isinstance(x, dict):
+                    continue
+                nm = str(x.get("series_name") or x.get("series_title") or "")
+                if key and key not in nm:
+                    continue
+                it = _item(x)
+                vid = str(it.get("vod_id") or "")
+                if not vid or vid in seen:
+                    continue
+                seen.add(vid)
+                hits.append(it)
+            if len(hits) >= 12:
+                break
     except Exception:
         pass
+    finally:
+        if ex is not None:
+            try:
+                ex.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                ex.shutdown(wait=False)
     if not hits:
         return empty
     per = 20
