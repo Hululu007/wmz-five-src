@@ -1501,7 +1501,7 @@ def _multi(fns, sec=5):
     return box
 
 
-def _jz_play(name, ep, pref='自建4K-4'):
+def _jz_play(name, ep, pref='自建4K-4', only4k=False):
     _bad = _JZ_FAIL.get(name)
     if _bad and time.time() - _bad < 600:
         return None
@@ -1514,6 +1514,8 @@ def _jz_play(name, ep, pref='自建4K-4'):
         if 'JD4K' in fu:
             continue
         score = 2 if ('4K' in fu or '2160' in fu) else (1 if ('蓝光' in str(f) or 'BD' in fu or 'BLURAY' in fu) else 0)
+        if only4k and score < 2:
+            continue
         order.append((score, f, u))
     order.sort(key=lambda x: -x[0])
     order = [(f, u) for _s, f, u in order]
@@ -3062,7 +3064,7 @@ def _xmf_resolve(nm, ep, li):
         li = 0
     # 每条线「自己的源优先，其余源兜底」，避免某站缺片就只剩空线
     chains = {
-        0: ('tx4k', 'jz', 'mn0'),
+        0: ('tx4k', 'jz4k', 'mn0'),
         1: ('mn1', 'jz'),
         2: ('ht', 'jz', 'mn1'),
         3: ('jz', 'hj', 'mn1'),
@@ -3085,6 +3087,8 @@ def _xmf_resolve(nm, ep, li):
                 r = _hy_play(nm, ep)
             elif src == 'pd':
                 r = _pd_play(nm, ep)
+            elif src == 'jz4k':
+                r = _jz_play(nm, ep, only4k=True)
             elif src == 'jz':
                 r = _jz_play(nm, ep)
             elif src == 'sx':
