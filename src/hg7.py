@@ -6896,6 +6896,17 @@ _HG_SEARCH_LOCK = threading.Lock()
 _HG_SEARCH_UA = _HG_DIRECTORY_UA
 
 
+def _hg_short_keys(kw):
+    """长标题命中很少时，用更短前缀补搜（如 万妖图录传 -> 万妖图录 / 万妖图）"""
+    k = str(kw or "").strip()
+    out = []
+    if len(k) >= 4:
+        out.append(k[:4])
+    if len(k) >= 3:
+        out.append(k[:3])
+    return [x for x in out if x and x != k]
+
+
 def _hg_norm_kw(key):
     """关键词归一：URL 解码 → 全角转半角 → 「+」当空格 → 压空白 → 去控制字符。"""
     raw = _text(key if key is not None else u"")
@@ -7265,6 +7276,37 @@ def _hg_search_do(key, page=1):
             with _HG_SEARCH_LOCK:
                 _HG_SEARCH_MEM[kw] = (time.time(), cards)
             _hg_search_cache_put(kw, cards)
+            try:
+                _hg_prefetch([c.get("vod_id") for c in cards], 2)
+            except Exception:
+                pass
+    if cards and len(cards) < 3:
+        # 只回一两条时，用更短前缀补搜并合并（长标题在红果库里常带副标题）
+        try:
+            _have = set(str(c.get("vod_id") or "") for c in cards)
+        except Exception:
+            _have = set()
+        for _sk in _hg_short_keys(kw):
+            try:
+                _more = _hg_search_cards(_sk) or []
+            except Exception:
+                _more = []
+            for c in _more:
+                if not isinstance(c, dict):
+                    continue
+                vid = str(c.get("vod_id") or "")
+                if vid and vid in _have:
+                    continue
+                if vid:
+                    _have.add(vid)
+                cards.append(c)
+                if len(cards) >= 15:
+                    break
+            if len(cards) >= 15:
+                break
+        if cards:
+            with _HG_SEARCH_LOCK:
+                _HG_SEARCH_MEM[kw] = (time.time(), cards)
             try:
                 _hg_prefetch([c.get("vod_id") for c in cards], 2)
             except Exception:
