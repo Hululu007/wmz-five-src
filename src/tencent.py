@@ -3062,7 +3062,7 @@ def _xmf_resolve(nm, ep, li):
         li = 0
     # 每条线「自己的源优先，其余源兜底」，避免某站缺片就只剩空线
     chains = {
-        0: ('mn0', 'jz'),
+        0: ('tx4k', 'jz', 'mn0'),
         1: ('mn1', 'jz'),
         2: ('ht', 'jz', 'mn1'),
         3: ('jz', 'hj', 'mn1'),
@@ -3070,7 +3070,12 @@ def _xmf_resolve(nm, ep, li):
     }
     for src in chains.get(li, ('jz', 'hj', 'mn1')):
         try:
-            if src == 'mn0':
+            if src == 'tx4k':
+                try:
+                    r = _tx4k_play(nm, ep)
+                except Exception:
+                    r = None
+            elif src == 'mn0':
                 r = _mino_play(nm, ep, 0, idx=0)
             elif src == 'mn1':
                 r = _mino_play(nm, ep, 1, idx=1)
