@@ -59,6 +59,21 @@ _JUNK_WORD = ('演唱会', '花絮', '特辑', '周边', '先导', '预告', 'vl
               '企划', '侦藏', '番外', '微综艺', '彩排', 'reaction', '未播')
 
 
+_EPNUM_PAT = (r'第\s*(\d{1,4})\s*[集话期]', r'[Ss]\d{1,2}[Ee](\d{1,3})',
+              r'[Ee][Pp]?\s*0*(\d{1,4})', r'[-_ .](\d{1,4})(?=\D*$)')
+
+
+def _ep_num(nm):
+    s = str(nm or '')
+    for _p in _EPNUM_PAT:
+        m = re.search(_p, s)
+        if m:
+            try:
+                return int(m.group(1))
+            except Exception:
+                return 0
+    return 0
+
 def _is_junk_file(fname):
     t = str(fname or '').lower()
     return any(k in t for k in _JUNK_WORD)
@@ -1573,8 +1588,9 @@ class Spider(Spider):
                 _clean_items = [it for it in items if not _is_junk_file(it.get("file_name"))]
                 if _clean_items:
                     items = _clean_items
+                items.sort(key=lambda x: ((_ep_num(x.get("file_name")) or 10 ** 6), str(x.get("file_name"))))
                 for i, it in enumerate(items):
-                    lb = self._ep_display(it["file_name"], i + 1, it.get("size"))
+                    lb = self._ep_display(it["file_name"], _ep_num(it.get("file_name")) or (i + 1), it.get("size"))
                     eps.append(f"{lb}$Q~{it['file_name']}__{it['fid']}+{it['pwd_id']}"
                                f"+{it['share_fid_token']}")
                 if eps:
