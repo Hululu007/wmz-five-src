@@ -61,6 +61,22 @@ _JUNK_RE = re.compile(r'预告|花絮|特辑|片花|彩蛋|幕后|制作特辑|�
 _EPNUM_RE = re.compile(r'第\s*\d+\s*[集话期]|\bS\d{1,2}E\d{1,3}\b|EP?\d{1,4}\b|\d{1,4}\s*[集话期]')
 
 
+_EPNUM_PAT = (r'第\s*(\d{1,4})\s*[集话期]', r'[Ss]\d{1,2}[Ee](\d{1,3})',
+              r'[Ee][Pp]?\s*0*(\d{1,4})', r'[-_ .](\d{1,4})(?=\D*$)')
+
+
+def _ep_num(nm):
+    """从文件名抠真实集号；抠不到返回 0，交给调用方用行号兜底"""
+    s = str(nm or '')
+    for _p in _EPNUM_PAT:
+        m = re.search(_p, s)
+        if m:
+            try:
+                return int(m.group(1))
+            except Exception:
+                return 0
+    return 0
+
 def _is_junk(nm):
     """片名带预告/花絮这类词、又没写集号的，不算正片集数"""
     s = str(nm or '')
@@ -1427,8 +1443,9 @@ class Spider(Spider):
             if items:
                 items = [x for x in items if not _is_junk(x.get('file_name'))]
                 eps = []
+                items.sort(key=lambda x: ((_ep_num(x.get("file_name")) or 10 ** 6), str(x.get("file_name"))))
                 for i, it in enumerate(items):
-                    lb = self._ep_display(it["file_name"], i + 1, it.get("size"))
+                    lb = self._ep_display(it["file_name"], _ep_num(it.get("file_name")) or (i + 1), it.get("size"))
                     eps.append(f"{lb}$Q~{it['file_name']}__{it['fid']}+{it['pwd_id']}"
                                f"+{it['share_fid_token']}")
                 quark_lines.append((len(eps), "#".join(eps)))
