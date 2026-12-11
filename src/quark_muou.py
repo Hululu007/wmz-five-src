@@ -88,6 +88,7 @@ def _ep_num(nm):
     """从文件名抠真实集号；先剔掉 2160p/1080P/1920x1080 这类分辨率，免得被当集号"""
     s = str(nm or '')
     s = re.sub(r'\.(mp4|mkv|avi|ts|m2ts|flv|wmv|mov|rmvb|rm|webm|m4v|mpg|mpeg|iso|m3u8)$', '', s, flags=re.I)
+    s = re.sub(r'\d+\s*[Kk]\b', ' ', s)
     s = re.sub(r'\d{3,4}\s*[pPiI]\b', ' ', s)
     s = re.sub(r'\d{3,4}\s*[xX*]\s*\d{3,4}', ' ', s)
     for _p in _EPNUM_PAT:
@@ -1466,6 +1467,13 @@ class Spider(Spider):
         return " · ".join(parts)
 
     def _build_vod(self, vod_id, title, pic, content, pans):
+        # 分享里只有最近几十集、文件名又重从01起时，按标题里的「更N集」把编号对到真实集号
+        _off_align = 0
+        try:
+            _mm = re.search(r'(?:更新至|更至|更)\s*(\d+)\s*集', str(title))
+            _off_end = int(_mm.group(1)) if _mm else 0
+        except Exception:
+            _off_end = 0
         quark_lines = []
         for link in pans.get("夸克", []):
             try:
@@ -1477,8 +1485,16 @@ class Spider(Spider):
                 items = _pick_family(items)
                 eps = []
                 items.sort(key=lambda x: ((_ep_num(x.get("file_name")) or 10 ** 6), str(x.get("file_name"))))
+                try:
+                    _mx = max([_ep_num(x.get('file_name')) for x in items] or [0])
+                    _off_align = (_off_end - len(items)) if (_off_end > len(items) and _mx <= len(items)) else 0
+                except Exception:
+                    _off_align = 0
                 for i, it in enumerate(items):
-                    lb = self._ep_display(it["file_name"], _ep_num(it.get("file_name")) or (i + 1), it.get("size"))
+                    _no = (_ep_num(it.get("file_name")) or (i + 1))
+                    if _off_align and _no <= len(items):
+                        _no += _off_align
+                    lb = ('第%d集' % _no) if _off_align else self._ep_display(it["file_name"], _no, it.get("size"))
                     eps.append(f"{lb}$Q~{it['file_name']}__{it['fid']}+{it['pwd_id']}"
                                f"+{it['share_fid_token']}")
                 quark_lines.append((len(eps), "#".join(eps)))
