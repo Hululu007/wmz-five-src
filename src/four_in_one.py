@@ -20,7 +20,7 @@ _OBJ = {}
 
 
 _SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv'}
-_SRC_Q = 'v=1424&k=tqI'
+_SRC_Q = 'v=1425&k=tqJ'
 _POOL = {}
 _SRC_BASE = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/',
@@ -411,7 +411,7 @@ class Spider:
                 _f = str(it.get('vod_play_from') or '')
                 _u = str(it.get('vod_play_url') or '')
                 if _f and _u:
-                    _pan = ('夸克', '觅盘', '趣盘', '双星', '八零', '华艺', '网盘', 'UC', '百度', '115', '迅雷', '阿里')
+                    _pan = ('夸克', '觅盘', '趣盘', '双星', '八零', '网盘', 'UC', '百度', '115', '迅雷', '阿里')
                     _fl, _ul = [], []
                     for _a, _b in zip(_f.split('$$$'), _u.split('$$$')):
                         if not _a or not _b:
