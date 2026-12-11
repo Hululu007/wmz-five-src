@@ -53,33 +53,6 @@
       "timeout": 60
     },
     {
-      "key": "duo",
-      "name": "🗂️多多·夸克",
-      "type": 3,
-      "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_duo.py?v=pq8",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
-    {
-      "key": "huban",
-      "name": "🗂️虎斑·夸克",
-      "type": 3,
-      "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_huban.py?v=pq8",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
-    {
-      "key": "huajuan",
-      "name": "🗂️花卷·夸克",
-      "type": 3,
-      "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_huajuan.py?v=pq8",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
-    {
       "key": "kuaiying",
       "name": "🗂️快映·夸克",
       "type": 3,
