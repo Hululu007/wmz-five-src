@@ -7052,9 +7052,9 @@ def _hg_search_cands(kw):
                 _push(sid, name)
         except Exception:
             pass
-    if out:
-        return out
-    # ② App 搜索 tab
+    if len(out) >= 6:
+        return out[:12]
+    # ② App 搜索 tab（建议接口结果太少时才补：它常漏季/衍生）
     for k in kws:
         try:
             for sid, name in (_hg_tab_search(k) or []):
@@ -7062,7 +7062,7 @@ def _hg_search_cands(kw):
         except Exception:
             pass
     if out:
-        return out
+        return out[:12]
     # ③ 官网 /api/search/result
     try:
         for sid, name in (_hg_site_search_rows(kw) or []):
