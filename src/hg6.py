@@ -6711,6 +6711,31 @@ def _search_api(key: str, page: int = 1) -> dict:
         return empty
 
 
+def _hg_keys(key):
+    """搜索关键词候选：原名 / 去空格 / 书名号内 / 首段 / 去季号尾缀 / 前4字 / 前3字"""
+    s = str(key or "").strip()
+    ks = []
+
+    def add(x):
+        x = str(x or "").strip()
+        if x and x not in ks:
+            ks.append(x)
+
+    add(s)
+    add(re.sub(r"\s+", "", s))
+    m = re.search(r"《([^》]{1,30})》", s)
+    if m:
+        add(m.group(1))
+    add(re.split(r"[，,。：:！!？?\s]+", s)[0])
+    core = re.sub(r"(短剧|全集|完结|第[一二三四五六七八九十\d]+季|（[^）]*）|\([^)]*\))", "", s).strip()
+    add(core)
+    if len(core) > 4:
+        add(core[:4])
+    if len(core) > 3:
+        add(core[:3])
+    return ks[:6]
+
+
 def _search_loader(key: str, page: int = 1) -> dict:
     """搜索：优先官网 XHR 接口，失败退回旧 SSR 页（已多半无数据，仅兜底）。"""
     api = _search_api(key, page)
@@ -6790,7 +6815,7 @@ def _hg_search_scan(key, page=1, max_pages=8):
                     if not isinstance(x, dict):
                         continue
                     nm = str(x.get("series_name") or x.get("series_title") or "")
-                    if key and key not in nm:
+                    if key and (key not in nm) and (nm not in key) and not (len(key) >= 3 and key[:3] in nm):
                         continue
                     it = _item(x)
                     vid = str(it.get("vod_id") or "")
@@ -7723,13 +7748,23 @@ class Spider(_BaseSpider):
         if key in ("漫剧", "动漫短剧"):
             return _search_by_keywords(_MANJU_KEYWORDS, page)
 
-        p = _search_loader(key, page)
-        rows = p.get("searchList") or []
+        p = {}
+        rows = []
+        # 关键词多候选轮试：官方接口对带符号/带后缀的长标题常回空
+        for _k in _hg_keys(key):
+            try:
+                p = _search_loader(_k, page)
+            except Exception:
+                p = {}
+            rows = p.get("searchList") or []
+            if rows:
+                break
         if not rows:
-            # 官方搜索风控不可用时，扫官方分类页按标题命中兜底
-            scanned = _hg_search_scan(key, page)
-            if scanned.get("list"):
-                return scanned
+            # 官方搜索风控不可用时，扫官方分类页按标题命中兜底（同样多候选）
+            for _k in _hg_keys(key):
+                scanned = _hg_search_scan(_k, page)
+                if scanned.get("list"):
+                    return scanned
         try:
             total = int(p.get("totalCount") or 0)
         except Exception:
