@@ -1437,7 +1437,9 @@ class Spider(Spider):
             play_url.append(urls)
         if not play_from:
             play_from, play_url = ["提示"], ["夸克分享已失效或未找到夸克链接，请返回换一条$none"]
-        return {"vod_id": vod_id, "vod_name": title, "vod_pic": pic, "vod_content": content,
+        # 详情顶部也直接写集数，不用滑到线路区才看见
+        _maxc = max([c for c, _ in quark_lines] or [0])
+        return {"vod_id": vod_id, "vod_name": title, "vod_pic": pic, "vod_content": content, "vod_remarks": ("共%d集" % _maxc) if _maxc else "",
                 "vod_play_from": "$$$".join(play_from), "vod_play_url": "$$$".join(play_url)}
 
     def _slow_link(self, url, headers, probe=98304, budget=0.35):
