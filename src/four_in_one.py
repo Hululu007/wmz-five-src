@@ -20,7 +20,7 @@ _OBJ = {}
 
 
 _SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv'}
-_SRC_Q = 'v=1422&k=tqG'
+_SRC_Q = 'v=1423&k=tqH'
 _POOL = {}
 _SRC_BASE = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/',

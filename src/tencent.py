@@ -3037,12 +3037,17 @@ def _xmf_resolve(nm, ep, li):
         except Exception:
             return None
     if code.startswith('x'):
-        # 小苹果·真蓝光4K；它没这一集就退觅盘/官方
+        # 真蓝光4K：先用腾讯官方 4K 真流，再退小苹果真蓝光，再退橘汁纯4K
         _r = None
         try:
-            _r = _xpg_play(nm, ep, int(code[1:]))
+            _r = _tx4k_play(nm, ep)
         except Exception:
             _r = None
+        if not _r:
+            try:
+                _r = _xpg_play(nm, ep, int(code[1:]))
+            except Exception:
+                _r = None
         if _r:
             return _r
         # 真蓝光4K 线：它自己没片时优先真 4K（腾讯官方4K / 橘汁纯4K），别退成 1080
