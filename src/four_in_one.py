@@ -304,7 +304,25 @@ class Spider:
                                     return r
                         return None
                     c = _f(d) or {}
-                    return len(c.get('video_ids') or [])
+                    vids = c.get('video_ids') or []
+                    if not vids:
+                        return 0
+                    # 条数会把预告/彩蛋算进来；取最后一集的官方标题「剧名_36」，用集号当准数
+                    for _vid in (vids[-1], vids[-2] if len(vids) > 1 else ''):
+                        if not _vid:
+                            continue
+                        try:
+                            u2 = 'https://vv.video.qq.com/getinfo?vids=%s&platform=10201&otype=json&defn=shd&charge=0&qn=0' % _vid
+                            b2 = urllib.request.urlopen(urllib.request.Request(u2, headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://v.qq.com/'}), timeout=8).read().decode('utf-8', 'replace')
+                            mm = re.search(r'"ti":"([^"]*)"', b2)
+                            if mm:
+                                tt = str(mm.group(1))
+                                nm2 = re.search(r'第\s*(\d+)\s*集', tt) or re.search(r'_\s*(\d+)\s*$', tt) or re.search(r'(\d+)\s*$', tt)
+                                if nm2:
+                                    return int(nm2.group(1))
+                        except Exception:
+                            continue
+                    return len(vids)
                 except Exception:
                     return 0
 
