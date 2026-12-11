@@ -254,6 +254,8 @@ class Spider:
             _nmc = re.sub(r'\s+', '', str(it.get('vod_name') or ''))
             if _rk and _nmc and (_nmc in re.sub(r'\s+', '', _rk) or re.sub(r'\s+', '', _rk) in _nmc):
                 _rk = ''
+            if _rk and not re.search(r'\d', _rk) and len(_rk) > 6:
+                _rk = ''
             it['_rk0'] = _rk
             _yr = str(it.get('vod_year') or '').strip()
             _ty = str(it.get('vod_type') or '').strip()
@@ -306,6 +308,25 @@ class Spider:
                 except Exception:
                     return 0
 
+            def _xf_eps(raw):
+                try:
+                    fx = (_NS.get('tx') or {}).get('_xf_detail')
+                    if not fx:
+                        return 0
+                    r = fx(str(raw).split('|')[-1])
+                    it = (r.get('list') or [{}])[0]
+                    pu = str(it.get('vod_play_url') or '').split('$$$')[0]
+                    return len([s for s in pu.split('#') if s])
+                except Exception:
+                    return 0
+
+            _mo = [x for x in out if not re.search(r'\d', str(x.get('_rk0') or '')) and re.search(r'XF\|', str(x.get('vod_id') or ''))][:8]
+            if _mo:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=6) as _ex2:
+                    _res2 = list(_ex2.map(lambda x: _xf_eps(str(x.get('vod_id') or '')), _mo))
+                for _x, _num in zip(_mo, _res2):
+                    if _num:
+                        _x['_rk0'] = '已更%d集' % _num
             _tq = [x for x in out if str(x.get('vod_id') or '').startswith('tx|') and not str(x.get('_rk0') or '').strip()][:12]
             if _tq:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=6) as _ex:
@@ -321,6 +342,8 @@ class Spider:
                 _ty = str(_x.get('vod_type') or '').strip()
                 _ar = str(_x.get('vod_area') or '').strip()
                 _bits = [_NAMES.get(_tag, _tag)]
+                if _yr and not re.fullmatch(r'(19[5-9]\d|20\d{2})', _yr):
+                    _yr = ''
                 if _yr:
                     _bits.append(_yr)
                 if _ty:
@@ -336,6 +359,8 @@ class Spider:
                 _tag = str(_x.get('vod_id') or '').split('|', 1)[0]
                 _bits = [_NAMES.get(_tag, _tag)]
                 _yr = str(_x.get('vod_year') or '').strip()
+                if _yr and not re.fullmatch(r'(19[5-9]\d|20\d{2})', _yr):
+                    _yr = ''
                 if _yr:
                     _bits.append(_yr)
                 if _rk:
