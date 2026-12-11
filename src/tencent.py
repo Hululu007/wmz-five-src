@@ -1138,12 +1138,46 @@ _XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', 
 _XV = {}
 
 
+def _mirrors(u):
+    """GitHub 文件多镜像：gh-proxy / jsDelivr / raw 直连 / ghproxy.net"""
+    u = str(u or '')
+    out = [u]
+    m = re.match(r'https://gh-proxy\.com/https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)', u)
+    if not m:
+        m = re.match(r'https://ghproxy\.net/https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)', u)
+    if not m:
+        m = re.match(r'https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)', u)
+    if m:
+        o, r, b, pth = m.groups()
+        out.append('https://cdn.jsdelivr.net/gh/%s/%s@%s/%s' % (o, r, b, pth))
+        out.append('https://raw.githubusercontent.com/%s/%s/%s/%s' % (o, r, b, pth))
+        out.append('https://ghproxy.net/https://raw.githubusercontent.com/%s/%s/%s/%s' % (o, r, b, pth))
+        out.append('https://gh-proxy.com/https://raw.githubusercontent.com/%s/%s/%s/%s' % (o, r, b, pth))
+    seen, uniq = set(), []
+    for x in out:
+        if x not in seen:
+            seen.add(x)
+            uniq.append(x)
+    return uniq
+
+
 def _xmf_get(u, ref=None):
-    r = _xrq.Request(u, headers={
-        'User-Agent': _XMFUA,
-        'Referer': ref or (_XMF_HOST + '/'),
-        'Accept-Encoding': 'identity'})
-    return _xrq.urlopen(r, timeout=10).read().decode('utf-8', 'ignore')
+    last = None
+    for uu in _mirrors(u):
+        try:
+            r = _xrq.Request(uu, headers={
+                'User-Agent': _XMFUA,
+                'Referer': ref or (_XMF_HOST + '/'),
+                'Accept-Encoding': 'identity'})
+            txt = _xrq.urlopen(r, timeout=10).read().decode('utf-8', 'ignore')
+            if txt:
+                return txt
+        except Exception as e:
+            last = e
+            continue
+    if last:
+        raise last
+    return ''
 
 
 def _xmf_vid(nm):

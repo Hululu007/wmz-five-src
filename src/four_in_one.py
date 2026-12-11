@@ -20,11 +20,13 @@ _OBJ = {}
 
 
 _SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv'}
-_SRC_Q = 'v=1425&k=tqJ'
+_SRC_Q = 'v=1426&k=tqK'
 _POOL = {}
 _SRC_BASE = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/',
-             'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/')
+             'https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@main/src/',
+             'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/',
+             'https://ghproxy.net/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/')
 
 
 def _src(tag):
