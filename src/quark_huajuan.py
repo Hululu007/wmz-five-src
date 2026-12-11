@@ -65,6 +65,7 @@ _EPNUM_PAT = (r'第\s*(\d{1,4})\s*[集话期]', r'[Ss]\d{1,2}[Ee](\d{1,3})',
 def _ep_num(nm):
     """从文件名抠真实集号；先剔掉 2160p/1080P/1920x1080 这类分辨率，免得被当集号"""
     s = str(nm or '')
+    s = re.sub(r'\.(mp4|mkv|avi|ts|m2ts|flv|wmv|mov|rmvb|rm|webm|m4v|mpg|mpeg|iso|m3u8)$', '', s, flags=re.I)
     s = re.sub(r'\d{3,4}\s*[pPiI]\b', ' ', s)
     s = re.sub(r'\d{3,4}\s*[xX*]\s*\d{3,4}', ' ', s)
     for _p in _EPNUM_PAT:
