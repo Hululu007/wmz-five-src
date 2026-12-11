@@ -1472,13 +1472,6 @@ class Spider(Spider):
         return " · ".join(parts)
 
     def _build_vod(self, vod_id, title, pic, content, pans):
-        # 分享里只有最近几十集、文件名又重从01起时，按标题里的「更N集」把编号对到真实集号
-        _off_align = 0
-        try:
-            _mm = re.search(r'(?:更新至|更至|更)\s*(\d+)\s*集', str(title))
-            _off_end = int(_mm.group(1)) if _mm else 0
-        except Exception:
-            _off_end = 0
         quark_lines = []
         for link in pans.get("夸克", []):
             try:
@@ -1489,27 +1482,13 @@ class Spider(Spider):
                 items = [x for x in items if not _is_junk(x.get('file_name'))]
                 items = _pick_family(items)
                 eps = []
-                _cnt_f = {}
                 for it in items:
                     _n = _ep_num(it.get("file_name"))
-                    if not _n:
-                        _f = it.get("folder") or ""
-                        _st = _folder_start(_f)
-                        if _st:
-                            _cnt_f[_f] = _cnt_f.get(_f, 0) + 1
-                            _n = _st + _cnt_f[_f] - 1
                     it["_n"] = _n
                 items.sort(key=lambda x: ((x.get("_n") or 10 ** 6), str(x.get("file_name"))))
-                try:
-                    _mx = max([_ep_num(x.get('file_name')) for x in items] or [0])
-                    _off_align = (_off_end - len(items)) if (_off_end > len(items) and _mx <= len(items)) else 0
-                except Exception:
-                    _off_align = 0
                 for i, it in enumerate(items):
                     _no = (it.get("_n") or (i + 1))
-                    if _off_align and _no <= len(items):
-                        _no += _off_align
-                    lb = ('第%d集' % _no) if _off_align else self._ep_display(it["file_name"], _no, it.get("size"))
+                    lb = self._ep_display(it["file_name"], _no, it.get("size"))
                     eps.append(f"{lb}$Q~{it['file_name']}__{it['fid']}+{it['pwd_id']}"
                                f"+{it['share_fid_token']}")
                 quark_lines.append((len(eps), "#".join(eps)))
