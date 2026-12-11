@@ -54,6 +54,15 @@ PAN_RES = [
 SITE = {'id': '觅盘', 'name': '觅盘', 'type': 'webshare', 'site': ['https://www.mipan.so']}
 
 
+_JUNK_RE = re.compile(r'预告|花絮|特辑|片花|彩蛋|幕后|制作特辑|专访|先导|番外|探班|发布会|杀青|开机|定档|预告片|混剪|解说', re.I)
+_EPNUM_RE = re.compile(r'第\s*\d+\s*[集话期]|\bS\d{1,2}E\d{1,3}\b|EP?\d{1,4}\b|\d{1,4}\s*[集话期]')
+
+
+def _is_junk(nm):
+    """片名带预告/花絮这类词、又没写集号的，不算正片集数"""
+    s = str(nm or '')
+    return bool(_JUNK_RE.search(s)) and not _EPNUM_RE.search(s)
+
 def make_session(ua=MOBILE_UA):
     s = requests.Session()
     s.headers.update({"User-Agent": ua})
@@ -1483,6 +1492,7 @@ class Spider(Spider):
             except Exception:
                 items = []
             if items:
+                items = [x for x in items if not _is_junk(x.get('file_name'))]
                 eps = []
                 items = [it for it in items if not str(it.get("file_name", "")).lower().endswith((".iso", ".img"))]
                 for i, it in enumerate(items):
