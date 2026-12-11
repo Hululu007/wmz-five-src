@@ -90,6 +90,11 @@ def _pick_family(items):
         return items
     best = max(g.values(), key=len)
     return best if len(best) > len(items) * 0.3 else items
+def _mb_of(vals):
+    # 平均单集大小（MB），用于区分真 4K（单集普遍 >1.1GB）与 1080
+    _v = [x for x in (vals or []) if x]
+    return (float(sum(_v)) / len(_v)) / 1048576.0 if _v else 0.0
+
 def _ep_num(nm):
     """从文件名抠真实集号；先剔掉 2160p/1080P/1920x1080 这类分辨率，免得被当集号"""
     s = str(nm or '')
@@ -1626,6 +1631,7 @@ class Spider(Spider):
                     self._qp_items_cache[link] = (time.time(), items)
             if items:
                 eps = []
+                _szs = []
                 items = [it for it in items if not str(it.get("file_name", "")).lower().endswith((".iso", ".img"))]
                 _clean_items = [it for it in items if not _is_junk_file(it.get("file_name"))]
                 if _clean_items:
@@ -1638,15 +1644,16 @@ class Spider(Spider):
                 for i, it in enumerate(items):
                     _no = (it.get("_n") or (i + 1))
                     lb = self._ep_display(it["file_name"], _no, it.get("size"))
+                    _szs.append(it.get("size") or 0)
                     eps.append(f"{lb}$Q~{it['file_name']}__{it['fid']}+{it['pwd_id']}"
                                f"+{it['share_fid_token']}")
                 if eps:
-                    quark_lines.append((len(eps), "#".join(eps)))
+                    quark_lines.append((len(eps), "#".join(eps), _mb_of(_szs)))
         play_from, play_url = [], []
         _MARK = "①②③④⑤⑥⑦⑧⑨"
-        for i, (cnt, urls) in enumerate(sorted(quark_lines, key=lambda x: -x[0])):
+        for i, (cnt, urls, _mb) in enumerate(sorted(quark_lines, key=lambda x: (0 if x[2] >= 1100 else 1, -x[0]))):
             low = str(urls).lower()
-            tag = "夸克4K" if ("2160" in low or "4k" in low) else "夸克"
+            tag = "夸克4K" if ("2160" in low or "4k" in low or _mb >= 1100) else "夸克"
             mk = _MARK[i] if i < len(_MARK) else str(i + 1)
             play_from.append(f"趣盘·{tag}{mk} {cnt}集")
             play_url.append(urls)
