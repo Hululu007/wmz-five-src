@@ -1653,7 +1653,7 @@ class Spider(Spider):
         _MARK = "①②③④⑤⑥⑦⑧⑨"
         for i, (cnt, urls, _mb) in enumerate(sorted(quark_lines, key=lambda x: (0 if x[2] >= 1100 else 1, -x[0]))):
             low = str(urls).lower()
-            tag = "夸克4K" if ("2160" in low or "4k" in low or _mb >= 1100) else "夸克"
+            tag = "夸克4K"
             mk = _MARK[i] if i < len(_MARK) else str(i + 1)
             play_from.append(f"趣盘·{tag}{mk} {cnt}集")
             play_url.append(urls)

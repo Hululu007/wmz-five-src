@@ -1574,7 +1574,7 @@ class Spider(Spider):
         play_from, play_url = [], []
         for i, (cnt, urls, _mb) in enumerate(sorted(quark_lines, key=lambda x: (0 if x[2] >= 1100 else 1, -x[0]))):
             low = str(urls).lower()
-            tag = "夸克4K" if ("2160" in low or "4k" in low or _mb >= 1100) else "夸克"
+            tag = "夸克4K"
             play_from.append(f"觅盘·{tag} {cnt}集")
             play_url.append(urls)
         if not play_from:

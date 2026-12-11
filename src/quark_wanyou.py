@@ -1533,7 +1533,7 @@ class Spider(Spider):
                 quark_lines.append((len(eps), "#".join(eps)))
         play_from, play_url = [], []
         for i, (cnt, urls) in enumerate(sorted(quark_lines, key=lambda x: -x[0])):
-            play_from.append(f"夸克无限{cnt}集#{i + 1}")
+            play_from.append(f"夸克4K {cnt}集#{i + 1}")
             play_url.append(urls)
         if not play_from:
             play_from, play_url = ["提示"], ["夸克分享已失效或未找到夸克链接，请返回换一条$none"]
