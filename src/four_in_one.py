@@ -248,7 +248,21 @@ class Spider:
             seen.add(nm)
             it = dict(it)
             it['vod_id'] = '%s|%s' % (t, it.get('vod_id') or '')
-            it['vod_remarks'] = _NAMES.get(t, t)
+            # 来源·年份·分类·原备注：卡片上一眼看出是哪家、哪年、什么类型
+            _rk = str(it.get('vod_remarks') or '').strip()
+            _yr = str(it.get('vod_year') or '').strip()
+            _ty = str(it.get('vod_type') or '').strip()
+            _ar = str(it.get('vod_area') or '').strip()
+            _bits = [_NAMES.get(t, t)]
+            if _yr:
+                _bits.append(_yr)
+            if _ty:
+                _bits.append(_ty)
+            elif _ar:
+                _bits.append(_ar)
+            if _rk and _rk not in _bits:
+                _bits.append(_rk)
+            it['vod_remarks'] = ' · '.join(_bits)
             out.append(it)
             if len(out) >= 30:
                 break
