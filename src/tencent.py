@@ -1134,7 +1134,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光·4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K', '觅盘·夸克4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K', '觅盘·夸克4K']
 _XV = {}
 
 
@@ -1501,7 +1501,7 @@ def _multi(fns, sec=5):
     return box
 
 
-def _jz_play(name, ep, pref='自建4K-4', only4k=False):
+def _jz_play(name, ep, pref='自建4K-4'):
     _bad = _JZ_FAIL.get(name)
     if _bad and time.time() - _bad < 600:
         return None
@@ -1514,8 +1514,6 @@ def _jz_play(name, ep, pref='自建4K-4', only4k=False):
         if 'JD4K' in fu:
             continue
         score = 2 if ('4K' in fu or '2160' in fu) else (1 if ('蓝光' in str(f) or 'BD' in fu or 'BLURAY' in fu) else 0)
-        if only4k and score < 2:
-            continue
         order.append((score, f, u))
     order.sort(key=lambda x: -x[0])
     order = [(f, u) for _s, f, u in order]
@@ -1779,7 +1777,7 @@ def _hj_play(nm, ep):
 
 
 _QP_URL = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
-           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=qp8')
+           'gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=qp6')
 _QP_OBJ = {'o': None}
 
 
@@ -3037,30 +3035,22 @@ def _xmf_resolve(nm, ep, li):
         except Exception:
             return None
     if code.startswith('x'):
-        # 真蓝光4K：先用腾讯官方 4K 真流，再退小苹果真蓝光，再退橘汁纯4K
+        # 小苹果·真蓝光4K；它没这一集就退觅盘/官方
         _r = None
         try:
-            _r = _tx4k_play(nm, ep)
+            _r = _xpg_play(nm, ep, int(code[1:]))
         except Exception:
             _r = None
-        if not _r:
-            try:
-                _r = _xpg_play(nm, ep, int(code[1:]))
-            except Exception:
-                _r = None
         if _r:
             return _r
-        # 真蓝光4K 线：它自己没片时优先真 4K（腾讯官方4K / 橘汁纯4K），别退成 1080
-        for _s in ('tx4k', 'jz4k', 'hj0', 'mn0'):
+        for _s in ('hj0', 'mn0', 'mn1'):
             try:
-                if _s == 'tx4k':
-                    _r = _tx4k_play(nm, ep)
-                elif _s == 'jz4k':
-                    _r = _jz_play(nm, ep, only4k=True)
-                elif _s == 'hj0':
+                if _s == 'hj0':
                     _r = _hj_play_idx(nm, ep, 0)
-                else:
+                elif _s == 'mn0':
                     _r = _mino_play(nm, ep, 0, idx=0)
+                else:
+                    _r = _mino_play(nm, ep, 1, idx=1)
                 if _r:
                     return _r
             except Exception:
@@ -3072,7 +3062,7 @@ def _xmf_resolve(nm, ep, li):
         li = 0
     # 每条线「自己的源优先，其余源兜底」，避免某站缺片就只剩空线
     chains = {
-        0: ('tx4k', 'jz4k', 'mn0'),
+        0: ('mn0', 'jz'),
         1: ('mn1', 'jz'),
         2: ('ht', 'jz', 'mn1'),
         3: ('jz', 'hj', 'mn1'),
@@ -3080,12 +3070,7 @@ def _xmf_resolve(nm, ep, li):
     }
     for src in chains.get(li, ('jz', 'hj', 'mn1')):
         try:
-            if src == 'tx4k':
-                try:
-                    r = _tx4k_play(nm, ep)
-                except Exception:
-                    r = None
-            elif src == 'mn0':
+            if src == 'mn0':
                 r = _mino_play(nm, ep, 0, idx=0)
             elif src == 'mn1':
                 r = _mino_play(nm, ep, 1, idx=1)
@@ -3095,8 +3080,6 @@ def _xmf_resolve(nm, ep, li):
                 r = _hy_play(nm, ep)
             elif src == 'pd':
                 r = _pd_play(nm, ep)
-            elif src == 'jz4k':
-                r = _jz_play(nm, ep, only4k=True)
             elif src == 'jz':
                 r = _jz_play(nm, ep)
             elif src == 'sx':

@@ -20,7 +20,7 @@ _OBJ = {}
 
 
 _SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv'}
-_SRC_Q = 'v=1423&k=tqH'
+_SRC_Q = 'v=1415&k=tq9'
 _POOL = {}
 _SRC_BASE = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/',
@@ -407,18 +407,6 @@ class Spider:
             if it:
                 it['vod_id'] = '%s|%s' % (tag, it.get('vod_id') or rest)
                 it['vod_play_url'] = _tag_play_urls(tag, it.get('vod_play_url'))
-                # 线路名保留原有蓝光/4K 标注，不再无条件加 4K
-                _f = str(it.get('vod_play_from') or '')
-                if _f:
-                    _fl = []
-                    for _x in _f.split('$$$'):
-                        if not _x:
-                            continue
-                        if ('4K' in _x) or ('蓝光' in _x) or ('蓝光4K' in _x):
-                            _fl.append(_x)
-                        else:
-                            _fl.append(_x)
-                    it['vod_play_from'] = '$$$'.join(_fl)
         except Exception:
             pass
         return r
