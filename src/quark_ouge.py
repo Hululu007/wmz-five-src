@@ -65,6 +65,17 @@ _EPNUM_PAT = (r'第\s*(\d{1,4})\s*[集话期]', r'[Ss]\d{1,2}[Ee](\d{1,3})',
               r'[Ee][Pp]?\s*0*(\d{1,4})', r'[-_ .](\d{1,4})(?=\D*$)')
 
 
+def _folder_start(f):
+    """文件夹名里的集号起点：第231集 / 231-260 / 231 都取 231"""
+    s = str(f or '')
+    m = (re.search(r'(\d{1,4})\s*[-~〜到]\s*\d{1,4}', s)
+         or re.search(r'第\s*(\d{1,4})\s*[集话期]', s)
+         or re.search(r'(\d{1,4})', s))
+    try:
+        return int(m.group(1)) if m else 0
+    except Exception:
+        return 0
+
 def _fam_key(name):
     s = re.sub(r'\.(mp4|mkv|avi|ts|m2ts|flv|wmv|mov|rmvb|rm|webm|m4v|mpg|mpeg|iso|m3u8)$', '', str(name or ''), flags=re.I)
     return re.sub(r'\d+', '#', s)
@@ -287,7 +298,7 @@ class QuarkDrive:
         self._walk(pwd_id, stoken, "0", out, depth=0, limit=limit, pdir_token="")
         return out
 
-    def _walk(self, pwd_id, stoken, pdir_fid, out, depth, limit=0, pdir_token=""):
+    def _walk(self, pwd_id, stoken, pdir_fid, out, depth, limit=0, pdir_token="", folder=""):
         if depth > 12 or (limit and len(out) >= limit):
             return
         page = 1
@@ -317,7 +328,7 @@ class QuarkDrive:
                 is_dir = bool(it.get("dir")) or it.get("file_type") == 0
                 if is_dir:
                     self._walk(pwd_id, stoken, it.get("fid", "0"), out, depth + 1,
-                               limit, pdir_token=it.get("share_fid_token", "") or "")
+                               limit, pdir_token=it.get("share_fid_token", "") or "", folder=it.get("file_name", "") or folder)
                 else:
                     fname = it.get("file_name", "未命名")
                     is_video = (it.get("category") in (1, 2)
@@ -327,7 +338,7 @@ class QuarkDrive:
                                     "file_name": fname,
                                     "size": it.get("size", 0) or 0,
                                     "share_fid_token": it.get("share_fid_token", "") or "",
-                                    "pwd_id": pwd_id, "stoken": stoken})
+                                    "pwd_id": pwd_id, "stoken": stoken, "folder": folder})
                 if limit and len(out) >= limit:
                     return
             meta = data.get("metadata") or {}
@@ -1481,14 +1492,24 @@ class Spider(Spider):
                 items = [x for x in items if not _is_junk(x.get('file_name'))]
                 items = _pick_family(items)
                 eps = []
-                items.sort(key=lambda x: ((_ep_num(x.get("file_name")) or 10 ** 6), str(x.get("file_name"))))
+                _cnt_f = {}
+                for it in items:
+                    _n = _ep_num(it.get("file_name"))
+                    if not _n:
+                        _f = it.get("folder") or ""
+                        _st = _folder_start(_f)
+                        if _st:
+                            _cnt_f[_f] = _cnt_f.get(_f, 0) + 1
+                            _n = _st + _cnt_f[_f] - 1
+                    it["_n"] = _n
+                items.sort(key=lambda x: ((x.get("_n") or 10 ** 6), str(x.get("file_name"))))
                 try:
                     _mx = max([_ep_num(x.get('file_name')) for x in items] or [0])
                     _off_align = (_off_end - len(items)) if (_off_end > len(items) and _mx <= len(items)) else 0
                 except Exception:
                     _off_align = 0
                 for i, it in enumerate(items):
-                    _no = (_ep_num(it.get("file_name")) or (i + 1))
+                    _no = (it.get("_n") or (i + 1))
                     if _off_align and _no <= len(items):
                         _no += _off_align
                     lb = ('第%d集' % _no) if _off_align else self._ep_display(it["file_name"], _no, it.get("size"))
