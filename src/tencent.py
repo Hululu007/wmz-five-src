@@ -3045,14 +3045,17 @@ def _xmf_resolve(nm, ep, li):
             _r = None
         if _r:
             return _r
-        for _s in ('hj0', 'mn0', 'mn1'):
+        # 真蓝光4K 线：它自己没片时优先真 4K（腾讯官方4K / 橘汁纯4K），别退成 1080
+        for _s in ('tx4k', 'jz4k', 'hj0', 'mn0'):
             try:
-                if _s == 'hj0':
+                if _s == 'tx4k':
+                    _r = _tx4k_play(nm, ep)
+                elif _s == 'jz4k':
+                    _r = _jz_play(nm, ep, only4k=True)
+                elif _s == 'hj0':
                     _r = _hj_play_idx(nm, ep, 0)
-                elif _s == 'mn0':
-                    _r = _mino_play(nm, ep, 0, idx=0)
                 else:
-                    _r = _mino_play(nm, ep, 1, idx=1)
+                    _r = _mino_play(nm, ep, 0, idx=0)
                 if _r:
                     return _r
             except Exception:
