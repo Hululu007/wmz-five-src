@@ -69,15 +69,27 @@ _EPNUM_PAT = (r'第\s*(\d{1,4})\s*[集话期]', r'[Ss]\d{1,2}[Ee](\d{1,3})',
 
 
 def _ep_num(nm):
-    """从文件名抠真实集号；抠不到返回 0，交给调用方用行号兜底"""
+    """从文件名抠真实集号；先剔掉 2160p/1080P/1920x1080 这类分辨率，免得被当集号"""
     s = str(nm or '')
+    s = re.sub(r'\d{3,4}\s*[pPiI]\b', ' ', s)
+    s = re.sub(r'\d{3,4}\s*[xX*]\s*\d{3,4}', ' ', s)
     for _p in _EPNUM_PAT:
         m = re.search(_p, s)
         if m:
             try:
-                return int(m.group(1))
+                n = int(m.group(1))
             except Exception:
-                return 0
+                n = 0
+            if n and n not in (360, 480, 576, 720, 1080, 1440, 2160, 4320):
+                return n
+    m = re.search(r'(\d{1,4})(?=\D*$)', s)
+    if m:
+        try:
+            n = int(m.group(1))
+            if n and n not in (360, 480, 576, 720, 1080, 1440, 2160, 4320):
+                return n
+        except Exception:
+            pass
     return 0
 
 def _is_junk(nm):
