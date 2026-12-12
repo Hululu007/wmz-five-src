@@ -9740,6 +9740,8 @@ def _dm_push_local(url: str, vid: str) -> None:
                 _others = [t for k, t in list(_DM_STREAM_HIT.items()) if k != vid]
                 if _others and max(_others) > time.time() - 4.0:
                     continue        # 还有别的集在取流，说明在预载/还没切过来
+                if float(_DM_STREAM_HIT.get(vid) or 0) < time.time() - 10:
+                    continue        # 本集根本没在播（此刻播的是别站/橘汁线路），推过去就是串台
                 target = "http://127.0.0.1:9978/action?do=refresh&type=danmaku&path=" + _quote(url, safe="")
                 session = requests.Session()
                 session.trust_env = False
