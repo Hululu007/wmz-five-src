@@ -9793,6 +9793,25 @@ class Spider(_BaseSpider):
         return ""
 
     def init(self, extend=""):
+        # 兼容开关：ext 传 {"dm":"list|url|off"} 指定弹幕字段形态。
+        # 各壳对 playerContent.danmaku 的解析不同：FongMi 系认 [{name,url}]，
+        # 部分老壳只认字符串 URL，另有壳只走自己的本地接口（只能 off）。
+        global _DM_IN_PLAYER
+        _ext = {}
+        try:
+            if isinstance(extend, dict):
+                _ext = extend
+            _t = None if isinstance(extend, dict) else (extend.decode("utf-8", "ignore") if isinstance(extend, bytes) else extend)
+            if _t is not None and isinstance(_t, str) and _t.strip().startswith("{"):
+                _ext = json.loads(_t)
+        except Exception:
+            _ext = {}
+        try:
+            _dm = str((_ext or {}).get("dm") or "").strip().lower() if isinstance(_ext, dict) else ""
+            if _dm in ("list", "url", "off"):
+                _DM_IN_PLAYER = _dm
+        except Exception:
+            pass
         # 每次源实例使用随机合法设备标识；不依赖用户私有配置。
         try:
             _hg_cache_cleanup(False)
