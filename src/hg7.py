@@ -5139,7 +5139,7 @@ _HG_TAB_MAP = {
     "ai": ("ai-drama", u"热播AI剧"),
 }
 _HG_SEASON_CACHE = {}
-_HG_SEARCH_API = SITE + "/api/search/result/"
+_HG_SEARCH_API = SITE + "/api/search/result"          # 注意：不带尾斜杠（带斜杠恒 403 search_rejected，实测）
 # 季号数字：阿拉伯 1~3 位，或中文数字（含「两」「百」——站点确实有「两季」「一百零一季」
 # 这种写法，海阔视界的红果规则里正则收了「百」却漏了换算，这里两边一起补齐）。
 _HG_CN_CHARS = u"零一二两三四五六七八九十百"
@@ -5421,16 +5421,30 @@ def _hg_session():
 
 
 def _hg_fetch_sd(sid, timeout=8):
-    """单次请求拉详情（不重试），失败返回 {}。"""
-    try:
-        r = _hg_session().get(SITE + "/detail?series_id=" + quote(str(sid), safe=u""), timeout=timeout)
-        if r.status_code != 200:
-            return {}
-        j = _router_data(r.text)
-        p = ((j.get(u"loaderData") or {}).get(u"detail_page") or {}) if isinstance(j, dict) else {}
-        return p.get(u"seriesDetail") or {}
-    except Exception:
-        return {}
+    """单次请求拉详情（不重试），失败返回 {}。
+
+    漫画条目的详情页按海阔规则要多带 &comic=1，真人剧那条不带；所以先按普通页拉，
+    空结果再拿 comic=1 补一次（只在拉空时多花一趟，正常详情不受影响）。
+    """
+    for extra in (u"", u"&comic=1"):
+        try:
+            url = SITE + "/detail?series_id=" + quote(str(sid), safe=u"")
+            if extra:
+                url += extra
+            r = _hg_session().get(url, timeout=timeout)
+            if r.status_code != 200:
+                continue
+            try:
+                j = _router_data(r.text)
+            except Exception:
+                j = _hg_router_json(r.text)
+            p = ((j.get(u"loaderData") or {}).get(u"detail_page") or {}) if isinstance(j, dict) else {}
+            sd = p.get(u"seriesDetail") or {}
+            if isinstance(sd, dict) and sd:
+                return sd
+        except Exception:
+            continue
+    return {}
 
 
 # ---- 站点详情目录补全（2026-11-27）----
@@ -5603,6 +5617,21 @@ def _hg_sd(sid):
     if hit and time.time() - hit[0] < 300 and _hg_cache_has_vids(hit[1]):
         return hit[1]
     sd = _hg_fetch_sd(sid)
+    # 单发重试：/detail 偶发超时/502 时，以前这一季会直接从线路表里消失，
+    # 用户看到的就是「上次 16 季、这次 14 季」。空结果最多再补两发，退避 0.2/0.4 秒。
+    _try = 0
+    while not sd and _try < 2:
+        _try += 1
+        try:
+            time.sleep(0.2 * _try)
+        except Exception:
+            pass
+        sd = _hg_fetch_sd(sid)
+    if _try:
+        try:
+            _diag(u"[详情] 重试 %d 次后%s sid=%s" % (_try, u"成功" if sd else u"仍空", sid))
+        except Exception:
+            pass
     # /detail 现在只剩 3 个 v1_ 不透明 id；只有它拿不出数字集号时才补目录接口。
     if not _hg_cache_has_vids(sd):
         vd = _hg_series_video_data(sid)
@@ -5647,10 +5676,41 @@ def _hg_sd(sid):
 
 
 def _hg_candidates(kw, pages=2, deadline=None):
-    """站内搜索取候选 (sid, name)，只认 query 参数，看 hasMore 翻页。"""
-    out = []
-    seen = set()
-    for pg in range(1, pages + 1):
+    """基名 → 候选 [(sid, name)]。
+
+    主路换成 App 侧：搜索建议（10 条别名）+ 剧集 tab（tab_type=29，一次 30 条，
+    基名的各季能一网打尽）；站点 /api/search/result 对机房 IP 恒 444，只作兜底。
+    以前只打 site search API，沙箱里整段拿不到货，正剧线（万妖图录传）只能出 3 季。
+    """
+    out, seen = [], set()
+
+    def _push(sid, name):
+        sid = _text(sid)
+        if not sid.isdigit() or sid in seen:
+            return
+        seen.add(sid)
+        out.append((sid, _text(name)))
+
+    def _safe(fn):
+        try:
+            return fn(kw) or []
+        except Exception:
+            return []
+
+    for fn in (_hg_suggest_series, _hg_tab_series, _hg_tab_search):
+        if deadline is not None and time.time() > deadline - 0.2:
+            break
+        rows = _safe(fn)
+        for a, b in rows:
+            if fn is _hg_suggest_series:
+                _push(b, a)
+            else:
+                _push(a, b)
+        if len(out) >= 40:
+            return out
+    if out:
+        return out
+    for pg in range(1, max(1, int(pages or 1)) + 1):
         if deadline is not None and time.time() > deadline:
             break
         try:
@@ -5660,18 +5720,11 @@ def _hg_candidates(kw, pages=2, deadline=None):
         rows = d.get(u"searchList") or []
         for it in rows:
             vd = it.get(u"video_data") if isinstance(it.get(u"video_data"), dict) else it
-            sid = str(vd.get(u"series_id") or it.get(u"series_id") or u"")
-            if not sid.isdigit() or sid in seen:
-                continue
-            seen.add(sid)
-            out.append((sid, str(it.get(u"name") or vd.get(u"series_title") or u"")))
-            if len(out) >= 40:
-                return out
+            _push(str(vd.get(u"series_id") or it.get(u"series_id") or u""),
+                  str(it.get(u"name") or vd.get(u"series_title") or u""))
         if not d.get(u"hasMore"):
             break
     return out
-
-
 
 
 _HG_PRE_LOCK = threading.Lock()
@@ -5737,7 +5790,11 @@ _HG_GROUP_NAME = "hg_group_cache.json"
 _HG_GROUP_TTL = 7 * 86400
 # 组缓存结构版本：5 起每个 sd 里带 season_index（站点权威季号）。老缓存里季号是标题猜的，
 # 可能存着 0 或错号，直接判无效重采，免得旧缓存把错误季数继续显示 7 天。
-_HG_GROUP_SCHEMA = 6
+# 8：缺季的组也落盘（短 TTL）。万妖图录传缺「第十六季」（站点这季空），
+#    以前 1..max 不连续就不落盘，于是每次点详情都要重新发现 14~16 秒，
+#    而且每次网络抖动都会让某一季（第十季）从线路表里掉出去 —— 季数看着忽多忽少。
+_HG_GROUP_SCHEMA = 8
+_HG_GROUP_TTL_PART = 1800      # 缺季的组：30 分钟自愈一次
 _HG_GROUP_MEM: dict = {}
 
 
@@ -5796,7 +5853,8 @@ def _hg_group_get(gid):
     if _rec_v < _HG_GROUP_SCHEMA:
         return None
     age = time.time() - float(rec.get("ts") or 0)
-    if age > _HG_GROUP_TTL:
+    _ttl = _HG_GROUP_TTL if rec.get("complete") else _HG_GROUP_TTL_PART
+    if age > _ttl:
         return None
     out = []
     for x in rec.get("seasons") or []:
@@ -5814,16 +5872,31 @@ def _hg_nums_ok(seasons):
 
 
 def _hg_group_put(gid, seasons):
-    """完整才落盘（7 天）；缺季的暂存内存 10 分钟，下次进入还会再补一次。"""
+    """落盘（完整 7 天 / 缺季 30 分钟）。
+
+    以前只有 1..max 连续才落盘，可站点有些季是空壳（万妖图录传第十六季、
+    全球终考第四季），季号永远补不齐 → 组缓存从来不落盘 → 每次点详情重发现
+    十几秒，且哪个季能出现全看网络运气。现在缺季也存，只把 TTL 压短自愈。
+    """
     if not gid or not seasons:
         return False
-    ok = _hg_nums_ok(seasons) and len(seasons) >= 2
+    _n = len([1 for _no, d in seasons if d])
+    if _n < 2:
+        return False
+    ok = _hg_nums_ok(seasons)
+    _nos = sorted(set(int(no or 0) for no, d in seasons if d and int(no or 0) > 0))
+    _holes = [x for x in range(1, (max(_nos) if _nos else 0) + 1) if x not in _nos]
     rec = {"v": _HG_GROUP_SCHEMA, "ts": time.time(), "complete": bool(ok),
+           "holes": _holes,
            "seasons": [{"no": no, "sd": _hg_slim(d)} for no, d in seasons if d]}
     data = _hg_group_load()
-    if ok:
-        data[str(gid)] = rec
-        _hg_group_save()
+    data[str(gid)] = rec
+    _hg_group_save()
+    if _holes:
+        try:
+            _diag(u"[分季] 组 %s 缺季 %s，按缺季落盘 30 分钟" % (gid, _holes))
+        except Exception:
+            pass
     return ok
 
 
@@ -5902,7 +5975,7 @@ def _hg_api_get_json(path, params, timeout=8):
     """App 侧 JSON GET（带设备签名）；失败自动换设备重试，仍失败返回 {}。
 
     单台设备被限流时首包可能 200 但 body 为空，只发一次会让整站搜索偶发空白，
-    因此这里保留一次换设备重试。
+    因此保留一次换设备重试。
     """
     for _try in (0, 1):
         try:
@@ -5969,19 +6042,290 @@ def _hg_name_like(name, base):
 
 _HG_TAB_PATH = "/reading/bookapi/search/tab/v/"
 
+# ---- 海阔视界 v160 红果规则里的搜索接口（2026-12-12 移植）----
+# 规则原文：分类带两个搜索类目 search/tab/v?fq=comic、?fq=audio；
+# 请求头 ";get;UTF-8;{Referer@https://hongguoduanju.com&User-Agent@Googlebot}"；
+# 关键词从 URL 的 query/searchkey/keyword/key/wd 取，「+」先当空格再 decodeURIComponent；
+# 分页把 page=N 拼在地址上（有 ? 用 &）；返回体从 _ROUTER_DATA 后第一个「{」括号配对取 JSON。
+_HG_WEB_SEARCH_PATH = "/reading/bookapi/search/tab/v"
+_HG_WEB_UA = "Googlebot"
+_HG_WEB_REFERER = "https://hongguoduanju.com"
+# 三个类目：真人剧（App 默认）/ 漫画 / 有声
+_HG_SEARCH_FQ = ("drama-real", "comic", "audio")
+_HG_KW_URL_KEYS = ("query", "searchkey", "keyword", "key", "wd")
 
-def _hg_tab_search(keyword, timeout=8):
+
+def _hg_join_query(url, params):
+    """把参数拼到地址上：有 ? 用 & 否则 ?（规则同款的分页拼接）。"""
+    url = _text(url)
+    params = _text(params)
+    if not params:
+        return url
+    return url + ("&" if "?" in url else "?") + params
+
+
+def _hg_router_json(text):
+    """从响应体里取路由数据：先直解 JSON，失败再按 _ROUTER_DATA 括号配对（规则同款）。
+
+    站点接口有时回「JSON」、有时回「HTML + _ROUTER_DATA = {...};」，
+    括号配对要跳过字符串里的花括号和转义，否则一秒就配错。
+    """
+    raw = _text(text)
+    if not raw:
+        return {}
+    head = raw.strip()
+    if head[:1] in (u"{", u"["):
+        try:
+            v = json.loads(head)
+        except Exception:
+            v = None
+        if isinstance(v, dict):
+            return v
+    m = re.search(u"_ROUTER_DATA", raw)
+    if not m:
+        return {}
+    start = raw.find(u"{", m.end())
+    if start < 0:
+        return {}
+    depth = 0
+    i = start
+    in_str = False
+    quote_ch = u""
+    esc = False
+    while i < len(raw):
+        ch = raw[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == u"\\":
+                esc = True
+            elif ch == quote_ch:
+                in_str = False
+        elif ch in (u"\"", u"'"):
+            in_str = True
+            quote_ch = ch
+        elif ch == u"{":
+            depth += 1
+        elif ch == u"}":
+            depth -= 1
+            if depth == 0:
+                break
+        i += 1
+    if depth != 0:
+        return {}
+    try:
+        v = json.loads(raw[start:i + 1])
+    except Exception:
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
+def _hg_episode_text(value):
+    """episode_right_text 归一：「共80集」→「80集」，「0集」「集」清空。"""
+    t = _text(value).strip()
+    if not t:
+        return u""
+    if t.startswith(u"共"):
+        t = t[1:].strip()
+    if re.match(u"^[0\u96f6]*\s*\u96c6?$", t):
+        return u""
+    return t
+
+
+def _hg_row_series(item):
+    """搜索列表一条 → (sid, 剧名, 封面, 备注, 简介)；字段别名按规则补全。
+
+    规则别名：series_id|seriesId|id、series_cover|cover|pic、
+    series_name|title|name、episode_right_text、series_intro|description。
+    """
+    if not isinstance(item, Mapping):
+        return None
+    vd = item.get("video_data") if isinstance(item.get("video_data"), Mapping) else item
+    names = (vd, item)
+    sid = u""
+    for src in names:
+        sid = _text(_first(src.get("series_id"), src.get("seriesId"), src.get("id")))
+        if sid:
+            break
+    if not sid.isdigit():
+        return None
+    name = u""
+    for src in names:
+        name = _text(_first(src.get("series_name"), src.get("title"),
+                            src.get("series_title"), src.get("name")))
+        if name:
+            break
+    pic = u""
+    for src in names:
+        pic = _text(_first(src.get("series_cover"), src.get("cover"), src.get("pic")))
+        if pic:
+            break
+    intro = u""
+    for src in names:
+        intro = _text(_first(src.get("series_intro"), src.get("description")))
+        if intro:
+            break
+    remarks = u""
+    for src in names:
+        remarks = _hg_episode_text(_first(src.get("episode_right_text"), src.get("episode_cnt_text")))
+        if remarks:
+            break
+    if not remarks:
+        cnt = 0
+        for src in names:
+            try:
+                cnt = int(src.get("episode_cnt") or 0)
+            except (TypeError, ValueError):
+                cnt = 0
+            if cnt:
+                break
+        remarks = (u"全%d集" % cnt) if cnt else u""
+    return sid, name, pic, remarks, intro
+
+
+def _hg_find_list(root, key, depth=0):
+    """在嵌套 dict/list 里找第一个叫 key 的列表（返回体结构经常变，别写死层级）。"""
+    if depth > 6:
+        return []
+    if isinstance(root, Mapping):
+        v = root.get(key)
+        if isinstance(v, list):
+            return v
+        for x in root.values():
+            got = _hg_find_list(x, key, depth + 1)
+            if got:
+                return got
+    elif isinstance(root, (list, tuple)):
+        for x in root:
+            got = _hg_find_list(x, key, depth + 1)
+            if got:
+                return got
+    return []
+
+
+def _hg_web_tab_search(kw, fq=None, page=1, timeout=8):
+    """规则同款 web 搜索接口：Googlebot UA + 站点 Referer，返回 [(sid, 剧名)]。
+
+    实测（2026-12-12 沙箱）：不带 App 设备签名时该地址回 HTTP 200 + 空 body，
+    UA 换 Googlebot / 换移动 UA 都一样；带签名能通。所以这条路是「规则保真 + 兜底」，
+    能不能真出数据取决于站点对机房 IP 的态度，挂了就静静返回 []。
+    """
+    kw = _hg_norm_kw(kw)
+    if not kw:
+        return []
+    fq = _text(fq) or _HG_SEARCH_FQ[0]
+    try:
+        page = max(1, int(page or 1))
+    except (TypeError, ValueError):
+        page = 1
+    params = u"fq=" + quote(fq, safe=u"") + u"&query=" + quote(kw, safe=u"") + u"&offset=0&count=20"
+    if page > 1:
+        params += u"&page=%d" % page
+    url = _hg_join_query(_HG_DIRECTORY_HOST + _HG_WEB_SEARCH_PATH, params)
+    headers = {
+        "User-Agent": _HG_WEB_UA,
+        "Referer": _HG_WEB_REFERER,
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Encoding": "identity",
+    }
+    body = u""
+    try:
+        body = _hg_http_text_get(url, headers, timeout=timeout) or u""
+    except Exception:
+        body = u""
+    if not body.strip():
+        return []
+    j = _hg_router_json(body)
+    if not j:
+        return []
+    rows = _hg_find_list(j, "searchList")
+    out, seen = [], set()
+    for x in rows:
+        got = _hg_row_series(x)
+        if not got or got[0] in seen:
+            continue
+        seen.add(got[0])
+        out.append((got[0], got[1]))
+    return out
+
+
+def _hg_web_tab_search_all(kw, timeout=5):
+    """三个类目（真人剧/漫画/有声）并发打一遍再去重，最多等 timeout 秒。"""
+    kw = _hg_norm_kw(kw)
+    if not kw:
+        return []
+    out, seen = [], set()
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(_HG_SEARCH_FQ)) as ex:
+            fs = [ex.submit(_hg_web_tab_search, kw, fq, 1, timeout) for fq in _HG_SEARCH_FQ]
+            for f in fs:
+                try:
+                    rows = f.result(timeout=max(0.5, timeout + 0.5)) or []
+                except Exception:
+                    rows = []
+                for sid, name in rows:
+                    if sid in seen:
+                        continue
+                    seen.add(sid)
+                    out.append((sid, name))
+    except Exception:
+        return out
+    return out
+
+
+def _hg_tab_search_fq_all(kw, timeout=6):
+    """主路稀薄时按规则补 fq=comic / fq=audio 两个类目（带签名的 App 通道）。
+
+    沙箱实测该接口对 fq 不敏感（三类目回同一批），所以只在结果 <2 条时补，
+    免得每次搜索白花两趟请求；站点哪天按类目分开回，这里自动吃到漫画/有声。
+    """
+    kw = _hg_norm_kw(kw)
+    if not kw:
+        return []
+    out, seen = [], set()
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+            fs = {fq: ex.submit(_hg_tab_search, kw, timeout, fq, 1)
+                  for fq in ("comic", "audio")}
+            for fq in ("comic", "audio"):
+                try:
+                    rows = fs[fq].result() or []
+                except Exception:
+                    rows = []
+                for sid, name in rows:
+                    if sid in seen:
+                        continue
+                    seen.add(sid)
+                    out.append((sid, name))
+    except Exception:
+        return out
+    return out
+
+
+
+def _hg_tab_search(keyword, timeout=8, fq=None, page=1):
     """App 搜索 tab 接口：关键字 → [(series_id, 剧名)]（只留短剧卡）。
 
     建议接口一次最多回 10 条，季数多的剧（凡血踏九天 9 季）会漏季；
     「基名+第N季」定向搜一次能稳定把该季顶到第一条。
+    fq 默认真人剧；漫画/有声类目由 _hg_tab_search_fq_all 在主路稀薄时补。
     """
     kw = _text(keyword)
     if not kw:
         return []
+    fq = _text(fq) or _HG_SEARCH_FQ[0]
+    try:
+        page = max(1, int(page or 1))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        offset = (page - 1) * 20
+    except Exception:
+        offset = 0
     try:
         j = _hg_api_get_json(_HG_TAB_PATH,
-                             "query=" + quote(kw, safe=u"") + "&fq=drama-real&offset=0&count=20",
+                             "query=" + quote(kw, safe=u"") + "&fq=" + quote(fq, safe=u"")
+                             + "&offset=" + str(offset) + "&count=20",
                              timeout=timeout)
     except Exception:
         return []
@@ -6018,6 +6362,48 @@ def _hg_tab_search(keyword, timeout=8):
     return out
 
 
+def _hg_tab_series(kw, count=30, timeout=8, fq=None):
+    """剧集 tab（tab_type=29）：基名一次就能把整组各季列全（万妖图录传 16 季 1 趟）。
+
+    综合 tab 只回 4~6 条，多季剧永远只出前几季；剧集 tab 的 count 有效（offset 无效），
+    count=30 实测覆盖 16 季全集（约 350KB、1.3 秒）。返回 [(series_id, 剧名)]。
+    """
+    kw = _text(kw)
+    if not kw:
+        return []
+    try:
+        count = max(1, min(60, int(count or 30)))
+    except (TypeError, ValueError):
+        count = 30
+    fq = _text(fq) or _HG_SEARCH_FQ[0]
+    try:
+        j = _hg_api_get_json(
+            _HG_TAB_PATH,
+            "query=" + quote(kw, safe=u"") + "&fq=" + quote(fq, safe=u"")
+            + "&offset=0&tab_type=29&count=" + str(count),
+            timeout=timeout)
+    except Exception:
+        return []
+    out, seen = [], set()
+    for tab in (j.get("search_tabs") or []):
+        if not isinstance(tab, Mapping):
+            continue
+        if tab.get("tab_type") not in (None, 29):
+            continue
+        for cell in (tab.get("data") or []):
+            if not isinstance(cell, Mapping):
+                continue
+            for vd in (cell.get("video_data") or []):
+                if not isinstance(vd, Mapping):
+                    continue
+                cid = _text(vd.get("series_id") or u"")
+                if not cid.isdigit() or cid in seen:
+                    continue
+                seen.add(cid)
+                out.append((cid, _text(vd.get("title") or u"")))
+    return out
+
+
 def _hg_group_via_suggest(sid, sd, gid, deadline):
     """用搜索建议把同组各季一次列全：返回 {季号: 详情}。
 
@@ -6034,15 +6420,41 @@ def _hg_group_via_suggest(sid, sd, gid, deadline):
         if kw and kw not in kws:
             kws.append(kw)
     cands, seen, named = [], set(), set()
+    # 建议和 tab 一起打（并发，不多花时间）：建议接口对「万妖图录传」只回另一条线的
+    # 各季别名、本组正主和「：月落镇魔」副标题季只有 tab 里有，光靠建议会漏整组。
+    _tasks = []
     for kw in kws:
         if time.time() > deadline - 0.5:
             break
+        _tasks.append(("s", kw))
+        _tasks.append(("x", kw))
+        _tasks.append(("t", kw))
+    _res = {}
+
+    def _call(kind, kw):
         try:
-            _items = _hg_suggest_series(kw)
+            if kind == "s":
+                return _hg_suggest_series(kw) or []
+            if kind == "x":
+                return _hg_tab_series(kw) or []
+            return _hg_tab_search(kw) or []
         except Exception:
-            _items = []
-        for nm, cid in _items:
-            if cid in seen or cid == str(sid):
+            return []
+
+    if _tasks:
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(_tasks))) as ex:
+                fs = {ex.submit(_call, kind, kw): (kind, kw) for kind, kw in _tasks}
+                for f in concurrent.futures.as_completed(
+                        fs, timeout=max(0.5, deadline - time.time())):
+                    _res[fs[f]] = f.result(timeout=0.1) or []
+        except Exception:
+            pass
+    for kind, kw in _tasks:
+        for _a, _b in (_res.get((kind, kw)) or []):
+            nm, cid = (_a, _b) if kind == "s" else (_b, _a)
+            cid = _text(cid)
+            if not cid.isdigit() or cid in seen or cid == str(sid):
                 continue
             if not _hg_name_like(nm, base):
                 continue
@@ -6064,7 +6476,9 @@ def _hg_group_via_suggest(sid, sd, gid, deadline):
     _mx = min(_mx, 24)
 
     def _fill(n, cid_only=False):
-        for cid, _nm in (_hg_tab_search(u"%s第%s季" % (base, _hg_cn(n))) or [])[:3]:
+        _rows = (_hg_tab_series(u"%s第%s季" % (base, _hg_cn(n)))
+                 or _hg_tab_search(u"%s第%s季" % (base, _hg_cn(n))) or [])
+        for cid, _nm in _rows[:4]:
             if cid == str(sid) or cid in seen:
                 continue
             seen.add(cid)
@@ -6112,7 +6526,9 @@ def _hg_group_via_suggest(sid, sd, gid, deadline):
     _miss = [n for n in range(1, min(int(_mx), 24) + 1) if n not in got]
 
     def _fill(n):
-        for cid, _nm in (_hg_tab_search(u"%s第%s季" % (base, _hg_cn(n))) or [])[:3]:
+        _rows = (_hg_tab_series(u"%s第%s季" % (base, _hg_cn(n)))
+                 or _hg_tab_search(u"%s第%s季" % (base, _hg_cn(n))) or [])
+        for cid, _nm in _rows[:4]:
             if cid == str(sid):
                 continue
             d = _hg_sd(cid)
@@ -6849,38 +7265,23 @@ def _hg_search_scan(key, page=1, max_pages=8):
 
     hits = []
     seen = set()
-    ex = None
     try:
-        ex = concurrent.futures.ThreadPoolExecutor(max_workers=8)
-        futs = [ex.submit(work, rp) for rp in jobs]
-        # 边出边收，命中够了立刻停，不再把整张分类页扫完（此前最慢要 6-7 秒）
-        for fu in concurrent.futures.as_completed(futs):
-            try:
-                rows = fu.result()
-            except Exception:
-                continue
-            for x in rows:
-                if not isinstance(x, dict):
-                    continue
-                nm = str(x.get("series_name") or x.get("series_title") or "")
-                if key and key not in nm:
-                    continue
-                it = _item(x)
-                vid = str(it.get("vod_id") or "")
-                if not vid or vid in seen:
-                    continue
-                seen.add(vid)
-                hits.append(it)
-            if len(hits) >= 12:
-                break
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+            for rows in ex.map(work, jobs):
+                for x in rows:
+                    if not isinstance(x, dict):
+                        continue
+                    nm = str(x.get("series_name") or x.get("series_title") or "")
+                    if key and key not in nm:
+                        continue
+                    it = _item(x)
+                    vid = str(it.get("vod_id") or "")
+                    if not vid or vid in seen:
+                        continue
+                    seen.add(vid)
+                    hits.append(it)
     except Exception:
         pass
-    finally:
-        if ex is not None:
-            try:
-                ex.shutdown(wait=False, cancel_futures=True)
-            except Exception:
-                ex.shutdown(wait=False)
     if not hits:
         return empty
     per = 20
@@ -6909,31 +7310,261 @@ def _hg_search_scan(key, page=1, max_pages=8):
 # 关键词归一：URL 编码、全角、加号、连续空白、「第N季/八季」季号剥离。
 # =============================================================================
 _HG_SEARCH_CACHE_NAME = "hg_search_cache.json"   # 独立缓存文件，不复用分季缓存
-_HG_SEARCH_SCHEMA = 1                            # 独立版本号，改结构只升这个
-_HG_SEARCH_TTL = 900                             # 同一关键词 15 分钟内零请求
+_HG_SEARCH_SCHEMA = 9                            # 独立版本号，改结构只升这个
+# v7：0 条不再返回空数组，改出一张带版本串的诊断卡（逐路码/字节/耗时），
+#     自检词「版本」零联网出卡，用来分辨「壳没走到搜索入口」和「走到了但被站点拒」。
+# v9（2026-12-12）：解决「一开始能搜、过一会儿又没了」——
+#     ① 空结果/诊断卡一律不入缓存，旧版本缓存条目直接作废重拉；
+#     ② 缓存加 30 分钟 TTL + 版本前置校验，空 cards 当未命中；
+#     ③ 网页接口限流（403/429/5xx 实测占一半）改成预算内最多 8 轮退避重试，
+#        且失败时只标「未完成」不判「无结果」。
+_HG_SEARCH_TTL = 900                             # 同一关键词内存 15 分钟内零请求
+_HG_SEARCH_CACHE_TTL = 1800                      # 磁盘缓存 30 分钟过期（过期的直接重拉）
 _HG_SEARCH_INFO_TTL = 900
 _HG_SEARCH_INFO = {}
 _HG_SEARCH_MEM = {}
 _HG_SEARCH_LOCK = threading.Lock()
+_HG_WEB_LOCK = threading.Lock()                  # 网页接口串行：并发突发必被 403
+_HG_WEB_STATE = {}                               # 最近一次网页接口：{"ok","code","tries","kw"}
+
+
+def _set_web_state(d):
+    """记下最近一次网页主路成没成（搜索卡片和诊断卡都靠它区分「限流」和「真没有」）。"""
+    try:
+        _HG_WEB_STATE.clear()
+        _HG_WEB_STATE.update(d or {})
+    except Exception:
+        pass
+
+
+def _hg_web_state():
+    try:
+        return dict(_HG_WEB_STATE)
+    except Exception:
+        return {}
+
+
+def _hg_web_failed():
+    """网页主路这一轮是不是「没拿到、且原因在站点侧」（限流/抖动/没网）。"""
+    st = _hg_web_state()
+    if not st or st.get("ok"):
+        return False
+    return st.get("code") in (0, 403, 429, 500, 502, 503)
 _HG_SEARCH_UA = _HG_DIRECTORY_UA
+_HG_SIM_OK = 0.72          # 候选里最像的一个都低于这个，才逐级截断关键词重试
+_HG_KW_TAIL_WORDS = (u"录传", u"外传", u"前传", u"全集", u"完结", u"上部", u"下部",
+                     u"传", u"记", u"录", u"篇", u"志")
+# 剧名里最常见的繁体字（只做归一，不引第三方库；站点本身也吃繁体，这里只防抖）
+_HG_TRAD_MAP = {
+    u"萬": u"万", u"妖": u"妖", u"圖": u"图", u"錄": u"录", u"傳": u"传", u"記": u"记",
+    u"篇": u"篇", u"誌": u"志", u"紀": u"纪", u"靈": u"灵", u"劍": u"剑", u"龍": u"龙",
+    u"戰": u"战", u"尊": u"尊", u"師": u"师", u"門": u"门", u"緣": u"缘", u"夢": u"梦",
+    u"寵": u"宠", u"醫": u"医", u"藥": u"药", u"聖": u"圣", u"寶": u"宝", u"貝": u"贝",
+    u"車": u"车", u"軍": u"军", u"將": u"将", u"帥": u"帅", u"爺": u"爷", u"媽": u"妈",
+    u"總": u"总", u"統": u"统", u"爾": u"尔", u"與": u"与", u"為": u"为", u"個": u"个",
+    u"這": u"这", u"時": u"时", u"間": u"间", u"開": u"开", u"關": u"关", u"後": u"后",
+    u"東": u"东", u"西": u"西", u"紅": u"红", u"綠": u"绿", u"藍": u"蓝", u"黃": u"黄",
+    u"愛": u"爱", u"戀": u"恋", u"親": u"亲", u"媽": u"妈", u"俠": u"侠", u"儂": u"侬",
+    u"鬥": u"斗", u"爭": u"争", u"殺": u"杀", u"斬": u"斩", u"騎": u"骑", u"鳳": u"凤",
+    u"鳳": u"凤", u"獸": u"兽", u"獸": u"兽", u"異": u"异", u"鄉": u"乡", u"鎮": u"镇",
+    u"層": u"层", u"級": u"级", u"點": u"点", u"號": u"号", u"樣": u"样", u"麼": u"么",
+    u"兒": u"儿", u"頭": u"头", u"體": u"体", u"發": u"发", u"現": u"现", u"實": u"实",
+    u"華": u"华", u"麗": u"丽", u"艷": u"艳", u"豔": u"艳", u"嬌": u"娇", u"豔": u"艳",
+    u"醫": u"医", u"術": u"术", u"學": u"学", u"陽": u"阳", u"陰": u"阴", u"陰": u"阴",
+    u"雲": u"云", u"霧": u"雾", u"風": u"风", u"電": u"电", u"聲": u"声", u"響": u"响",
+    u"願": u"愿", u"驚": u"惊", u"懼": u"惧", u"憶": u"忆", u"懷": u"怀", u"懶": u"懒",
+    u"釵": u"钗", u"釵": u"钗", u"鍋": u"锅", u"銀": u"银", u"錢": u"钱", u"鐵": u"铁",
+    u"鋼": u"钢", u"鋒": u"锋", u"銳": u"锐", u"鑰": u"钥", u"鑰": u"钥", u"鏡": u"镜",
+    u"麗": u"丽", u"灑": u"洒", u"濕": u"湿", u"濟": u"济", u"齊": u"齐", u"齒": u"齿",
+    u"齡": u"龄", u"黨": u"党", u"團": u"团", u"隊": u"队", u"員": u"员", u"會": u"会",
+    u"號": u"号", u"鳥": u"鸟", u"馬": u"马", u"魚": u"鱼", u"貓": u"猫", u"貓": u"猫",
+    # 站点同一部剧常一季用简体、另一季用繁体（「谁说纨绔不能当狀元第八季」），
+    # 不折叠就会把同一部剧拆成两张卡、季数还少一季。
+    u"狀": u"状", u"獎": u"奖", u"將": u"将", u"對": u"对", u"錯": u"错",
+}
 
 
-def _hg_short_keys(kw):
-    """长标题命中很少时，用更短前缀补搜（如 万妖图录传 -> 万妖图录 / 万妖图）"""
-    k = str(kw or "").strip()
+def _hg_trad_to_simp(text):
+    """繁转简（只覆盖剧名常见字，够兜底就好，不引第三方库）。"""
+    s0 = _text(text)
+    if not s0:
+        return u""
+    return u"".join(_HG_TRAD_MAP.get(ch, ch) for ch in s0)
+
+
+def _hg_kw_variants(kw):
+    """关键词逐级降级：原文 → 繁转简 → 去尾部 1~3 字 → 去副标题 → 去尾部后缀词。
+
+    「万妖图录传」这种正名站点搜不全时，用户可能写成「万妖图录传之云州异客传」，
+    或者只记得「万妖图录」；逐级截断再重试，能命中的都捞回来。
+    """
     out = []
-    if len(k) >= 4:
-        out.append(k[:4])
-    if len(k) >= 3:
-        out.append(k[:3])
-    return [x for x in out if x and x != k]
+
+    def _add(x):
+        x = _text(x).strip()
+        if x and x not in out:
+            out.append(x)
+
+    raw = _text(kw)
+    _add(raw)
+    simp = _hg_trad_to_simp(raw)
+    _add(simp)
+    for base in (raw, simp):
+        if not base:
+            continue
+        for n in (1, 2, 3):
+            if len(base) - n >= 2:
+                _add(base[:len(base) - n])
+        for sep in (u"之", u"：", u":"):
+            if sep in base[1:]:
+                _add(base.split(sep)[0])
+        for w in _HG_KW_TAIL_WORDS:
+            if base.endswith(w) and len(base) - len(w) >= 2:
+                _add(base[:-len(w)])
+    return out
 
 
-def _hg_norm_kw(key):
-    """关键词归一：URL 解码 → 全角转半角 → 「+」当空格 → 压空白 → 去控制字符。"""
+def _hg_sim(a, b):
+    """剧名相似度 0~1：最长公共子序列 / 平均长度（纯标准库，短剧名够用）。"""
+    a = _hg_norm_name(_hg_trad_to_simp(a)) or u""
+    b = _hg_norm_name(_hg_trad_to_simp(b)) or u""
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    if a in b or b in a:
+        # 包含关系给高分（搜「武夫」也要能压住「贴地武夫：谁教他练剑起飞的」这种长名）
+        short, long = (a, b) if len(a) <= len(b) else (b, a)
+        return 0.85 + 0.15 * len(short) / float(len(long))
+    prev = [0] * (len(b) + 1)
+    for i in range(1, len(a) + 1):
+        cur = [0] * (len(b) + 1)
+        ca = a[i - 1]
+        for j in range(1, len(b) + 1):
+            if ca == b[j - 1]:
+                cur[j] = prev[j - 1] + 1
+            else:
+                cur[j] = prev[j] if prev[j] > cur[j - 1] else cur[j - 1]
+        prev = cur
+    return 2.0 * prev[-1] / (len(a) + len(b))
+
+
+def _hg_best_sim(kw, names):
+    """候选剧名里跟关键词最像的一个（季号剥掉再比一次，免得被「第X季」拉低）。"""
+    best = 0.0
+    for n in (names or []):
+        for x in (_text(n), _hg_search_base(n)):
+            if not x:
+                continue
+            v = _hg_sim(kw, x)
+            if v > best:
+                best = v
+                if best >= 0.999:
+                    return best
+    return best
+
+
+def _hg_common_name(names, fallback=u""):
+    """同组各季剧名的公共基名：「万妖图录传第一季 / …之云州异客」→「万妖图录传」。
+
+    各季剧名只差季号和副标题；直接拿代表季的基名当卡名，卡片会写成
+    「万妖图录传之云州异客」这种副标题，用户搜正名反而认不出。
+    """
+    clean = []
+    for n in (names or []):
+        t = _text(n).replace(u" ", u"").replace(u"\u3000", u"")
+        if t and t not in clean:
+            clean.append(t)
+    if not clean:
+        return _text(fallback)
+    if len(clean) == 1:
+        return _text(fallback) or clean[0]
+    pref = clean[0]
+    for s1 in clean[1:]:
+        # 逐字比「折叠后」的字：各季只在 狀/状 这种异体上不同的，不该把公共前缀截断
+        _p, _q = _hg_trad_to_simp(pref), _hg_trad_to_simp(s1)
+        i = 0
+        while i < len(_p) and i < len(_q) and _p[i] == _q[i]:
+            i += 1
+        pref = pref[:i]
+        if not pref:
+            break
+    pref = pref.strip(u"：:·-—_、,，.。!！?？()（）[]【】 ")
+    # 公共前缀可能正好断在季号中间（「仙眼第七季 / 仙眼第一季」→「仙眼第」），往回收
+    while pref and (pref[-1] in u"第季部" or pref[-1] in _HG_CN_CHARS):
+        pref = pref[:-1]
+    if len(pref) < 2:
+        return _text(fallback) or clean[0]
+    # 副标题（季号之外剩下的部分）在多数季里都出现，才拼到卡名后面
+    rest = {}
+    for s1 in clean:
+        r = s1[len(pref):] if s1.startswith(pref) else s1
+        r = _HG_SEASON_RE.sub(u"", r)
+        r = re.sub(u"[0-9%s]{1,3}\\s*[季部]$" % _HG_CN_CHARS, u"", r)
+        r = r.strip(u"：:·-—_、,，.。!！?？()（）[]【】 ").lstrip(u"之")
+        if r:
+            rest[r] = rest.get(r, 0) + 1
+    if rest:
+        sub, cnt = max(rest.items(), key=lambda kv: (kv[1], len(kv[0])))
+        # 副标题至少 3 个字、且在多数季里都出现才拼上去：
+        # 「有大有小」这种 2 字残片（來自 狀/状 各异体的截断）拼出来就是「谁说纨绔不能当：状元」。
+        if len(sub) >= 3 and cnt * 2 > len(clean):
+            return pref + u"：" + sub
+    return pref
+
+
+def _hg_kw_from_url(raw):
+    """关键词有时是整个 URL（海阔把页面地址直接丢进来）：从 query/searchkey/keyword/key/wd 取词。
+
+    规则顺序：先「+」当空格，再 decodeURIComponent。取不到返回空串，交给上层用原词。
+    """
+    t = _text(raw)
+    if not t:
+        return u""
+    if u"?" not in t and u"=" not in t:
+        return u""
+    for k in _HG_KW_URL_KEYS:
+        m = re.search(u"[?&]" + re.escape(k) + u"=([^&#]*)", t)
+        if not m:
+            continue
+        v = m.group(1).replace(u"+", u" ")
+        try:
+            v = unquote(v)
+        except Exception:
+            pass
+        v = v.strip()
+        if v:
+            return v
+    return u""
+
+
+# 关键词里的标点：用户搜「谁说纨绔不能当状元？」时，站点对带标点的 query 命中率明显差，
+# 而且「?」偶尔会被 WAF 直接判 403 search_rejected。归一时整条去掉，只剩字。
+_HG_KW_PUNCT_RE = re.compile(u"[\\s\u00a0?？!！。，,、·・「」『』【】《》〈〉()（）\\[\\]{}"
+                             u"\u2018\u2019\u201c\u201d\"'`:：;；~～\-—_/\\\\|*#@\u2026]+")
+
+
+def _hg_depunct(kw):
+    """去标点版关键词；去完为空就保留原词（搜「！」这种纯标点不能变成空串）。"""
+    raw = _text(kw)
+    if not raw:
+        return u""
+    got = _HG_KW_PUNCT_RE.sub(u"", raw).strip()
+    return got or raw
+
+
+def _hg_norm_kw(key, strip_punct=True):
+    """关键词归一：URL 取词 → URL 解码 → 全角转半角 → 「+」当空格 → 压空白 → 去控制字符。
+
+    strip_punct=True 时再整条去标点（去完为空保留原词）；strip_punct=False 保留标点，
+    给「原词优先、去标点兜底」的候选词用。
+    """
     raw = _text(key if key is not None else u"")
     if not raw:
         return u""
+    _from_url = _hg_kw_from_url(raw)
+    if _from_url:
+        raw = _from_url
     if u"%" in raw:
         try:
             dec = unquote(raw)
@@ -6954,6 +7585,8 @@ def _hg_norm_kw(key):
             out.append(ch)
     raw = u"".join(out).replace(u"+", u" ")
     raw = re.sub(u"[\s\u00a0]+", u" ", raw).strip()
+    if strip_punct:
+        raw = _hg_depunct(raw)
     return raw
 
 
@@ -7006,29 +7639,484 @@ _HG_SITE_HEADERS = {
 }
 
 
-def _hg_site_search_rows(kw, timeout=8):
-    """官网 /api/search/result 直连（第三兜底）：返回 [(sid, 剧名)]。"""
-    kw = _text(kw)
-    if not kw:
-        return []
-    url = _HG_SEARCH_API.rstrip("/") + "?" + urlencode(
-        {"aid": "8662", "query": kw, "page": "1"}, quote_via=quote)
-    j = _hg_http_json_get(url, _HG_SITE_HEADERS, timeout=timeout)
-    out = []
-    for x in (j.get("searchList") or []):
-        if not isinstance(x, Mapping):
+# 2026-12-12 抓包结论（云端浏览器开真页取同域 XHR，实测表格见交付说明）：
+#   网页搜索页 /search* 是客户端渲染壳（googlebot/mobile/pc/app 四种 UA 全 41,768
+#   字节、_ROUTER_DATA=0、searchList=0），没有 SSR 数据可捡；列表唯一来源是同域
+#   GET /api/search/result?aid=8662&query=<kw>[&page=N]&a_bogus=<签名>。
+#   · 缺 a_bogus（哪怕补齐 X-Xs-From-Web:1 + 搜索页 Referer）恒 444 Access Denied；
+#   · 带上就 200 + {"searchList":[...],"totalCount":..,"totalPages":..,"hasMore":..}；
+#   · 同一枚签名换关键词仍 200（跨 query 复用），可直接内置；
+#   · 尾斜杠 /api/search/result/ 恒 403 search_rejected，必须不带；
+#   · 机房 IP 会被应用层再掐一次（403 search_rejected 间歇出现，重试 1~2 次多半能过），
+#     手机运营商 IP 命中率高得多 —— 这就是「网页能搜、脚本搜不到」的真正原因。
+#   所以：网页接口升为主路（带签名 + 退避重试），App 建议/tab 全部降为兜底不删。
+_HG_SITE_SIG_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36")
+_HG_SITE_SIGS = (
+    "O745h7UyYq8cF3CbmCryCS2UZeDMrT8yulixWO709NqNLwzP4MMA8bprcqFIsTuuqmpSFq1HhdCAYxDPpb51V9rkumpfumXbi8xIIW0o2qwpa0vsgHDFCgmFzwsGl5GLa59GiImRWss7gdQl9rKMAP5a95FERmYpRNHVdKz97jA03F8zgpBbtrX2bH4zB4A6/0ijHI8=",
+)
+
+
+# 版本串：搜索入口一进来就能认出来壳里跑的是哪一版（诊断卡名字里带它）。
+# 改搜索相关逻辑时同步改这里，别只改 _HG_SEARCH_SCHEMA（那个只管磁盘缓存失效）。
+_HG_BUILD = u"v10-20261212"
+
+# 整次搜索的最坏耗时预算（秒）。壳多数在 10 秒左右判超时并显示空白，
+# 所以网页主路 5 秒、卡片聚合 6 秒，合计封在 7.5 秒内，超了就带着已拿到的卡返回。
+_HG_SEARCH_BUDGET = 7.5
+
+# ---------------------------------------------------------------------------
+# 搜索探针：每个通道最近一次的真实结果（码/字节/耗时/条数/异常），
+# 有结果时什么都不显示；全部通道 0 条时拼成一张诊断卡给用户截图。
+# ---------------------------------------------------------------------------
+_HG_PROBE_LOCK = threading.Lock()
+_HG_PROBE = {}
+
+
+def _hg_probe_reset():
+    try:
+        with _HG_PROBE_LOCK:
+            _HG_PROBE.clear()
+    except Exception:
+        pass
+
+
+def _hg_probe(tag, **kw):
+    try:
+        with _HG_PROBE_LOCK:
+            d = _HG_PROBE.get(tag)
+            if not isinstance(d, dict):
+                d = {}
+                _HG_PROBE[tag] = d
+            for k, v in kw.items():
+                if k == "code" and v not in (None, 200):
+                    d.setdefault("codes", [])
+                    try:
+                        if v not in d["codes"]:
+                            d["codes"].append(v)
+                    except Exception:
+                        pass
+                d[k] = v
+    except Exception:
+        pass
+
+
+def _hg_probe_snapshot():
+    try:
+        with _HG_PROBE_LOCK:
+            return dict((k, dict(v)) for k, v in _HG_PROBE.items() if isinstance(v, dict))
+    except Exception:
+        return {}
+
+
+def _hg_probe_line(d):
+    """一个通道的一行：HTTP 444，115 字节，0.1s，0 条"""
+    d = d if isinstance(d, dict) else {}
+    bits = []
+    codes = d.get("codes") or []
+    if d.get("code") is not None:
+        _c = str(d.get("code"))
+        if codes:
+            _c = u"/".join(str(x) for x in codes + [d.get("code")])[:24]
+        bits.append(u"HTTP " + _c)
+    if d.get("bytes") is not None:
+        bits.append(u"%s 字节" % d.get("bytes"))
+    if d.get("ms") is not None:
+        try:
+            bits.append(u"%.1fs" % (float(d.get("ms")) / 1000.0))
+        except (TypeError, ValueError):
+            pass
+    if d.get("n") is not None:
+        bits.append(u"%s 条" % d.get("n"))
+    if d.get("hits") is not None:
+        bits.append(u"searchList=%s" % d.get("hits"))
+    if d.get("err"):
+        bits.append(u"异常 " + str(d.get("err"))[:48])
+    return u"，".join(bits) or u"—"
+
+
+_HG_DIAG_CHANNELS = (
+    ("web", u"网页 /api/search/result"),
+    ("suggest", u"App 建议 suggest"),
+    ("tab_series", u"剧集 tab"),
+    ("tab", u"综合 tab"),
+    ("fq", u"漫画/有声 fq"),
+    ("webtab", u"规则 web tab"),
+    ("scan", u"分类页扫"),
+)
+
+
+def _hg_diag_summary():
+    """卡片名用的一行摘要：网页=444/0条 建议=0 剧集=0 综合=0"""
+    snap = _hg_probe_snapshot()
+
+    def _one(tag):
+        d = snap.get(tag) or {}
+        if not d:
+            return u"—"
+        if d.get("err"):
+            return u"异常"
+        code = d.get("code")
+        n = d.get("n")
+        _t = d.get("tries")
+        _suf = (u"(%d发)" % _t) if _t else u""      # 试了几发：403/0条(6发) 说明重试跑过了还不行
+        if code is not None and code != 200:
+            return u"%s/%s条%s" % (code, n if n is not None else 0, _suf)
+        return u"%s条%s" % (n if n is not None else 0, _suf)
+
+    def _np():
+        d = snap.get("np") or {}
+        if not d:
+            return None
+        return d.get("n") or 0
+
+    _line = u"网页=%s 建议=%s 剧集=%s 综合=%s" % (
+        _one("web"), _one("suggest"), _one("tab_series"), _one("tab"))
+    _n = _np()
+    if _n is not None:
+        # 去标点后关键词拿到多少条候选：0 说明不是标点问题，>0 但没出卡说明卡在别处
+        _line += u" 去标点=%d条" % _n
+    return _line
+
+
+def _hg_diag_detail(kw, extra=u""):
+    snap = _hg_probe_snapshot()
+    lines = [
+        u"红果短剧 搜索诊断",
+        u"版本 " + _HG_BUILD,
+        u"关键词 " + _text(kw),
+        u"时间 " + time.strftime(u"%Y-%m-%d %H:%M:%S"),
+        u"摘要 " + _hg_diag_summary(),
+    ]
+    if extra:
+        lines.append(u"备注 " + _text(extra))
+    lines.append(u"")
+    for tag, label in _HG_DIAG_CHANNELS:
+        d = snap.get(tag) or {}
+        if not d:
+            lines.append(label + u"：未执行")
             continue
-        it = _item(x)
-        sid = _text(it.get("vod_id"))
-        if sid.isdigit():
-            out.append((sid, _text(it.get("vod_name"))))
-    return out
+        lines.append(label + u"：" + _hg_probe_line(d))
+        if d.get("url"):
+            lines.append(u"  " + _text(d.get("url"))[:170])
+        if d.get("note"):
+            lines.append(u"  " + _text(d.get("note"))[:120])
+    _np = snap.get("np") or {}
+    if _np:
+        lines.append(u"去标点关键词「%s」：候选 %s 条" % (
+            _text(_np.get("q"))[:24], _np.get("n") if _np.get("n") is not None else 0))
+    _kp = snap.get("kp") or {}
+    if _kp:
+        lines.append(u"带标点原词「%s」：新增候选 %s 条" % (
+            _text(_kp.get("q"))[:24], _kp.get("n") if _kp.get("n") is not None else 0))
+    _cd = snap.get("cands") or {}
+    lines.append(u"候选合计：%s 条（%s）" % (
+        _cd.get("n", 0),
+        (u"%.1fs" % (float(_cd.get("ms") or 0) / 1000.0)) if _cd.get("ms") is not None else u"—"))
+    lines.append(u"")
+    lines.append(u"提示：这张卡只在所有通道 0 条时出现。")
+    lines.append(u"网页=444 说明签名被拒；网页=403 说明 IP 被限流；")
+    lines.append(u"网页=0/0条 且「异常」说明手机没网或域名解析不了。")
+    return u"\n".join(lines)
+
+
+_HG_DIAG_NAME = "hg_diag.json"      # 诊断明细落盘，点开卡片时即使进程重启也能看
+_HG_DIAG_MEM = {}
+
+
+def _hg_diag_store(detail):
+    tok = hashlib.md5((detail + str(time.time())).encode("utf-8")).hexdigest()[:10]
+    _HG_DIAG_MEM[tok] = detail
+    try:
+        path = os.path.join(_hg_cache_dir(), _HG_DIAG_NAME)
+        data = {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        data[tok] = {"t": time.time(), "d": detail}
+        if len(data) > 20:
+            items = sorted(data.items(), key=lambda kv: (kv[1] or {}).get("t", 0), reverse=True)[:20]
+            data = dict(items)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception:
+        pass
+    return tok
+
+
+def _hg_diag_lookup(tok):
+    tok = _text(tok)
+    if tok in _HG_DIAG_MEM:
+        return _HG_DIAG_MEM[tok]
+    try:
+        with open(os.path.join(_hg_cache_dir(), _HG_DIAG_NAME), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            hit = data.get(tok) or {}
+            if isinstance(hit, dict) and hit.get("d"):
+                _HG_DIAG_MEM[tok] = hit["d"]
+                return hit["d"]
+    except Exception:
+        pass
+    return u""
+
+
+def _hg_diag_card(kw, extra=u""):
+    """全部通道 0 条时的那张卡：名字带版本串和每路码数，点开看逐路明细。"""
+    detail = _hg_diag_detail(kw, extra)
+    tok = _hg_diag_store(detail)
+    name = (u"诊断 " + _HG_BUILD + u" " + _hg_diag_summary())[:78]
+    return {
+        "vod_id": u"hgdiag://" + tok,
+        "vod_name": name,
+        "vod_pic": u"",
+        "vod_remarks": u"0 条 · 点开看明细",
+        "vod_content": detail[:400],
+    }
+
+
+def _hg_diag_detail_vod(sid):
+    """detailContent 吃 hgdiag://<tok>[?d=<urlencode 明细>] → 一屏文本，不进季聚合、不取流。"""
+    sid = _text(sid)
+    tok, _, tail = sid[len("hgdiag://"):].partition(u"?")
+    detail = u""
+    try:
+        q = parse_qs(tail or u"")
+        detail = unquote((q.get("d") or [u""])[0])
+    except Exception:
+        detail = u""
+    if not detail:
+        detail = _hg_diag_lookup(tok)
+    if not detail:
+        detail = (u"诊断明细已过期（壳重启且超过 20 条）。\n"
+                  u"重新搜一次同一个词，会生成新的一张卡。\n"
+                  u"版本 " + _HG_BUILD)
+    name = u"诊断 " + _HG_BUILD
+    for line in detail.split(u"\n"):
+        if line.startswith(u"摘要 "):
+            name = (u"诊断 " + _HG_BUILD + u" " + line[3:])[:78]
+            break
+    return {"list": [{
+        "vod_id": sid,
+        "vod_name": name,
+        "vod_pic": u"",
+        "vod_remarks": u"诊断",
+        "vod_content": detail,
+        "vod_play_from": u"",
+        "vod_play_url": u"",
+    }]}
+
+
+def _hg_selftest_card():
+    """搜索「版本」这类词用的固定卡：一个请求都不发，只证明壳走到了我们的搜索入口。"""
+    detail = u"\n".join([
+        u"红果短剧 搜索自检",
+        u"版本 " + _HG_BUILD,
+        u"时间 " + time.strftime(u"%Y-%m-%d %H:%M:%S"),
+        u"",
+        u"这张卡不需要联网。",
+        u"· 搜「版本」能看到它，说明壳确实调到了本脚本的搜索接口；",
+        u"· 搜「版本」都看不到，说明壳没走到这里（配置没开搜索 / 跑的还是旧文件）。",
+        u"· 想看网络状态就搜正式剧名（如「万妖」），出诊断卡时按卡名截图。",
+    ])
+    tok = _hg_diag_store(detail)
+    return {
+        "vod_id": u"hgdiag://" + tok,
+        "vod_name": u"自检 " + _HG_BUILD,
+        "vod_pic": u"",
+        "vod_remarks": u"无需联网",
+        "vod_content": detail,
+    }
+
+
+def _hg_http_once(url, headers=None, timeout=8):
+    """单次 GET → (状态码, 文本)。不走 _hg_http_text_get 的二次兜底，便于按码分支。"""
+    h = dict(headers or {})
+    try:
+        r = requests.get(url, headers=h, timeout=timeout)
+        return r.status_code, (r.text or u"")
+    except Exception:
+        pass
+    try:
+        import urllib.request as _ur
+        import urllib.error as _ue
+        req = _ur.Request(url, headers=h)
+        try:
+            with _ur.urlopen(req, timeout=timeout) as resp:
+                return getattr(resp, "status", 200) or 200, resp.read().decode("utf-8", "replace") or u""
+        except _ue.HTTPError as he:
+            return int(getattr(he, "code", 0) or 0), u""
+    except Exception:
+        pass
+    return 0, u""
+
+
+def _hg_http_text_get(url, headers=None, timeout=8):
+    """GET 原始文本：接口偶尔回「HTML + _ROUTER_DATA」而不是纯 JSON，得留着原文再解析。"""
+    h = dict(headers or {})
+    try:
+        r = requests.get(url, headers=h, timeout=timeout)
+        if r.status_code == 200:
+            return r.text or u""
+    except Exception:
+        pass
+    try:
+        import urllib.request as _ur
+        req = _ur.Request(url, headers=h)
+        with _ur.urlopen(req, timeout=timeout) as resp:
+            return resp.read().decode("utf-8", "replace") or u""
+    except Exception:
+        return u""
+
+
+def _hg_site_search(kw, page=1, timeout=6, deadline=None):
+    """官网网页搜索（主路）：→ ([(sid, 剧名)], {"totalPages": n, "hasMore": bool})。
+
+    必须带 a_bogus（见上面抓包结论）；签名内置多枚，逐枚试。
+    2026-12-12 实测：这个接口单发成功率只有 50% 上下（403 search_rejected / 502 / 503 随机出），
+    同一枚签名、同一 IP、同一条 query 连发 10 次能成功 5 次，换 UA / Referer / cookie 都不改善。
+    所以「一次不成就收工」必然表现为「刚才还能搜到，现在又搜不到了」：
+    改成在预算内一直重试（403/429/5xx 都算限流、退避再来），最多 8 轮，
+    失败时通过 _HG_WEB_STATE 标记「未完成」，上层据此判定「不是没有这部剧」，不写缓存、走兜底。
+    """
+    kw = _hg_norm_kw(kw)
+    if not kw:
+        return [], {}
+    try:
+        page = max(1, int(page or 1))
+    except (TypeError, ValueError):
+        page = 1
+    _t0 = time.time()
+    try:
+        _hard = min(_t0 + 2.6, float(deadline) if deadline else _t0 + 2.6)
+    except (TypeError, ValueError):
+        _hard = _t0 + 2.6
+    _tries = 0
+    _codes = []
+    _state = {"ok": False, "code": 0, "tries": 0, "kw": kw}
+    try:
+        _set_web_state(_state)
+    except Exception:
+        pass
+    while True:
+        _tries += 1
+        _transport = False        # 传输层就失败（没 DNS/没网）→ 换签名也没用，直接收工
+        _retry = False            # 限流：签名是好的，退避再来
+        for sig in _HG_SITE_SIGS:
+            pairs = [("aid", "8662"), ("query", kw)]
+            if page > 1:
+                pairs.append(("page", str(page)))
+            pairs.append(("a_bogus", sig))
+            url = _HG_SEARCH_API + "?" + urlencode(pairs, quote_via=quote)
+            headers = {
+                "User-Agent": _HG_SITE_SIG_UA,
+                "Accept": "application/json, text/plain, */*",
+                "Accept-Encoding": "identity",
+                "Referer": SITE + "/search/" + quote(kw, safe=u""),
+                "X-Xs-From-Web": "1",
+            }
+            _t1 = time.time()
+            try:
+                # 串行打网页接口：多路并发同时打同域名更容易被判成爬虫（实测突发 8 发全 403）
+                with _HG_WEB_LOCK:
+                    code, text = _hg_http_once(url, headers, timeout)
+            except Exception:
+                code, text = 0, u""
+            _ms = int((time.time() - _t1) * 1000)
+            _mask = url.split("a_bogus=")[0] + "a_bogus=***"
+            _codes.append(code)
+            _hg_probe("web", code=code, bytes=len(text or u""), ms=_ms, url=_mask,
+                      n=0, hits=0, tries=_tries)
+            if code == 200 and text.strip():
+                try:
+                    j = json.loads(text)
+                except Exception:
+                    j = _hg_router_json(text)
+                if not isinstance(j, dict):
+                    continue
+                rows = _hg_find_list(j, "searchList")
+                out, seen = [], set()
+                for x in rows:
+                    got = _hg_row_series(x)
+                    if not got or got[0] in seen:
+                        continue
+                    seen.add(got[0])
+                    out.append((got[0], got[1]))
+                try:
+                    tp = int(j.get("totalPages") or 0)
+                except (TypeError, ValueError):
+                    tp = 0
+                meta = {"totalPages": tp, "hasMore": bool(j.get("hasMore")) and bool(out)}
+                _hg_probe("web", code=code, bytes=len(text or u""), ms=_ms, url=_mask,
+                          n=len(out), hits=len(rows), tries=_tries,
+                          note=u"totalPages=%s hasMore=%s 第%d发" % (tp, meta["hasMore"], _tries))
+                _diag(u"[搜索] 网页接口 kw=%s p%d 码=%s 行=%d totalPages=%s 第%d发"
+                      % (kw, page, code, len(out), tp, _tries))
+                _state.update({"ok": True, "code": 200, "tries": _tries})
+                try:
+                    _set_web_state(_state)
+                except Exception:
+                    pass
+                return out, meta
+            _hg_probe("web", code=code, bytes=len(text or u""), ms=_ms, url=_mask,
+                      n=0, hits=0, tries=_tries,
+                      note=(u"444=签名被拒" if code == 444 else
+                            u"403=IP 限流" if code == 403 else
+                            u"502/503=源站抖动" if code in (502, 503) else
+                            u"0=无网络/解析失败" if code == 0 else u""))
+            _diag(u"[搜索] 网页接口 kw=%s p%d 码=%s sig#%d 第%d发"
+                  % (kw, page, code, _HG_SITE_SIGS.index(sig) + 1, _tries))
+            if code == 0:
+                _transport = True
+                break
+            if code in (200, 403, 429, 500, 502, 503):
+                _retry = True
+                break              # 签名是好的，纯限流/抖动：退避后再来一轮
+            # 444 / 404：这枚签名废了，继续试下一枚
+        if _transport:
+            break
+        _left = _hard - time.time()
+        if _left <= 0.25 or _tries >= 8:
+            break
+        # 退避：0.15~0.5 秒随机抖动（403 是瞬时的，隔太久反而白等）
+        try:
+            time.sleep(min(0.15 + 0.35 * random.random(), _left))
+        except Exception:
+            break
+    _state.update({"ok": False, "code": (_codes[-1] if _codes else 0), "tries": _tries})
+    try:
+        _set_web_state(_state)
+    except Exception:
+        pass
+    return [], {}
+
+
+def _hg_web_search(kw, deadline=None):
+    """网页主路统一入口（带截止时间）：_round 里用它，免得两三个关键词把预算吃光。"""
+    try:
+        return _hg_site_search(kw, page=1, timeout=6, deadline=deadline)[0] or []
+    except Exception:
+        return []
+
+
+def _hg_site_search_rows(kw, timeout=8, page=1):
+    """兼容旧调用：只要 [(sid, 剧名)]。"""
+    try:
+        return _hg_site_search(kw, page=page, timeout=timeout)[0]
+    except Exception:
+        return []
 
 
 def _hg_norm_name(name):
-    """剧名归一（只给搜索分组用）：去空白、去标点，剩下纯文字。"""
-    return re.sub(u"[\\s\u00a0：:·\\-—_、,，.。!！?？()（）\\[\\]【】\u2018\u2019\u201c\u201d\"]+",
-                  u"", _text(name))
+    """剧名归一（只给搜索分组用）：繁转简 → 去空白、去标点，剩下纯文字。"""
+    return re.sub(u"[\\s\u00a0：:·\\-—_、,，.。!！?？()（）\\[\\]【】《》「」\u2018\u2019\u201c\u201d\"]+",
+                  u"", _hg_trad_to_simp(name))
 
 
 def _hg_search_has_data(d):
@@ -7039,8 +8127,13 @@ def _hg_search_has_data(d):
                 or _hg_valid_vids(d.get("vid_list")))
 
 
-def _hg_search_cands(kw):
-    """关键词 → [(series_id, 剧名)]：多路上游依次尝试，去重保序。"""
+def _hg_search_cands(kw, deadline=None, kw_raw=None):
+    """关键词 → [(series_id, 剧名)]：多路上游并发取，去重保序。
+
+    建议接口一次只回 10 条，搜「万妖图录传」这种 17 季的长剧，10 条全是各季别名、
+    正主被挤掉（正主只在 tab 接口里）；所以两路必须一起并，不能「建议有货就收工」。
+    两路都拿不到像样的（相似度 < _HG_SIM_OK）再逐级截断关键词重试。
+    """
     out, seen = [], set()
 
     def _push(sid, name):
@@ -7050,35 +8143,144 @@ def _hg_search_cands(kw):
         seen.add(sid)
         out.append((sid, _text(name)))
 
+    def _safe(fn, k):
+        try:
+            return fn(k) or []
+        except Exception:
+            return []
+
+    def _safe_tag(tag, fn, k):
+        """_safe + 探针：这一路拿了几条、花了多久、抛了什么，全记下来。"""
+        _t = time.time()
+        try:
+            got = fn(k) or []
+        except Exception as e:
+            _hg_probe(tag, n=0, ms=int((time.time() - _t) * 1000),
+                      err=type(e).__name__ + ":" + str(e)[:40])
+            return []
+        _hg_probe(tag, n=len(got), ms=int((time.time() - _t) * 1000), err=u"")
+        return got
+
+    def _round(kws):
+        """一轮：网页接口（主路）+ 建议 + 剧集tab + tab 并发打，按序合并。
+
+        网页 /api/search/result 一次回 10 条、按站点相关度排序（和「海阔规则」同一份数据），
+        先并它；App 的 suggest / tab 仍并发跑着，谁有货并谁的，一路挂了不影响别路。
+        """
+        if not kws:
+            return
+        try:
+            _stop = float(deadline) if deadline else (time.time() + 6.0)
+        except (TypeError, ValueError):
+            _stop = time.time() + 6.0
+        ex = None
+        _web_fn = lambda k: _hg_web_search(k, deadline=_stop)     # 网页通道受同一截止时间约束
+        try:
+            ex = concurrent.futures.ThreadPoolExecutor(max_workers=min(10, len(kws) * 4))
+            fs = {}
+            for k in kws:
+                fs[("w", k)] = ex.submit(_safe_tag, "web", _web_fn, k)
+                fs[("s", k)] = ex.submit(_safe_tag, "suggest", _hg_suggest_series, k)
+                fs[("x", k)] = ex.submit(_safe_tag, "tab_series", _hg_tab_series, k)
+                fs[("t", k)] = ex.submit(_safe_tag, "tab", _hg_tab_search, k)
+            for tag in ("w", "s", "x", "t"):
+                for k in kws:
+                    try:
+                        # 只等到总预算那一点，慢通道不许把整次搜索拖到壳超时
+                        _got = fs[(tag, k)].result(timeout=max(0.3, _stop - time.time())) or []
+                    except Exception:
+                        _got = []
+                    _diag(u"[搜索] 通道 %s「%s」→ %d 条" % (tag, k, len(_got)))
+                    for a, b in _got:
+                        if tag == "s":
+                            _push(b, a)
+                        else:
+                            _push(a, b)
+        except Exception:
+            pass
+        finally:
+            try:
+                if ex is not None:
+                    # 不 join：慢通道丢在后台自己收尾，别让整次搜索被它拖到壳超时
+                    ex.shutdown(wait=False)
+            except Exception:
+                pass
+
+    _t0 = time.time()
     base = _hg_search_base(kw)
-    kws = [k for k in (kw, base) if k]
-    # ① App 搜索建议（主路，机房 IP 也能通，一次回剧名 + series_id）
-    for k in kws:
+    kws = []
+    for k in (kw, base):          # 去重：kw 和 base 常常是同一个词，别打两遍
+        if k and k not in kws:
+            kws.append(k)
+    _round(kws)
+    # 去标点这一轮到底拿到多少条候选：诊断卡用，0 条就说明不是标点的问题
+    _hg_probe("np", n=len(out), q=kw)
+    # 用户原话带标点时，原词再打一遍（原词优先、去标点兜底的反面：主路已是去标点版，
+    # 带标点版作为补充候选，只要它多捞到 id 就并进来，不多花超过一轮的时间）
+    _kw_raw = _text(kw_raw)
+    if _kw_raw and _kw_raw != kw and not (deadline and time.time() > float(deadline)):
+        _b0 = len(out)
+        _extra = []
+        for k in (_kw_raw, _hg_search_base(_kw_raw)):
+            k = _text(k)
+            if k and k not in kws and k not in _extra:
+                _extra.append(k)
+        if _extra:
+            _round(_extra[:2])
+        _hg_probe("kp", n=len(out) - _b0, q=_kw_raw)
+    _late = (lambda: bool(deadline) and time.time() > float(deadline))
+    # ③ 一个像样的都没有（打错字/多了副标题）→ 逐级截断关键词再试，最多花 6 秒
+    if not _late() and _hg_best_sim(kw, [n for _s, n in out]) < _HG_SIM_OK:
+        for k in [x for x in _hg_kw_variants(kw)[1:] if x not in kws][:4]:
+            if time.time() > _t0 + 4.0 or _late():
+                break
+            _round([k])
+            if _hg_best_sim(kw, [n for _s, n in out]) >= 0.55:
+                break
+    _hg_probe("cands", n=len(out), ms=int((time.time() - _t0) * 1000))
+    if not _late() and len([1 for _s, n in out if n]) < 2 and re.search(u"[\u4e00-\u9fff]", kw):
+        # ③.5 主路稀薄（且是真中文搜词）：按规则补漫画 / 有声两个 fq 类目（带签名通道）。
+        # 纯 ASCII 乱码不补，免得白打两趟又冒出一张噪声卡。
         try:
-            for name, sid in (_hg_suggest_series(k) or []):
+            for sid, name in (_hg_tab_search_fq_all(kw) or []):
                 _push(sid, name)
         except Exception:
             pass
-    if len(out) >= 6:
-        return out[:12]
-    # ② App 搜索 tab（建议接口结果太少时才补：它常漏季/衍生）
-    for k in kws:
+    if out or _late():
+        return out
+    # ③.9 网页主路这轮没拿到（403/502/503 限流占一半）：它是唯一带 totalCount 的全量源，
+    #      再给一次机会。这次仍失败就只标「未完成」，交给上层出诊断卡，不当成「没有这部剧」。
+    _web_retried = False
+    if _hg_web_failed():
+        _web_retried = True
         try:
-            for sid, name in (_hg_tab_search(k) or []):
-                _push(sid, name)
+            _dl = time.time() + 2.0
+            if not _late():
+                for sid, name in (_hg_site_search(kw, deadline=_dl)[0] or []):
+                    _push(sid, name)
         except Exception:
             pass
-    if out:
-        return out[:12]
-    # ③ 官网 /api/search/result
+        _hg_probe("web2", n=len(out), q=kw)
+    if out or _late():
+        return out
+    # ④ 海阔规则同款 web 搜索接口（Googlebot UA + 站点 Referer，三 fq 类目，_ROUTER_DATA 解析）
     try:
-        for sid, name in (_hg_site_search_rows(kw) or []):
+        for sid, name in (_hg_web_tab_search_all(kw) or []):
             _push(sid, name)
     except Exception:
         pass
-    if out:
+    if out or _late():
         return out
-    # ④ 扫官方分类页按标题命中
+    # ⑤ 官网 /api/search/result（③.9 已经重试过的就不再打第三遍，省预算）
+    if not _web_retried:
+        try:
+            for sid, name in (_hg_site_search_rows(kw) or []):
+                _push(sid, name)
+        except Exception:
+            pass
+    if out or _late():
+        return out
+    # ⑥ 扫官方分类页按标题命中
     try:
         for it in ((_hg_search_scan(kw) or {}).get("list") or []):
             _push(it.get("vod_id"), it.get("vod_name"))
@@ -7117,30 +8319,67 @@ def _hg_search_info(sid):
     return vd
 
 
-def _hg_search_cards(kw):
-    """关键词 → 卡片列表（同一部剧只出一张卡，多季合并）。"""
+def _hg_card_vids(d):
+    """卡片里取「这一季有没有集」：vid_list 是 id 串，目录接口的 video_list 是 [{vid:...}]，两种都认。"""
+    d = d if isinstance(d, Mapping) else {}
+    vids = _hg_valid_vids(d.get("vid_list"))
+    if vids:
+        return vids
+    raw = d.get("video_list")
+    if isinstance(raw, (list, tuple)):
+        return _hg_valid_vids([(x or {}).get("vid") if isinstance(x, Mapping) else x for x in raw])
+    return []
+
+
+def _hg_search_cards(kw, cands=None, budget=None, kw_raw=None):
+    """关键词 → 卡片列表（同一部剧只出一张卡，多季合并）。
+
+    cands 为空时自己走多路取候选；分页时由 _hg_search_do 把网页接口第 N 页的行直接喂进来。
+    """
     kw = _hg_norm_kw(kw)
     if not kw:
         return []
     want = _hg_season_no(kw)
-    cands = _hg_search_cands(kw)
+    try:
+        _b = float(budget or _HG_SEARCH_BUDGET)
+    except (TypeError, ValueError):
+        _b = _HG_SEARCH_BUDGET
+    _t_all = time.time()
+    _hard = _t_all + max(1.5, _b - 1.0)      # 卡片阶段必须在这个点前收工
+    if not cands:
+        cands = _hg_search_cands(kw, deadline=_t_all + max(1.0, _b * 0.55), kw_raw=kw_raw)
     if not cands:
         return []
-    deadline = time.time() + 14.0
+    # 剧集 tab 一次回 30 条，候选会涨到 40+；逐条拉详情会把搜索拖到 5 秒以上。
+    # 拉详情前先按「像不像」收敛：始终保留前 8 条（建议接口的高相关别名），
+    # 其余按相似度排序，超过 24 条的尾巴直接丢掉（分季聚合靠的仍是同组季，丢的都是噪声）。
+    if len(cands) > 24:
+        _head = cands[:8]
+        _rest = sorted(cands[8:], key=lambda t: -_hg_best_sim(kw, [t[1]]))
+        cands = _head + _rest[:16]
+    deadline = _hard
     infos = []
+    _ex = None
     try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(cands))) as ex:
-            fs = [ex.submit(_hg_search_info, sid) for sid, _nm in cands]
-            for (sid, nm), f in zip(cands, fs):
-                try:
-                    d = f.result(timeout=max(0.5, deadline - time.time()))
-                except Exception:
-                    d = {}
-                if not isinstance(d, dict) or not d:
-                    d = {"series_id": sid, "series_title": nm}
-                infos.append((sid, nm, d))
+        _ex = concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(cands)))
+        fs = [_ex.submit(_hg_search_info, sid) for sid, _nm in cands]
+        for (sid, nm), f in zip(cands, fs):
+            try:
+                d = f.result(timeout=max(0.05, deadline - time.time()))
+            except Exception:
+                d = {}
+            if not isinstance(d, dict) or not d:
+                d = {"series_id": sid, "series_title": nm}
+            infos.append((sid, nm, d))
     except Exception:
-        infos = [(sid, nm, {"series_id": sid, "series_title": nm}) for sid, nm in cands]
+        if not infos:
+            infos = [(sid, nm, {"series_id": sid, "series_title": nm}) for sid, nm in cands]
+    finally:
+        try:
+            if _ex is not None:
+                _ex.shutdown(wait=False)   # 拉不完的详情丢后台，先出卡
+        except Exception:
+            pass
 
     groups = []   # [{"gid": 组号, "norm": 去标点基名, "members": [(sid, name, base, sd)]}]
     for sid, nm, d in infos:
@@ -7166,14 +8405,36 @@ def _hg_search_cards(kw):
         target["members"].append((sid, name, base, d))
 
     cards = []
+    _used_names = set()
+    # 注意：循环里 base 会被每组代表季的基名覆盖，这里必须用搜索词自己的基名
+    _base_norm = _hg_norm_name(_hg_search_base(kw) or kw)
+
+    def _exact_member(members):
+        """组里名字不带季号、且去季号后正好等于搜索词的那一条（正剧线）。
+
+        「万妖图录传」既有 60 集正剧，也有一整条「万妖图录传第N季」的分季线；
+        卡片名必须落在正剧上，否则正剧名被分季线的副标题（「之云州异客」）抢走。
+        """
+        for m in members:
+            _nm = _text(m[1]).replace(u" ", u"").replace(u"\u3000", u"")
+            if _hg_season_no(_nm):
+                continue
+            if (_hg_norm_name(_hg_base_name(_nm) or _nm) or _nm) == _base_norm:
+                return m
+        return None
+
     for g in groups:
         members = g["members"]
+        _cn_base = u""    # 每张卡重算：上一轮的基名不能漏到这一轮（会把无关卡的相似度抬成 1.0）
         rep = None
         if want:
             for m in members:
                 if int(_hg_season_no_sd(m[3]) or _hg_season_no(m[1]) or 0) == want:
                     rep = m
                     break
+        _ex = _exact_member(members)
+        if rep is None:
+            rep = _ex
         if rep is None:
             # 搜索词没点名某一季时，卡片要落在最新一季（且这一季真有集，未上线的跳过）：
             # 以前取最小季号，搜「仙眼」卡片写「第一季 · 全127集」，看着像只有第一季。
@@ -7198,27 +8459,97 @@ def _hg_search_cards(kw):
                         best = (no, m)
             rep = best[1] if best else members[0]
         sid, name, base, d = rep
-        multi = len(members) > 1
-        cnt = len(_hg_valid_vids(d.get("vid_list")))
-        if not cnt:
+        # 季数 = 组里「真有集」的季数，不是最大季号：
+        # 站点把没上线的季也算进组（万妖图录传第十六季、全球终考第四季的详情是空的），
+        # 以前取 max 就会写成「全17季」，用户点进去只有 16 条线路——季数显示对不上。
+        _nos, _pub = [], []
+        for m in members:
+            _n = int(_hg_season_no_sd(m[3]) or _hg_season_no(m[1]) or 0)
+            if _n <= 0:
+                continue
+            if _n not in _nos:
+                _nos.append(_n)
+            _d = m[3] or {}
             try:
-                cnt = int(d.get("episode_cnt") or 0)
+                _ec = int(_d.get("episode_cnt") or _d.get("episode_total") or 0)
             except (TypeError, ValueError):
-                cnt = 0
+                _ec = 0
+            if _hg_card_vids(_d) or _ec or str(m[0]) == str(sid):
+                if _n not in _pub:
+                    _pub.append(_n)
+        try:
+            cnt = int(d.get("episode_cnt") or d.get("episode_total") or 0)
+        except (TypeError, ValueError):
+            cnt = 0
+        if not cnt:
+            cnt = len(_hg_card_vids(d))
         no = int(_hg_season_no_sd(d) or _hg_season_no(name) or 0)
+        if no and no not in _pub:
+            _pub.append(no)      # 代表季一定拿得到集，算一季
+        n_seasons = len(_pub) if _pub else (max(_nos) if _nos else 1)
+        _complete = bool(_pub) and sorted(_pub) == list(range(1, n_seasons + 1))
+        multi = len(members) > 1 or n_seasons > 1
         if multi and no:
             remarks = (u"第%s季 · 全%d集" % (_hg_cn(no), cnt)) if cnt else (u"第%s季 · 多季" % _hg_cn(no))
         elif cnt:
             remarks = u"全%d集" % cnt
         else:
             remarks = u""
+        if multi:
+            # 卡名 = 正剧名 + 「全N季」：正剧线优先用它的本名，
+            # 没有正剧线才退到组内公共基名（「万妖图录传第N季」→「万妖图录传」）。
+            _cn_base = (_hg_base_name(_text(_ex[1])) if _ex else u"") or \
+                _hg_common_name([m[1] for m in members], u"") or base
+            if n_seasons > 1:
+                card_name = _cn_base + (u" 全%d季" % n_seasons if _complete
+                                        else u" 共%d季" % n_seasons)
+            else:
+                card_name = _cn_base
+        else:
+            card_name = name or base
+        if card_name in _used_names:
+            # 不同组的同名剧（站点常把同一部拆成两条线），用集数区分，别出两张一模一样的卡
+            _tail = (u"全%d集" % cnt) if cnt else u""
+            card_name = (base + (u"（%s）" % _tail if _tail else u"")) if base else card_name
+            if card_name in _used_names and _tail:
+                card_name = card_name + u"（%s）" % _tail
+        _used_names.add(card_name)
         cards.append({
             "vod_id": _text(sid),
-            "vod_name": base if multi else (name or base),
+            "vod_name": card_name,
             "vod_pic": _text(d.get("series_cover") or u""),
             "vod_remarks": remarks,
             "vod_content": _text(d.get("series_intro") or u""),
+            "_want": 0 if (want and no == want) else 1,
+            "_main": 0 if _ex else 1,
+            "_seasons": n_seasons,
+            "_eps": cnt,
+            # 卡名带「全8季」后缀会拉低跟关键词的相似度，拿基名再算一次取高的那个，
+            # 否则同名的「《…》全1集」这种单片反而排到正剧前面
+            "_sim": max(_hg_sim(kw, card_name), _hg_sim(kw, _cn_base or base or card_name)),
         })
+    # 最像的排第一：截断重试会把「万妖图录」这类邻居也带回来，别让邻居压住正主；
+    # 搜索词点名了某一季（「仙眼第七季」）时，那一季的卡排最前。
+    try:
+        # 相似度先按 0.05 分档排、再比「点名的季 / 有正剧线 / 季数」：
+        # 以前季数排在相似度前面，搜「谁说纨绔不能当状元」时 9 季的「少年郎不能当状元」
+        # 会压住 8 季的正主，用户一眼看过去就是「搜不到」。
+        cards.sort(key=lambda c: (-int(round(c.get("_sim", 0.0) * 20)), c.get("_want", 1),
+                                  0 if (c.get("_eps", 0) or 0) >= 2 else 1,
+                                  c.get("_main", 1), -c.get("_seasons", 1),
+                                  -c.get("_sim", 0.0)))
+        # 只留下跟关键词像的：站点模糊搜索会塞「根本没有这种副本」这种无关卡，
+        # 但只要还有一张像样的就够；全都不像（泛词）就原样保留
+        _kept = [c for c in cards if c.get("_sim", 0.0) >= 0.45]
+        cards = _kept or cards
+    except Exception:
+        pass
+    for c in cards:
+        c.pop("_eps", None)
+        c.pop("_want", None)
+        c.pop("_main", None)
+        c.pop("_seasons", None)
+        c.pop("_sim", None)
     return cards
 
 
@@ -7244,13 +8575,47 @@ def _hg_search_cache_load():
         return {}
 
 
+def _hg_cacheable_cards(cards):
+    """能不能进缓存：空列表、诊断卡、「没有数字 id」的卡一律不进。
+
+    以前只要 cards 非空就落盘；诊断卡（vod_id=hgdiag://…）和聚合异常时拼出来的空壳卡
+    一旦进了缓存，同一个词在 15 分钟内就永远只能看到那张卡——「刚才还能搜，现在又搜不到」
+    有一部分就是这么来的。
+    """
+    real, junk = [], 0
+    for c in (cards or []):
+        if not isinstance(c, dict):
+            junk += 1
+            continue
+        sid = _text(c.get("vod_id"))
+        if not sid or sid.startswith(u"hgdiag://") or not sid.isdigit():
+            junk += 1
+            continue
+        real.append(c)
+    if junk or not real:
+        return []          # 混进一张假卡就整批不缓存，宁可不存也不存错
+    return real
+
+
 def _hg_search_cache_put(kw, cards):
+    """只在「真卡片」时写盘：空结果 / 诊断卡 / 非数字 id 全都不写。"""
     path = _hg_search_cache_path()
+    cards = _hg_cacheable_cards(cards)
     if not path or not cards:
         return
     try:
         d = _hg_search_cache_load()
-        d[_text(kw)] = {"v": _HG_SEARCH_SCHEMA, "ts": time.time(), "cards": cards}
+        # 顺手清掉旧版本/过期条目，别让它们把 key 占着
+        for k in list(d.keys()):
+            v = d.get(k) or {}
+            try:
+                fresh = time.time() - float((v or {}).get("ts") or 0) < _HG_SEARCH_CACHE_TTL
+            except Exception:
+                fresh = False
+            if not isinstance(v, dict) or v.get("v") != _HG_SEARCH_SCHEMA or not fresh:
+                d.pop(k, None)
+        d[_text(kw)] = {"v": _HG_SEARCH_SCHEMA, "ts": time.time(),
+                        "q": _text(kw), "cards": cards}
         if len(d) > 80:
             items = sorted(d.items(), key=lambda kv: (kv[1] or {}).get("ts", 0), reverse=True)[:80]
             d = dict(items)
@@ -7260,6 +8625,46 @@ def _hg_search_cache_put(kw, cards):
         os.replace(tmp, path)
     except Exception:
         pass
+
+
+def _hg_search_cache_drop(kw):
+    """把这个词的缓存条目删掉（搜索失败/拿到空时调用，避免空结果把词锁死）。"""
+    path = _hg_search_cache_path()
+    if not path:
+        return
+    try:
+        d = _hg_search_cache_load()
+        if _text(kw) in d:
+            d.pop(_text(kw), None)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False)
+            os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def _hg_search_cache_get(kw):
+    """读缓存：版本不对、过期、空 cards、含诊断卡，一律当未命中（返回 []）。"""
+    disk = _hg_search_cache_load().get(_text(kw)) or {}
+    if not isinstance(disk, dict):
+        return []
+    if disk.get("v") != _HG_SEARCH_SCHEMA:
+        return []          # 旧版本结构的条目直接作废，重新联网
+    try:
+        age = time.time() - float(disk.get("ts") or 0)
+    except (TypeError, ValueError):
+        return []
+    if age < 0 or age > _HG_SEARCH_CACHE_TTL:
+        return []          # 过期（30 分钟）
+    cards = [c for c in (disk.get("cards") or []) if isinstance(c, dict)]
+    if not cards:
+        return []          # 空结果绝不当成「这个词没剧」
+    if any(_text(c.get("vod_id")).startswith(u"hgdiag://") for c in cards):
+        return []          # 存进去的诊断卡也不认
+    if not [c for c in cards if _text(c.get("vod_id")).isdigit()]:
+        return []
+    return cards
 
 
 def _hg_search_do(key, page=1):
@@ -7272,28 +8677,27 @@ def _hg_search_do(key, page=1):
     kw = _hg_norm_kw(key)
     if not kw:
         return empty
+    _t_do = time.time()
+    _hg_probe_reset()
     cards = []
     with _HG_SEARCH_LOCK:
         hit = _HG_SEARCH_MEM.get(kw)
     if hit and time.time() - hit[0] < _HG_SEARCH_TTL:
         cards = hit[1]
     if not cards:
-        disk = _hg_search_cache_load().get(kw) or {}
-        if isinstance(disk, dict) and disk.get("v") == _HG_SEARCH_SCHEMA:
-            try:
-                fresh = time.time() - float(disk.get("ts") or 0) < _HG_SEARCH_TTL
-            except (TypeError, ValueError):
-                fresh = False
-            if fresh:
-                cards = [c for c in (disk.get("cards") or []) if isinstance(c, dict)]
-                if cards:
-                    with _HG_SEARCH_LOCK:
-                        _HG_SEARCH_MEM[kw] = (time.time(), cards)
+        # 磁盘缓存：版本不符/过期/空/diagnostic 卡一律当未命中（见 _hg_search_cache_get）
+        cards = _hg_search_cache_get(kw)
+        if cards:
+            with _HG_SEARCH_LOCK:
+                _HG_SEARCH_MEM[kw] = (time.time(), cards)
+    _note = u""
     if not cards:
         try:
-            cards = _hg_search_cards(kw) or []
-        except Exception:
+            cards = _hg_search_cards(kw, budget=_HG_SEARCH_BUDGET) or []
+        except Exception as e:
+            _note = u"卡片聚合异常 " + type(e).__name__ + u":" + str(e)[:40]
             cards = []
+        cards = [c for c in cards if isinstance(c, dict)]
         if cards:
             with _HG_SEARCH_LOCK:
                 _HG_SEARCH_MEM[kw] = (time.time(), cards)
@@ -7302,48 +8706,27 @@ def _hg_search_do(key, page=1):
                 _hg_prefetch([c.get("vod_id") for c in cards], 2)
             except Exception:
                 pass
-    if not cards:
-        # 新算空（接口偶发空包/限流）：回读本地旧缓存兜底，避免搜过的结果凭空消失
-        try:
-            _st = _hg_search_cache_load().get(kw) or {}
-            if isinstance(_st, dict):
-                cards = [c for c in (_st.get("cards") or []) if isinstance(c, dict)]
-        except Exception:
-            pass
-
-    if cards and len(cards) < 3:
-        # 只回一两条时，用更短前缀补搜并合并（长标题在红果库里常带副标题）
-        try:
-            _have = set(str(c.get("vod_id") or "") for c in cards)
-        except Exception:
-            _have = set()
-        for _sk in _hg_short_keys(kw):
-            try:
-                _more = _hg_search_cards(_sk) or []
-            except Exception:
-                _more = []
-            for c in _more:
-                if not isinstance(c, dict):
-                    continue
-                vid = str(c.get("vod_id") or "")
-                if vid and vid in _have:
-                    continue
-                if vid:
-                    _have.add(vid)
-                cards.append(c)
-                if len(cards) >= 15:
-                    break
-            if len(cards) >= 15:
-                break
-        if cards:
+        else:
+            # 这一轮什么都没拿到：把可能存在的旧条目踢掉，绝不把空结果留在缓存里
             with _HG_SEARCH_LOCK:
-                _HG_SEARCH_MEM[kw] = (time.time(), cards)
-            try:
-                _hg_prefetch([c.get("vod_id") for c in cards], 2)
-            except Exception:
-                pass
+                _HG_SEARCH_MEM.pop(kw, None)
+            _hg_search_cache_drop(kw)
     if not cards:
-        return empty
+        # 一路都没货：不再返回空数组（空数组在壳里就是「什么都没有」，截图也没得看），
+        # 改成一张诊断卡，卡名带版本串和每路的码/条数，点开是逐路明细。
+        _used = time.time() - _t_do
+        if _used > _HG_SEARCH_BUDGET:
+            _note = (_note + u"；" if _note else u"") + u"耗时 %.1fs 超预算" % _used
+        if _hg_web_failed():
+            _st = _hg_web_state()
+            _note = (_note + u"；" if _note else u"") + u"网页主路未完成(%s×%s)" % (
+                _st.get("code") or u"?", _st.get("tries") or 0)
+        try:
+            diag = _hg_diag_card(kw, _note)
+        except Exception:
+            diag = None
+        out = [diag] if (diag and page == 1) else []
+        return {"page": page, "pagecount": 1, "limit": len(out), "total": len(out), "list": out}
     # 建议接口没有分页：第 1 页给全部，往后给空（pagecount 恒 1，壳不会无限翻页）
     out = cards if page == 1 else []
     return {"page": page, "pagecount": 1, "limit": len(out), "total": len(cards), "list": out}
@@ -8526,7 +9909,9 @@ class Spider(_BaseSpider):
 
         关键词先归一（URL 编码/全角/加号/空白），再剥「第N季」按基名搜；
         同一部剧的多季按 series_group_id 并成一张卡，点进去详情里再按季拆线路。
-        多路兜底：suggest → 搜索 tab → /api/search/result → 扫分类页。
+        多路兜底：suggest → 搜索 tab（真人剧；稀薄时补漫画/有声 fq 类目）
+        → 海阔规则同款 web 搜索（Googlebot + 站点 Referer，_ROUTER_DATA 解析）
+        → /api/search/result → 扫分类页。关键词也支持直接丢整条 URL 进来。
         关键词为空直接返回空列表，一个请求都不发；建议接口没有分页，
         pagecount 恒为 1（第 1 页给全部，往后给空），壳不会无限翻页。
         """
@@ -8543,23 +9928,42 @@ class Spider(_BaseSpider):
             return _search_by_keywords(_AI_MANJU_KEYWORDS, page)
         if kw in ("漫剧", "动漫短剧"):
             return _search_by_keywords(_MANJU_KEYWORDS, page)
+        if kw in (u"版本", u"_版本", u"build", u"自检", u"调试"):
+            # 不联网的固定卡：能看到它 = 壳确实调到了本脚本的搜索入口
+            try:
+                one = [_hg_selftest_card()]
+            except Exception:
+                one = []
+            return {"page": page, "pagecount": 1, "limit": len(one),
+                    "total": len(one), "list": one if page == 1 else []}
         try:
             return _hg_search_do(kw, page)
         except Exception as err:
             _diag("搜索异常 kw=%s: %s" % (kw, err))
-            return {"page": page, "pagecount": 1, "limit": 0, "total": 0, "list": []}
+            try:
+                one = [_hg_diag_card(kw, u"搜索异常 " + type(err).__name__ + u":" + str(err)[:40])]
+            except Exception:
+                one = []
+            return {"page": page, "pagecount": 1, "limit": len(one),
+                    "total": len(one), "list": one if page == 1 else []}
 
 
     def detailContent(self, ids):
         sid = str(ids[0] if isinstance(ids, (list, tuple)) else ids)
+        if sid.startswith("hgdiag://"):
+            return _hg_diag_detail_vod(sid)
         sid = sid.replace("hg-series-v1:", "")
         s = {}
         seasons = []
         # 磁盘缓存（6 小时）：同一部剧二次进入零请求
         try:
             _c = _hg_disk_load().get(sid)
-            if isinstance(_c, dict) and _c.get("v") == 6 and _hg_cache_has_vids(_c.get("self")) and time.time() - float(_c.get("ts") or 0) < (
-                    12 * 3600 if len(_c.get("seasons") or []) > 1 else 24 * 3600):
+            # v7：缺季的明细也缓存（30 分钟），完整的照旧 12/24 小时。
+            # 以前缺季一律不缓存，万妖这种「第十六季空壳」永远命中不了，
+            # 每次点进去都重新发现十几秒，季数还随抖动忽多忽少。
+            _full = bool(isinstance(_c, dict) and _c.get("complete"))
+            _ttl_d = (12 * 3600 if len((_c or {}).get("seasons") or []) > 1 else 24 * 3600) if _full else 1800
+            if isinstance(_c, dict) and _c.get("v") == 7 and _hg_cache_has_vids(_c.get("self")) and time.time() - float(_c.get("ts") or 0) < _ttl_d:
                 seasons = [(int(x.get("no") or 0), x.get("sd") or {})
                            for x in (_c.get("seasons") or []) if isinstance(x, dict)]
                 for _no, _d in seasons:
@@ -8578,10 +9982,14 @@ class Spider(_BaseSpider):
             except Exception:
                 seasons = [(0, s)]
             try:
-                if not _hg_nums_ok(seasons):
-                    raise HongguoPluginError(u"季未补齐，先不落详情缓存")
+                _ok_seasons = _hg_nums_ok(seasons)
+                if not [1 for _no, _d in seasons if _hg_card_vids(_d)]:
+                    raise HongguoPluginError(u"一季都没拿到集，不落详情缓存")
                 _all = _hg_disk_load()
-                _payload = {"v": 6, "ts": time.time(), "self": _hg_slim(s),
+                _payload = {"v": 7, "ts": time.time(), "complete": bool(_ok_seasons),
+                            "holes": [x for x in range(1, max([int(_no or 0) for _no, _d in seasons] or [1]) + 1)
+                                      if x not in set(int(_no or 0) for _no, _d in seasons)],
+                            "self": _hg_slim(s),
                             "seasons": [{"no": no, "sd": _hg_slim(d)} for no, d in seasons]}
                 _all[sid] = _payload
                 # 同组的其它季也各存一份，从搜索直接点别的季也能零请求命中
