@@ -5899,24 +5899,31 @@ def _hg_api_query(params, did, iid):
 
 
 def _hg_api_get_json(path, params, timeout=8):
-    """App 侧 JSON GET（带设备签名）；失败返回 {}。"""
-    try:
-        pair = _working_device_pair() or _rotate_stream_device()
-        did = _text((pair or {}).get("device_id"))
-        iid = _text((pair or {}).get("install_id"))
-        if not did or not iid:
-            return {}
-        query = _hg_api_query(params, did, iid)
-        headers = {"user-agent": _HG_DIRECTORY_UA, "accept": "application/json",
-                   "accept-encoding": "identity", "x-xs-from-web": "0", "sdk-version": "2"}
-        headers.update(_dm_sign_headers(query, b"", did, iid, 8662, 1611921764))
-        r = requests.get(_HG_DIRECTORY_HOST + path + "?" + query, headers=headers, timeout=timeout)
-        if r.status_code != 200:
-            return {}
-        j = json.loads(r.text)
-        return j if isinstance(j, dict) else {}
-    except Exception:
-        return {}
+    """App 侧 JSON GET（带设备签名）；失败自动换设备重试，仍失败返回 {}。
+
+    单台设备被限流时首包可能 200 但 body 为空，只发一次会让整站搜索偶发空白，
+    因此这里保留一次换设备重试。
+    """
+    for _try in (0, 1):
+        try:
+            pair = (_rotate_stream_device() if _try else None) or _working_device_pair() or _rotate_stream_device()
+            did = _text((pair or {}).get("device_id"))
+            iid = _text((pair or {}).get("install_id"))
+            if not did or not iid:
+                continue
+            query = _hg_api_query(params, did, iid)
+            headers = {"user-agent": _HG_DIRECTORY_UA, "accept": "application/json",
+                       "accept-encoding": "identity", "x-xs-from-web": "0", "sdk-version": "2"}
+            headers.update(_dm_sign_headers(query, b"", did, iid, 8662, 1611921764))
+            r = requests.get(_HG_DIRECTORY_HOST + path + "?" + query, headers=headers, timeout=timeout)
+            if r.status_code != 200 or not r.text:
+                continue
+            j = json.loads(r.text)
+            if isinstance(j, dict) and j:
+                return j
+        except Exception:
+            continue
+    return {}
 
 
 def _hg_suggest_series(keyword):
@@ -7295,6 +7302,15 @@ def _hg_search_do(key, page=1):
                 _hg_prefetch([c.get("vod_id") for c in cards], 2)
             except Exception:
                 pass
+    if not cards:
+        # 新算空（接口偶发空包/限流）：回读本地旧缓存兜底，避免搜过的结果凭空消失
+        try:
+            _st = _hg_search_cache_load().get(kw) or {}
+            if isinstance(_st, dict):
+                cards = [c for c in (_st.get("cards") or []) if isinstance(c, dict)]
+        except Exception:
+            pass
+
     if cards and len(cards) < 3:
         # 只回一两条时，用更短前缀补搜并合并（长标题在红果库里常带副标题）
         try:
