@@ -34,14 +34,15 @@
    "key": "hg",
    "name": "🍎红果",
    "type": 3,
-   "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/hg7.py?v=1409&k=hgL",
+   "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/hg7.py?v=1410&k=hgM",
    "searchable": 1,
    "quickSearch": 1,
    "filterable": 1,
    "changeable": 1,
    "timeout": 90,
    "ext": {
-    "dm": "list"
+    "dm": "list",
+    "dm_shift": 0
    }
   },
   {

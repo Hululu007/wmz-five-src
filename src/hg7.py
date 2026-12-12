@@ -8753,11 +8753,11 @@ _DM_WINDOW_MS = 30000       # 每个取数窗口（毫秒）
 _DM_MAX_WINDOWS = 20        # 最多取 20 个窗口（约 10 分钟，覆盖短剧整集）
 _DM_TTL = 1800              # 弹幕缓存有效期（秒，只用于取到内容的成功结果）
 _DM_FAIL_TTL = 45          # 取失败的结果只压 45 秒，绝不把一次失败锁死半小时
-_DM_MIN_GAP = 0.28         # 两次弹幕请求之间的最小间隔（秒），削峰防接口限流
+_DM_MIN_GAP = 0.12         # 两次弹幕请求之间的最小间隔（秒），削峰防接口限流
 _DM_PAGE_WORKERS = 3       # 每批并发的取数窗口数（1 集通常 5~6 窗，3 路约 1.5s 取完）
 _DM_RETRY_DELAY = 2.5      # 撞上限流后隔多久再补一次（后台补，不挡播放器）
 _DM_WAIT = 2.4             # 弹幕路由最多等取数多少秒：苹果端壳 2~3s 就超时放弃，不能久等
-_DM_WAIT_PARTIAL = 0.9     # 已经有部分弹幕时，最多再等这么久补齐
+_DM_WAIT_PARTIAL = 1.6     # 已经有部分弹幕时，最多再等这么久补齐
 _DM_FETCH_BUDGET = 9.0     # 单集取数总预算（秒），超了就用已取到的部分
 _DM_DISK_NAME = "hg_danmaku_cache.json"   # 弹幕缓存独立文件（与分季/搜索缓存互不影响）
 _DM_DISK_SCHEMA = 1
@@ -8765,6 +8765,7 @@ _DM_DISK_TTL = 21600       # 6 小时内重看同一集直接命中本地
 _DM_DISK_MAX = 240         # 最多留 240 集
 _DM_INFLIGHT: dict[str, float] = {}
 _DM_IN_PLAYER = "list"      # playerContent 里 danmaku 字段形态: list / url / off
+_DM_SHIFT = 0.0              # 弹幕时间轴偏移（秒），正数=把弹幕往后推；ext 传 dm_shift 可调
 _DM_PUSH_LOCAL = True       # 额外用壳的 127.0.0.1:9978/action 推一次（老壳兜底）
 _DM_SID_MAP: dict[str, str] = {}
 _DM_CACHE: dict[str, dict[str, Any]] = {}
@@ -9404,7 +9405,10 @@ def _dm_rows(items: list) -> list:
         text = str(row.get("text") or "").strip()
         if not text:
             continue
-        out.append({"time": round(ms / 10.0) / 100.0, "type": 1,
+        _t = round(ms / 10.0) / 100.0 + float(_DM_SHIFT or 0.0)
+        if _t < 0:
+            _t = 0.0
+        out.append({"time": _t, "type": 1,
                     "color": 16777215, "text": text})
     return out
 
@@ -9810,6 +9814,13 @@ class Spider(_BaseSpider):
             _dm = str((_ext or {}).get("dm") or "").strip().lower() if isinstance(_ext, dict) else ""
             if _dm in ("list", "url", "off"):
                 _DM_IN_PLAYER = _dm
+            try:
+                global _DM_SHIFT
+                _sh = (_ext if isinstance(_ext, dict) else {}).get("dm_shift")
+                if _sh is not None and str(_sh).strip() != "":
+                    _DM_SHIFT = float(_sh)
+            except Exception:
+                pass
         except Exception:
             pass
         # 每次源实例使用随机合法设备标识；不依赖用户私有配置。
