@@ -1134,7 +1134,7 @@ import json as _xjs
 _XMF_HOST = 'https://www.xmfyy.com'
 _XMFUA = ('Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36')
-_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·自建4K', '觅盘·夸克4K']
+_XMF_LINES = ['全网·蓝光4K【推荐】', '小酷·4K', '河豚·蓝光4K', '橘汁·VIP4K', '觅盘·夸克4K']
 _XV = {}
 
 
@@ -3140,12 +3140,14 @@ def _xmf_resolve(nm, ep, li):
         0: ('mn0', 'jz'),
         1: ('mn1', 'jz'),
         2: ('ht', 'jz', 'mn1'),
-        3: ('jz', 'hj', 'mn1'),
+        3: ('xfv', 'jz', 'hj', 'mn1'),
         4: ('sx',),
     }
     for src in chains.get(li, ('jz', 'hj', 'mn1')):
         try:
-            if src == 'mn0':
+            if src == 'xfv':
+                r = _xf_vip_play(nm, ep)
+            elif src == 'mn0':
                 r = _mino_play(nm, ep, 0, idx=0)
             elif src == 'mn1':
                 r = _mino_play(nm, ep, 1, idx=1)
@@ -3447,17 +3449,6 @@ def _xf_detail(vid):
             keep_f.append(f)
             keep_u.append(ul[i] if i < len(ul) else '')
         if keep_f:
-            # 橘汁新·VIP4K → 我们自己的橘汁4K（jz4k2 自建4K）：线名与选集整条换成我们的源。
-            # 聚合里那条 VIP4K 走的是它自己的新网关，画质/稳定性都不如我们直连的橘汁。
-            _nm = str(it.get('vod_name') or '').replace('|', ' ')
-            for _i, _f in enumerate(keep_f):
-                if 'VIP4K' in _f and _nm:
-                    keep_f[_i] = '橘汁·自建4K'
-                    _segs = [x for x in (keep_u[_i] or '').split('#') if x]
-                    keep_u[_i] = '#'.join(
-                        '%s$JZ4K|%s|%d'
-                        % ((x.split('$', 1)[0] if '$' in x else '第%d集' % (k + 1)), _nm, k + 1)
-                        for k, x in enumerate(_segs))
             it['vod_play_from'] = '$$$'.join(keep_f)
             it['vod_play_url'] = '$$$'.join(keep_u)
     except Exception:
@@ -3465,17 +3456,88 @@ def _xf_detail(vid):
     return r
 
 
-def _xf_play(flag, sid):
-    # 我们自己接的橘汁4K：JZ4K|剧名|集号，直接走 jz4k2 自建4K
-    if isinstance(sid, str) and sid.startswith('JZ4K|'):
-        try:
-            _, _nm, _ep = sid.split('|', 2)
-            _r = _jz_play(_nm, int(_ep))
-            if _r and str(_r.get('url') or '').startswith('http'):
-                return _r
-        except Exception:
-            pass
+_XF_VIP_D = {}
+_XF_VIP_SEEN = {}
+
+
+def _xf_vip_line(nm):
+    """在稀饭聚合里找这部剧的「橘汁新·VIP4K」那条线：返回 (flag, 选集list)。"""
+    nm = str(nm or '').strip()
+    if not nm:
         return None
+    if nm in _XF_VIP_D:
+        return _XF_VIP_D[nm]
+    o = _xf_obj()
+    if not o:
+        return None
+    vid = ''
+    try:
+        r = _xf_q(o.searchContent, nm, False, '1') or {}
+        hits = r.get('list') or []
+        for it in hits[:8]:
+            if re.sub(r'[\s·]', '', str(it.get('vod_name') or '').replace('4K聚合', '')) == \
+                    re.sub(r'[\s·]', '', nm):
+                vid = str(it.get('vod_id') or '')
+                break
+        if not vid and hits:
+            vid = str(hits[0].get('vod_id') or '')
+    except Exception:
+        vid = ''
+    if not vid:
+        _XF_VIP_D[nm] = None
+        return None
+    try:
+        d = (_xf_q(o.detailContent, [vid]) or {}).get('list') or [{}]
+        v = d[0]
+        fl = str(v.get('vod_play_from') or '').split('$$$')
+        ul = str(v.get('vod_play_url') or '').split('$$$')
+        pick = None
+        for i, f in enumerate(fl):
+            if '橘汁新' in f and 'VIP4K' in f:
+                pick = i
+                break
+        if pick is None:
+            for i, f in enumerate(fl):
+                if 'VIP4K' in f:
+                    pick = i
+                    break
+        if pick is None or pick >= len(ul):
+            _XF_VIP_D[nm] = None
+            return None
+        out = (fl[pick], [x for x in str(ul[pick]).split('#') if x])
+        if len(_XF_VIP_D) > 40:
+            _XF_VIP_D.clear()
+        _XF_VIP_D[nm] = out
+        return out
+    except Exception:
+        return None
+
+
+def _xf_vip_play(nm, ep):
+    """播放走聚合里的 橘汁·VIP4K（它自己的新网关），没这条线才让上层退回自建4K。"""
+    got = _xf_vip_line(nm)
+    if not got:
+        return None
+    flag, segs = got
+    k = int(ep) - 1
+    if k < 0 or k >= len(segs):
+        return None
+    seg = segs[k].split('$', 1)[-1]
+    o = _xf_obj()
+    if not o:
+        return None
+    try:
+        r = _xf_q(o.playerContent, flag, seg, None) or {}
+        if str(r.get('url') or '').startswith('http'):
+            r.setdefault('jx', 0)
+            r.setdefault('parse', 0)
+            return r
+    except Exception:
+        pass
+    return None
+
+
+def _xf_play(flag, sid):
     o = _xf_obj()
     if not o:
         return None
