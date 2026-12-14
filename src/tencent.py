@@ -1359,29 +1359,70 @@ def _mino_lines(name):
         return None
 
 
-def _mino_play(name, ep, li, lname='', idx=None):
+def _mino_score(f):
+    """线路标签打分：只认真 4K/蓝光，1080P/720P 往下压。"""
+    s = str(f or '')
+    u = s.upper()
+    sc = 0
+    if '推荐' in s:
+        sc += 1
+    if '蓝光4K' in u:
+        sc += 6
+    elif '4K' in u or '2160' in u:
+        sc += 5
+    elif '蓝光' in s or 'BLURAY' in u:
+        sc += 3
+    if '1080' in u or '720' in u or '标清' in s:
+        sc -= 2
+    return sc
+
+
+def _mino_ranked(name):
+    """MINO 线路按画质重排：蓝光4K【推荐】/4K 在前，蓝光/1080P 在后。
+
+    站点自己给的顺序第一条常是「蓝光-2【推荐】」（1080P），
+    原来推荐线取 lines[0] 就正好拿了个 1080P，这是「推荐线不是 4K」的根因。
+    """
     lines = _mino_lines(name)
     if not lines:
+        return []
+    order = sorted(range(len(lines)), key=lambda i: (-_mino_score(lines[i][0]), i))
+    return [lines[i] for i in order]
+
+
+def _mino_play(name, ep, li, lname='', idx=None):
+    lines = _mino_ranked(name)
+    if not lines:
         return None
-    idx = (int(idx) if idx is not None else (int(li) - 3)) % len(lines)
-    f, u = lines[idx]
-    segs = [s for s in str(u).split('#') if s]
-    if not segs:
-        return None
-    _epi = int(ep)
-    if _epi < 1 or _epi > len(segs):
-        return None
-    k = _epi - 1
-    seg = segs[k].split('$', 1)[-1]
+    pos = int(idx) if idx is not None else (int(li) if str(li).isdigit() else 0)
+    # 4K 优先：同分档内按站序；本集在 4K 线缺失时才退下一档，绝不先拿 1080P 顶
+    hi = [i for i, (f, _u) in enumerate(lines) if _mino_score(f) >= 5]
+    rest = [i for i in range(len(lines)) if i not in hi]
+    cand = []
+    for grp in (hi, rest):
+        if pos in grp:
+            cand.append(pos)
+    for grp in (hi, rest):
+        for i in grp:
+            if i not in cand:
+                cand.append(i)
+    k = int(ep) - 1
     o = _mino_obj()
-    try:
-        r = o.playerContent(f, seg, None) or {}
-        if str(r.get('url') or '').startswith('http'):
-            r.setdefault('parse', 0)
-            r.setdefault('jx', 0)
-            return r
-    except Exception:
-        pass
+    for i in cand[:6]:
+        f, u = lines[i]
+        segs = [s for s in str(u).split('#') if s]
+        if not segs or k < 0 or k >= len(segs):
+            continue
+        seg = segs[k].split('$', 1)[-1]
+        try:
+            r = o.playerContent(f, seg, None) or {}
+            if str(r.get('url') or '').startswith('http'):
+                r.setdefault('parse', 0)
+                r.setdefault('jx', 0)
+                r['_mino_line'] = str(f)
+                return r
+        except Exception:
+            continue
     return None
 
 
