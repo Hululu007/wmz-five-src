@@ -3447,6 +3447,17 @@ def _xf_detail(vid):
             keep_f.append(f)
             keep_u.append(ul[i] if i < len(ul) else '')
         if keep_f:
+            # 橘汁新·VIP4K → 我们自己的橘汁4K（jz4k2 自建4K）：线名与选集整条换成我们的源。
+            # 聚合里那条 VIP4K 走的是它自己的新网关，画质/稳定性都不如我们直连的橘汁。
+            _nm = str(it.get('vod_name') or '').replace('|', ' ')
+            for _i, _f in enumerate(keep_f):
+                if 'VIP4K' in _f and _nm:
+                    keep_f[_i] = '橘汁·自建4K'
+                    _segs = [x for x in (keep_u[_i] or '').split('#') if x]
+                    keep_u[_i] = '#'.join(
+                        '%s$JZ4K|%s|%d'
+                        % ((x.split('$', 1)[0] if '$' in x else '第%d集' % (k + 1)), _nm, k + 1)
+                        for k, x in enumerate(_segs))
             it['vod_play_from'] = '$$$'.join(keep_f)
             it['vod_play_url'] = '$$$'.join(keep_u)
     except Exception:
@@ -3455,6 +3466,16 @@ def _xf_detail(vid):
 
 
 def _xf_play(flag, sid):
+    # 我们自己接的橘汁4K：JZ4K|剧名|集号，直接走 jz4k2 自建4K
+    if isinstance(sid, str) and sid.startswith('JZ4K|'):
+        try:
+            _, _nm, _ep = sid.split('|', 2)
+            _r = _jz_play(_nm, int(_ep))
+            if _r and str(_r.get('url') or '').startswith('http'):
+                return _r
+        except Exception:
+            pass
+        return None
     o = _xf_obj()
     if not o:
         return None
