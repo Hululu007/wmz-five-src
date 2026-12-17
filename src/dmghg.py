@@ -445,11 +445,17 @@ def _gh_px_unb64(t):
 
 
 def _gh_px_fetch(u, timeout=12, headers=None):
-    h = {"User-Agent": GH_UA, "Accept": "*/*"}
+    h = {"User-Agent": GH_UA, "Accept": "*/*", "Referer": GH_HOST + "/"}
     if headers:
         h.update(headers)
     req = urllib.request.Request(u, headers=h)
-    return urllib.request.urlopen(req, timeout=timeout)
+    # 必须绕开系统代理：壳/软路由上常带 http_proxy，urllib 会把 127.0.0.1 之外的
+    # 请求全塞进代理，回 502；这里显式用空 ProxyHandler，直连源站。
+    try:
+        op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return op.open(req, timeout=timeout)
+    except Exception:
+        return urllib.request.urlopen(req, timeout=timeout)
 
 
 def _gh_px_start():
@@ -546,21 +552,38 @@ def _gh_px_url(u):
         return ""
 
 
+def _gh_alive(u, timeout=2.0):
+    try:
+        r = _gh_px_fetch(u, timeout=timeout)
+        try:
+            r.read(64)
+        except Exception:
+            pass
+        try:
+            r.close()
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False
+
+
 def _gh_pack(names, urls):
-    urls = [str(u) for u in urls]
-    if len(urls) == 1:
-        px = _gh_px_url(urls[0]) if urls[0].startswith("http") else ""
-        if px:
-            mixed = ["1080P", px, "1080P·直链", urls[0]]
-            return {"parse": 0, "jx": 0, "url": mixed,
-                    "header": {"User-Agent": GH_UA}}
-        return {"parse": 0, "jx": 0, "url": urls[0],
-                "header": {"User-Agent": GH_UA, "Referer": GH_HOST + "/"}}
-    mixed = []
-    for i in range(len(urls)):
-        mixed.append(names[i] or ("线路%d" % (i + 1)))
-        mixed.append(urls[i])
-    return {"parse": 0, "jx": 0, "url": mixed,
+    """playerContent 的 url 必须是「字符串」，不能是列表。
+
+    早先这里返回 [名称, 地址, 名称, 地址] 这种多线路数组，壳多数只认字符串，
+    整条线就点不动（表现为「播放没反应/黑屏」）。现在固定给一条字符串地址：
+    本地代理能通就用代理（分片伪装成 .pdf 时只有代理能播），代理不通就直接给源站直链。
+    """
+    urls = [str(u) for u in urls if str(u).startswith("http")]
+    if not urls:
+        return {"parse": 0, "jx": 0, "url": "", "msg": "共和这条线路没出流"}
+    u = urls[0]
+    px = _gh_px_url(u)
+    if px and _gh_alive(px, 2.5):
+        return {"parse": 0, "jx": 0, "url": px,
+                "header": {"User-Agent": GH_UA}}
+    return {"parse": 0, "jx": 0, "url": u,
             "header": {"User-Agent": GH_UA, "Referer": GH_HOST + "/"}}
 
 
