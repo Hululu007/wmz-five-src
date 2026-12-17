@@ -444,15 +444,33 @@ def _gh_px_unb64(t):
     return base64.urlsafe_b64decode(t.encode("ascii")).decode("utf-8")
 
 
+def _gh_host_hdr(u):
+    """按 CDN 归属给请求头：小红书系要 xhs 的 Referer，共和自家 CDN 要站点 Referer。"""
+    h = {"User-Agent": GH_UA, "Accept": "*/*"}
+    s = str(u or "")
+    if "xhscdn.com" in s or "xiaohongshu" in s or "xhscdn.net" in s:
+        h["Referer"] = "https://www.xiaohongshu.com/"
+    elif "hzhcbkj.cn" in s or "cenmo.fun" in s or "yximgs.com" in s:
+        h["Referer"] = GH_HOST + "/"
+    return h
+
+
 def _gh_px_fetch(u, timeout=12, headers=None):
-    h = {"User-Agent": GH_UA, "Accept": "*/*", "Referer": GH_HOST + "/"}
+    h = _gh_host_hdr(u)
     if headers:
         h.update(headers)
     req = urllib.request.Request(u, headers=h)
-    # 必须绕开系统代理：壳/软路由上常带 http_proxy，urllib 会把 127.0.0.1 之外的
-    # 请求全塞进代理，回 502；这里显式用空 ProxyHandler，直连源站。
+    # 必须绕开系统代理（壳/软路由常带 http_proxy，会把请求塞进代理回 502），
+    # 且部分 CDN 证书链在本机校验不过（真机正常），这里统一不校验证书。
     try:
-        op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        import ssl as _ssl
+        ctx = _ssl._create_unverified_context()
+    except Exception:
+        ctx = None
+    try:
+        op = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=ctx) if ctx else urllib.request.HTTPSHandler())
         return op.open(req, timeout=timeout)
     except Exception:
         return urllib.request.urlopen(req, timeout=timeout)
@@ -500,13 +518,51 @@ def _gh_px_start():
                         return self._send(404)
                 except Exception:
                     return self._send(400)
+                hdr = {}
+                _rg = self.headers.get("Range")
+                if _rg:
+                    hdr["Range"] = _rg
                 try:
-                    r = _gh_px_fetch(src, timeout=15)
+                    r = _gh_px_fetch(src, timeout=20, headers=hdr)
+                except Exception:
+                    return self._send(502)
+                try:
+                    ctype = str(r.headers.get("Content-Type") or "")
+                except Exception:
+                    ctype = ""
+                _is_m3u8 = ("mpegurl" in ctype.lower()) or src.lower().split("?")[0].endswith(".m3u8")
+                if not _is_m3u8:
+                    # mp4 / ts：原样透传（含 206 Range），播放器拖动才不卡
+                    try:
+                        code = r.getcode() or 200
+                    except Exception:
+                        code = 200
+                    try:
+                        self.send_response(code)
+                        for k in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                            v = r.headers.get(k)
+                            if v:
+                                self.send_header(k, v)
+                        self.send_header("Access-Control-Allow-Origin", "*")
+                        self.end_headers()
+                        if self.command != "HEAD":
+                            while True:
+                                chunk = r.read(256 * 1024)
+                                if not chunk:
+                                    break
+                                self.wfile.write(chunk)
+                    except Exception:
+                        pass
+                    finally:
+                        try:
+                            r.close()
+                        except Exception:
+                            pass
+                    return
+                try:
                     body = r.read()
                 except Exception:
                     return self._send(502)
-                if path.startswith("/s/"):
-                    return self._send(200, body, "video/mp2t")
                 text = body.decode("utf-8", "ignore")
                 out = []
                 for ln in text.splitlines():
@@ -552,7 +608,23 @@ def _gh_px_url(u):
         return ""
 
 
-def _gh_alive(u, timeout=2.0):
+def _gh_unused(u, timeout=2.0):
+    try:
+        r = _gh_px_fetch(u, timeout=timeout)
+        try:
+            r.read(64)
+        except Exception:
+            pass
+        try:
+            r.close()
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False
+
+
+def _gh_alive(u, timeout=2.5):
     try:
         r = _gh_px_fetch(u, timeout=timeout)
         try:
@@ -569,22 +641,21 @@ def _gh_alive(u, timeout=2.0):
 
 
 def _gh_pack(names, urls):
-    """playerContent 的 url 必须是「字符串」，不能是列表。
+    """playerContent 的 url 必须给「字符串」。
 
-    早先这里返回 [名称, 地址, 名称, 地址] 这种多线路数组，壳多数只认字符串，
-    整条线就点不动（表现为「播放没反应/黑屏」）。现在固定给一条字符串地址：
-    本地代理能通就用代理（分片伪装成 .pdf 时只有代理能播），代理不通就直接给源站直链。
+    原来这里返回 [名称, 地址, ...] 这种数组，多数壳只认字符串，整条线点不动。
+    现在统一：能起本地代理就给代理地址（分片伪装 .pdf、跨域 403 都靠它兜），
+    代理不通才回源站直链，并按 CDN 补 Referer。
     """
     urls = [str(u) for u in urls if str(u).startswith("http")]
     if not urls:
         return {"parse": 0, "jx": 0, "url": "", "msg": "共和这条线路没出流"}
     u = urls[0]
     px = _gh_px_url(u)
-    if px and _gh_alive(px, 2.5):
+    if px and _gh_alive(px):
         return {"parse": 0, "jx": 0, "url": px,
                 "header": {"User-Agent": GH_UA}}
-    return {"parse": 0, "jx": 0, "url": u,
-            "header": {"User-Agent": GH_UA, "Referer": GH_HOST + "/"}}
+    return {"parse": 0, "jx": 0, "url": u, "header": _gh_host_hdr(u)}
 
 
 def _gh_play(value):
