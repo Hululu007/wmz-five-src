@@ -1546,7 +1546,7 @@ def _register_device_pair() -> tuple[str, str] | None:
             "https://log.snssdk.com/service/2/device_register/?" + qs,
             data=body,
             headers={"User-Agent": "com.phoenix.read/73532 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)", "Accept": "application/json", "Content-Type": "application/json; charset=utf-8"},
-            timeout=20,
+            timeout=8,
         )
         if resp.status_code != 200:
             return None
@@ -1689,7 +1689,109 @@ def _video_model_weeou(video_id: str) -> dict[str, Any]:
     return {"video_list": rows}
 
 
+_VMC_FILE = ""
+_VMC_LOCK = threading.Lock()
+_VMC: dict | None = None
+_VMC_MAX = 300
+_VMC_SCHEMA = 1
+
+
+def _vmc_path() -> str:
+    global _VMC_FILE
+    if not _VMC_FILE:
+        try:
+            _VMC_FILE = os.path.join(_hg_cache_dir(), "hg_video_model_cache.json")
+        except Exception:
+            _VMC_FILE = os.path.join(tempfile.gettempdir(), "hg_video_model_cache.json")
+    return _VMC_FILE
+
+
+def _vmc_load() -> dict:
+    global _VMC
+    if _VMC is not None:
+        return _VMC
+    rows: dict = {}
+    try:
+        with open(_vmc_path(), "r", encoding="utf-8") as fp:
+            data = json.load(fp)
+        if isinstance(data, dict) and int(data.get("v") or 0) == _VMC_SCHEMA:
+            for key, val in list((data.get("c") or {}).items()):
+                if isinstance(val, dict) and isinstance(val.get("m"), dict):
+                    rows[str(key)] = val
+    except Exception:
+        pass
+    _VMC = rows
+    return _VMC
+
+
+def _vmc_get(video_id: str):
+    if not str(video_id).isdigit():
+        return None
+    with _VMC_LOCK:
+        row = _vmc_load().get(str(video_id))
+    if not isinstance(row, dict):
+        return None
+    try:
+        if time.time() > float(row.get("e") or 0):
+            return None
+    except (TypeError, ValueError):
+        return None
+    model = row.get("m")
+    return dict(model) if isinstance(model, dict) else None
+
+
+def _vmc_put(video_id: str, model) -> None:
+    if not str(video_id).isdigit() or not isinstance(model, dict):
+        return
+    try:
+        expire = float(model.get("expire_time") or 0)
+    except (TypeError, ValueError):
+        expire = 0.0
+    ttl = min(max(expire - time.time() - 120.0, 0.0), 4 * 3600.0) if expire else 900.0
+    if ttl < 60:
+        return
+    with _VMC_LOCK:
+        rows = _vmc_load()
+        rows[str(video_id)] = {"t": time.time(), "e": time.time() + ttl, "m": model}
+        if len(rows) > _VMC_MAX:
+            order = sorted(rows, key=lambda k: float((rows[k] or {}).get("t") or 0))
+            for key in order[:len(rows) - _VMC_MAX]:
+                rows.pop(key, None)
+        path = _vmc_path()
+        tmp = path + ".tmp"
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as fp:
+                json.dump({"v": _VMC_SCHEMA, "c": rows}, fp, ensure_ascii=False)
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+
+
 def _video_model_rotating(video_id: str, config: Mapping[str, Any]) -> dict[str, Any]:
+    """取流入口：先看本地缓存，再打上游。
+
+    2026-12-18：站点取流接口会「成波」拒收（HTTP 200 空体，一次能持续十几分钟，
+    期间换设备换签名全部无效），而每次播放都重新取流就等于每集都在赌。这里把
+    拿到的 video_model 按 vid 落盘（按上游 expire_time 截断，最长 4 小时），
+    波来了也照常起播，二次进入同一集接近秒开。
+    """
+    cached = _vmc_get(video_id)
+    if cached is not None:
+        _diag("取流命中缓存 vid=%s" % video_id)
+        return cached
+    model = _video_model_rotating_net(video_id, config)
+    try:
+        _vmc_put(video_id, model)
+    except Exception:
+        pass
+    return model
+
+
+def _video_model_rotating_net(video_id: str, config: Mapping[str, Any]) -> dict[str, Any]:
     last_err: BaseException | None = None
     # 与海阔 v277 一致先走中转；失败才进入原有 v5 / 海阔 / 六神兜底。
     try:
@@ -1703,7 +1805,11 @@ def _video_model_rotating(video_id: str, config: Mapping[str, Any]) -> dict[str,
     # 不是设备号被风控、也不是某个 vid 坏了。短重试只能抓住「波刚到尾巴」这种运气，
     # 所以这里给 5 轮（每轮新设备号 + 两个 host 交替 + 逐步退避，总耗时压在 3 秒级），
     # 拿不到就快速失败，由上层挂后台继续试，别让播放器干等十几秒。
+    _deadline = time.time() + 8.0
     for attempt in range(5):
+        if time.time() > _deadline:
+            _diag("取流总时限 8s 到，直接失败交给后台重试 vid=%s" % video_id)
+            break
         endpoint = VIDEO_URL if attempt % 2 == 0 else VIDEO_URL_ALT
         # 每一轮按「海阔+x-medusa → 纯海阔 → 六神」依次打，请求参数和 body 完全相同，
         # 只换签名头，日志里能直接看出是哪套过的。三者都空才换设备号重来。
