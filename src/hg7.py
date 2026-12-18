@@ -9150,7 +9150,12 @@ def _dm_query(device_id: str) -> str:
 
 def _dm_page(vid: str, series_id: str, start_ms: int, device_id: str,
              install_id: str = "") -> tuple[list, dict, dict]:
-    """取一个时间窗的弹幕，返回 (items, common_list_info, extra)。"""
+    """取一个时间窗的弹幕，返回 (items, common_list_info, extra)。
+
+    2026-12-18 修：站点把评论接口整体切到 v5 签名（x-helios / x-medusa），
+    老那套 x-argus/x-ladon 现在一律回 Code=110001「未知异常」——这就是弹幕全空的真因。
+    改成和播放取流同一套 sign_playback_v5，body 必须是**明文 JSON**（gzip 会被判 103001）。
+    """
     payload = {
         "business_param": {
             "book_id": str(series_id),
@@ -9166,16 +9171,19 @@ def _dm_page(vid: str, series_id: str, start_ms: int, device_id: str,
         "sort": 1,
     }
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    query = _dm_query(device_id)
-    headers = {
-        "content-type": "application/json; charset=utf-8",
-        "User-Agent": "com.dragon.read",
-        "accept": "application/json",
+    values = {
+        "aid": "8662", "app_name": "novelread", "version_code": "74332",
+        "version_name": "7.4.3.32", "channel": "vivo_8662_64",
+        "device_platform": "android", "device_type": "PGT-AN10", "os_version": "12",
+        "update_version_code": "74332", "device_id": str(device_id),
+        "iid": str(install_id or ""), "ac": "wifi", "os": "android", "ssmix": "a",
+        "device_brand": "vivo", "language": "zh", "os_api": "31",
+        "manifest_version_code": "74332", "resolution": "1080*2400", "dpi": "480",
+        "host_abi": "arm64-v8a", "dragon_device_type": "phone",
+        "compliance_status": "0", "need_personal_recommend": "1",
+        "player_so_load": "1", "is_android_pad_screen": "0",
     }
-    headers.update(_dm_sign_headers(query, body, device_id, install_id))
-    url = "https://%s/novel/commentapi/comment/list/%s/v1/?%s" % (_DM_HOST, vid, query)
-    sess = requests.Session()
-    sess.trust_env = False
+    base_url = "https://%s/novel/commentapi/comment/list/%s/v1/" % (_DM_HOST, vid)
     global _DM_POST_LAST
     with _DM_POST_LOCK:
         _gap = _DM_MIN_GAP - (time.time() - _DM_POST_LAST)
@@ -9185,7 +9193,11 @@ def _dm_page(vid: str, series_id: str, start_ms: int, device_id: str,
             except Exception:
                 pass
         _DM_POST_LAST = time.time()
-    response = sess.post(url, data=body, headers=headers, timeout=20)
+    url, headers = sign_playback_v5(base_url, values, body, int(time.time() * 1000))
+    headers["User-Agent"] = "com.dragon.read"
+    headers["Content-Type"] = "application/json; charset=utf-8"
+    headers["Accept"] = "application/json"
+    response = requests.post(url, headers=headers, data=body, timeout=20, verify=False)
     data = _json_response(response)
     if isinstance(data, Mapping) and data.get("code") not in (0, None):
         raise HongguoPluginError("弹幕接口 code=%s %s" % (data.get("code"), data.get("message") or ""))
