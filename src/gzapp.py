@@ -9,6 +9,7 @@ import hashlib
 import random
 import string
 import urllib.parse
+import urllib.request
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
 from Crypto.PublicKey import RSA
@@ -20,6 +21,171 @@ except Exception:
         pass
 
 sys.path.append('..')
+
+# ---------------- 本地小代理：瓜子 CDN 认 Referer/APP 头，壳自己拉会被 403 ----------------
+_GZ_CTX = {"hdr": {"User-Agent": "Lavf/57.83.100"}}
+_GZ_PX = {"port": 0, "srv": None, "lock": None}
+_GZ_UA = "Lavf/57.83.100"
+
+
+def _gz_b64(u):
+    return base64.urlsafe_b64encode(str(u).encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _gz_unb64(t):
+    t = str(t or "") + "=" * (-len(t) % 4)
+    return base64.urlsafe_b64decode(t.encode("ascii")).decode("utf-8")
+
+
+def _gz_http_get(u, headers=None, timeout=15):
+    h = dict(_GZ_CTX.get("hdr") or {})
+    if headers:
+        h.update(headers)
+    req = urllib.request.Request(u, headers=h)
+    try:
+        import ssl as _ssl
+        ctx = _ssl._create_unverified_context()
+    except Exception:
+        ctx = None
+    op = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=ctx) if ctx else urllib.request.HTTPSHandler())
+    return op.open(req, timeout=timeout)
+
+
+def _gz_px_start():
+    if _GZ_PX.get("srv"):
+        return _GZ_PX.get("port") or 0
+    import threading
+    try:
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from socketserver import ThreadingMixIn
+    except Exception:
+        return 0
+
+    class _S(ThreadingMixIn, HTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
+    class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, body=b"", ctype="application/octet-stream"):
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                if body and self.command != "HEAD":
+                    self.wfile.write(body)
+            except Exception:
+                pass
+
+        def do_GET(self):
+            try:
+                path = self.path.split("?")[0]
+                if path.startswith("/p/"):
+                    src = _gz_unb64(path[3:].replace(".m3u8", ""))
+                elif path.startswith("/s/"):
+                    src = _gz_unb64(path[3:])
+                else:
+                    return self._send(404)
+            except Exception:
+                return self._send(400)
+            hdr = {}
+            rg = self.headers.get("Range")
+            if rg:
+                hdr["Range"] = rg
+            try:
+                r = _gz_http_get(src, hdr, timeout=20)
+            except Exception:
+                return self._send(502)
+            try:
+                ctype = str(r.headers.get("Content-Type") or "")
+            except Exception:
+                ctype = ""
+            is_m3u8 = ("mpegurl" in ctype.lower()) or src.lower().split("?")[0].endswith(".m3u8")
+            if not is_m3u8:
+                try:
+                    code = r.getcode() or 200
+                except Exception:
+                    code = 200
+                try:
+                    self.send_response(code)
+                    for k in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                        v = r.headers.get(k)
+                        if v:
+                            self.send_header(k, v)
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    if self.command != "HEAD":
+                        while True:
+                            chunk = r.read(256 * 1024)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        r.close()
+                    except Exception:
+                        pass
+                return
+            try:
+                text = r.read().decode("utf-8", "ignore")
+            except Exception:
+                return self._send(502)
+            _base = src.split("?")[0]
+            _base = _base[: _base.rfind("/") + 1]
+
+            def _abs(u0):
+                u0 = str(u0 or "").strip()
+                if not u0:
+                    return u0
+                if u0.startswith("http"):
+                    return u0
+                try:
+                    return urllib.parse.urljoin(_base, u0)
+                except Exception:
+                    return u0
+
+            out = []
+            for line in text.splitlines():
+                t = line.strip()
+                if not t:
+                    out.append(line)
+                    continue
+                if t.startswith("#"):
+                    m = re.search(r'URI="([^"]+)"', t)
+                    if m:
+                        u0 = m.group(1)
+                        t = t.replace(u0, "/s/" + _gz_b64(_abs(u0)))
+                    out.append(t)
+                    continue
+                if t.startswith("#"):
+                    out.append(t)
+                else:
+                    out.append("/s/" + _gz_b64(_abs(t)))
+            return self._send(200, "\n".join(out).encode("utf-8"), "application/vnd.apple.mpegurl")
+
+    for port in range(39960, 40060):
+        try:
+            srv = _S(("127.0.0.1", port), H)
+            _GZ_PX["srv"] = srv
+            _GZ_PX["port"] = port
+            th = threading.Thread(target=srv.serve_forever)
+            th.daemon = True
+            th.start()
+            return port
+        except Exception:
+            continue
+    return 0
+
 
 class Spider(Spider):
     def __init__(self):
@@ -496,6 +662,37 @@ t5lYKfpe8k83ZA==
             print(f"搜索失败: {e}")
         return {'list': videos, 'page': int(pg), 'pagecount': 9999, 'limit': 30, 'total': 999999}
 
+    def _gz_play_header(self, referer=None):
+        h = {"User-Agent": _GZ_UA, "Accept": "*/*"}
+        ref = referer or (self.host + "/")
+        h["Referer"] = ref
+        for k in ("code", "deviceId", "Version", "Ver", "api-ver", "PackageName"):
+            v = self.header.get(k)
+            if v:
+                h[k] = v
+        return h
+
+    def _gz_probe(self, u, timeout=3.5):
+        if not u:
+            return False
+        try:
+            r = _gz_http_get(u, {"Range": "bytes=0-1023"}, timeout=timeout)
+            try:
+                code = r.getcode() or 200
+            except Exception:
+                code = 200
+            try:
+                r.read(64)
+            except Exception:
+                pass
+            try:
+                r.close()
+            except Exception:
+                pass
+            return code in (200, 206)
+        except Exception:
+            return False
+
     def playerContent(self, flag, id, vipFlags):
         try:
             parts = str(id).split('||')
@@ -516,12 +713,29 @@ t5lYKfpe8k83ZA==
                 params['resolution'] = str(res)
                 data = self.get_data(params, '/App/Resource/VurlDetail/showOne', use_cache=False)
                 u = (data or {}).get('url') or ''
-                if u.startswith('http'):
+                if not u.startswith('http'):
+                    last_err = f"{res}P 没出流"
+                    continue
+                hdr = self._gz_play_header()
+                _GZ_CTX['hdr'] = hdr
+                # 1) 本地代理（带 APP 头去拉，自测通过才交给壳）
+                try:
+                    port = _gz_px_start()
+                except Exception:
+                    port = 0
+                if port:
+                    px = "http://127.0.0.1:%d/p/%s.m3u8" % (port, _gz_b64(u))
+                    if self._gz_probe(px, timeout=6):
+                        return {"parse": 0, "playUrl": "", "url": px,
+                                "header": json.dumps({"User-Agent": _GZ_UA}),
+                                "danmaku": 'http://127.0.0.1:9978/proxy?do=diydanmu'}
+                # 2) 直链
+                if self._gz_probe(u):
                     return {"parse": 0, "playUrl": "", "url": u,
-                            "header": json.dumps({"User-Agent": "Lavf/57.83.100",
-                                                  "Referer": self.host + "/"}),
+                            "header": json.dumps(hdr),
                             "danmaku": 'http://127.0.0.1:9978/proxy?do=diydanmu'}
-                last_err = f"{res}P 没出流"
+                return {"parse": 0, "playUrl": "", "url": u, "header": json.dumps(hdr),
+                        "msg": "瓜子：地址被 CDN 拒了（403/防盗链），先用直链试"}
             return {"parse": 0, "playUrl": "", "url": "",
                     "msg": f"瓜子：取播放地址失败（{last_err or '接口无返回'}）"}
         except Exception as e:
