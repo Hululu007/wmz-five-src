@@ -640,21 +640,44 @@ def _gh_alive(u, timeout=2.5):
         return False
 
 
+def _gh_try_head(u, timeout=3.0):
+    """直接问一下地址通不通：通了就别绕本地代理（壳里代理最容易出幺蛾子）。"""
+    h = _gh_host_hdr(u)
+    h["Range"] = "bytes=0-1023"
+    try:
+        r = _gh_px_fetch(u, timeout=timeout, headers={"Range": "bytes=0-1023"})
+        try:
+            code = r.getcode() or 200
+        except Exception:
+            code = 200
+        try:
+            r.read(64)
+        except Exception:
+            pass
+        try:
+            r.close()
+        except Exception:
+            pass
+        return code in (200, 206)
+    except Exception:
+        return False
+
+
 def _gh_pack(names, urls):
     """playerContent 的 url 必须给「字符串」。
 
-    原来这里返回 [名称, 地址, ...] 这种数组，多数壳只认字符串，整条线点不动。
-    现在统一：能起本地代理就给代理地址（分片伪装 .pdf、跨域 403 都靠它兜），
-    代理不通才回源站直链，并按 CDN 补 Referer。
+    优先直链：壳直接拉 CDN，不依赖手机上的 127.0.0.1 代理（那条路最容易挂）。
+    直链探不通（403/证书/防盗链）才退回本地代理，代理也不通就还回直链让壳自己试。
     """
     urls = [str(u) for u in urls if str(u).startswith("http")]
     if not urls:
         return {"parse": 0, "jx": 0, "url": "", "msg": "共和这条线路没出流"}
     u = urls[0]
+    if _gh_try_head(u):
+        return {"parse": 0, "jx": 0, "url": u, "header": _gh_host_hdr(u)}
     px = _gh_px_url(u)
     if px and _gh_alive(px):
-        return {"parse": 0, "jx": 0, "url": px,
-                "header": {"User-Agent": GH_UA}}
+        return {"parse": 0, "jx": 0, "url": px, "header": {"User-Agent": GH_UA}}
     return {"parse": 0, "jx": 0, "url": u, "header": _gh_host_hdr(u)}
 
 
