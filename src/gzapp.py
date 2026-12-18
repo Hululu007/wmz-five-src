@@ -86,6 +86,21 @@ t5lYKfpe8k83ZA==
         # 初始化token
         self.init_token()
 
+    def _num(self, v, d=0):
+        try:
+            return int(str(v).strip())
+        except Exception:
+            return d
+
+    def _remarks(self, item):
+        c = self._num(item.get('vod_continu', 0))
+        y = str(item.get('vod_year', '') or '').strip()
+        if c > 0:
+            return f"更新至{c}集"
+        if y and y not in ('0', 'None'):
+            return y
+        return "电影"
+
     def getName(self):
         return self.name
 
@@ -361,7 +376,28 @@ t5lYKfpe8k83ZA==
         return result
 
     def homeVideoContent(self):
-        return {'list': []}
+        """首页别空着：抓电视剧/动漫/电影各一页最新，混排去重。"""
+        out, seen = [], set()
+        plan = [("2", "hot_tv"), ("4", "hot_anime"), ("1", "hot_movie")]
+        for tid, _tag in plan:
+            try:
+                body = {"area": "0", "year": "0", "pageSize": "20",
+                        "sort": "d_id", "page": "1", "tid": tid}
+                data = self.get_cached_data(f"home_{tid}", body, '/App/IndexList/indexList')
+                for item in (data or {}).get('list', []) or []:
+                    vid = str(item.get('vod_id', ''))
+                    if not vid or vid in seen:
+                        continue
+                    seen.add(vid)
+                    out.append({
+                        "vod_id": f"{vid}/{item.get('vod_continu', 0)}",
+                        "vod_name": str(item.get('vod_name', '')).strip(),
+                        "vod_pic": item.get('vod_pic', ''),
+                        "vod_remarks": self._remarks(item)
+                    })
+            except Exception as e:
+                print(f"首页推荐失败({tid}): {e}")
+        return {'list': out[:60]}
 
     def categoryContent(self, tid, pg, filter, extend):
         videos = []
@@ -379,10 +415,10 @@ t5lYKfpe8k83ZA==
             if data and 'list' in data:
                 for item in data['list']:
                     vod_continu = item.get('vod_continu', 0)
-                    remarks = '电影' if vod_continu == 0 else f'更新至{vod_continu}集'
+                    remarks = self._remarks(item)
                     video = {
                         "vod_id": f"{item.get('vod_id', '')}/{vod_continu}",
-                        "vod_name": item.get('vod_name', ''),
+                        "vod_name": str(item.get('vod_name', '')).strip(),
                         "vod_pic": item.get('vod_pic', ''),
                         "vod_remarks": remarks
                     }
@@ -426,6 +462,15 @@ t5lYKfpe8k83ZA==
                             play_name = str(index + 1) if len(jdata['list']) != 1 else vod.get('vod_name', '')
                             play_url = f"{p[-1]}||{'@'.join(n)}"
                             play_list.append(f"{play_name}${play_url}")
+            if not play_list:
+                # Vurl/show 偶尔不给集数，用 playInfo 里的线路兜底，免得详情页空白
+                try:
+                    for _k, _v in (vod.get('play') or {}).items():
+                        _p = (_v or {}).get('param') if isinstance(_v, dict) else ''
+                        if _p:
+                            play_list.append(f"{_k}${_p}||1080@720")
+                except Exception:
+                    pass
             video_detail["vod_play_url"] = "#".join(play_list)
             return {'list': [video_detail]}
         except Exception as e:
@@ -440,10 +485,10 @@ t5lYKfpe8k83ZA==
             if data and 'list' in data:
                 for item in data['list']:
                     vod_continu = item.get('vod_continu', 0)
-                    remarks = '电影' if vod_continu == 0 else f'更新至{vod_continu}集'
+                    remarks = self._remarks(item)
                     videos.append({
                         "vod_id": f"{item.get('vod_id', '')}/{vod_continu}",
-                        "vod_name": item.get('vod_name', ''),
+                        "vod_name": str(item.get('vod_name', '')).strip(),
                         "vod_pic": item.get('vod_pic', ''),
                         "vod_remarks": remarks
                     })
@@ -453,27 +498,35 @@ t5lYKfpe8k83ZA==
 
     def playerContent(self, flag, id, vipFlags):
         try:
-            parts = id.split('||')
-            if len(parts) < 2:
-                return {"parse": 0, "playUrl": "", "url": ""}
-            param_str = parts[0]
-            resolutions = parts[1].split('@') if len(parts) > 1 else []
+            parts = str(id).split('||')
+            if len(parts) < 1 or not parts[0]:
+                return {"parse": 0, "playUrl": "", "url": "", "msg": "瓜子：这条线没带播放参数"}
             params = {}
-            for pair in param_str.split('&'):
+            for pair in parts[0].split('&'):
                 if '=' in pair:
-                    key, value = pair.split('=', 1)
-                    params[key] = value
-            if resolutions:
-                resolutions.sort(key=lambda x: int(x) if x.isdigit() else 0, reverse=True)
-                params['resolution'] = resolutions[0]
+                    k, v = pair.split('=', 1)
+                    params[k] = v
+            res_list = []
+            if len(parts) > 1:
+                for r in parts[1].split('@'):
+                    res_list.append(self._num(r, 0))
+            res_list = [r for r in sorted(set(res_list), reverse=True) if r > 0] or [1080, 720]
+            last_err = ''
+            for res in res_list:
+                params['resolution'] = str(res)
                 data = self.get_data(params, '/App/Resource/VurlDetail/showOne', use_cache=False)
-                if data and 'url' in data:
-                    return {"parse": 0, "playUrl": "", "url": data['url'],
-                            "header": json.dumps({"User-Agent": "Lavf/57.83.100", "Referer": "http://WJiZxLXA2.com/"}), 'danmaku': 'http://127.0.0.1:9978/proxy?do=diydanmu'}
-            return {"parse": 0, "playUrl": "", "url": ""}
+                u = (data or {}).get('url') or ''
+                if u.startswith('http'):
+                    return {"parse": 0, "playUrl": "", "url": u,
+                            "header": json.dumps({"User-Agent": "Lavf/57.83.100",
+                                                  "Referer": self.host + "/"}),
+                            "danmaku": 'http://127.0.0.1:9978/proxy?do=diydanmu'}
+                last_err = f"{res}P 没出流"
+            return {"parse": 0, "playUrl": "", "url": "",
+                    "msg": f"瓜子：取播放地址失败（{last_err or '接口无返回'}）"}
         except Exception as e:
             print(f"播放解析失败: {e}")
-            return {"parse": 0, "playUrl": "", "url": ""}
+            return {"parse": 0, "playUrl": "", "url": "", "msg": f"瓜子解析异常：{e}"}
 
     def isVideoFormat(self, url):
         video_formats = ['.m3u8', '.mp4', '.avi', '.mkv', '.flv', '.ts']
