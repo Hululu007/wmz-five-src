@@ -1783,7 +1783,7 @@ class Spider(BaseSpider):
             if not aid:
                 continue
             try:
-                eps = _run_budget(lambda: self._normalize_eps(self._album_eps(aid)), 6.0) or []
+                eps = _run_budget(lambda: self._normalize_eps(self._album_eps(aid)), _bd(3.5)) or []
             except Exception:
                 eps = []
             if eps:
@@ -1795,8 +1795,15 @@ class Spider(BaseSpider):
         album_id = re.sub(r"^iq-v1:", "", album_id)
         if not album_id:
             return {"list": []}
+        # 2026-12-19：爱奇艺这一步内部会发几十个请求，串起来能到 17 秒以上，
+        # 壳等不及就一直停在「加载详情」。这里给整段一个 9 秒总预算，
+        # 各步骤按剩余时间走，超时就少挂一条线，绝不再拖住详情页。
+        _t_end = time.time() + 9.0
+
+        def _bd(sec):
+            return max(0.6, min(sec, _t_end - time.time()))
         detail = _api_json("%s%s?agent_type=1&authcookie=&subkey=%s&subscribe=1"
-                           % (API_DETAIL, quote(album_id), quote(album_id)), timeout=8).get("data") or {}
+                           % (API_DETAIL, quote(album_id), quote(album_id)), timeout=5).get("data") or {}
         if not detail:
             return {"list": []}
         cid = detail.get("channelId")
@@ -1807,24 +1814,24 @@ class Spider(BaseSpider):
         if aid:
             if cid in (1, 5, 16):
                 try:
-                    eps = _run_budget(lambda: self._normalize_eps(self._album_eps(aid)), 6.0) or []
+                    eps = _run_budget(lambda: self._normalize_eps(self._album_eps(aid)), _bd(3.5)) or []
                 except Exception:
                     eps = []
                 if len(eps) <= 1:
                     eps = self._normalize_eps(single)
             elif cid == 6:
                 try:
-                    eps = _run_budget(lambda: self._normalize_eps(self._variety_eps(aid, detail.get("period"))), 6.0) or []
+                    eps = _run_budget(lambda: self._normalize_eps(self._variety_eps(aid, detail.get("period"))), _bd(3.5)) or []
                 except Exception:
                     eps = []
                 if not eps:
                     try:
-                        eps = _run_budget(lambda: self._normalize_eps(self._album_eps(aid)), 6.0) or []
+                        eps = _run_budget(lambda: self._normalize_eps(self._album_eps(aid)), _bd(3.5)) or []
                     except Exception:
                         eps = []
             else:
                 try:
-                    eps = _run_budget(lambda: self._normalize_eps(self._album_eps(aid)), 6.0) or []
+                    eps = _run_budget(lambda: self._normalize_eps(self._album_eps(aid)), _bd(3.5)) or []
                 except Exception:
                     eps = []
                 if not eps:
@@ -1833,7 +1840,7 @@ class Spider(BaseSpider):
             eps = self._normalize_eps(single)
         if not eps:
             # 有些条目是「合集/同期影视剧」壳子，本身 0 集，按片名去找同名正片专辑借集数
-            eps = _run_budget(lambda: self._borrow_eps_by_name(_dump(detail.get("name")), album_id), 5.0) or []
+            eps = _run_budget(lambda: self._borrow_eps_by_name(_dump(detail.get("name")), album_id), _bd(3.0)) or []
         people = []
         for group in ("main_charactor", "director"):
             for person in ((detail.get("people") or {}).get(group) or []):
@@ -1856,7 +1863,7 @@ class Spider(BaseSpider):
             _f_agg = _ex.submit(self._agg_collect, _nm0)
             _f_xm = _ex.submit(self._xm_collect, _nm0)
             _f_ytc = _ex.submit(_ytc_collect, _nm0)
-            _fwait([_f_agg, _f_xm, _f_ytc], timeout=5.0)
+            _fwait([_f_agg, _f_xm, _f_ytc], timeout=_bd(3.0))
 
             def _take(f, dflt=(None, [])):
                 try:

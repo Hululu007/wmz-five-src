@@ -903,11 +903,19 @@ class Spider(BaseSpider):
                     out[info["vid"]] = info
             return out
 
+        # 3 秒预算：标题只是锦上添花，拿不到就用「第 N 集」，绝不拿它拖住详情页
         try:
-            from concurrent.futures import ThreadPoolExecutor
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                for part in pool.map(_one, batches):
-                    fields.update(part or {})
+            from concurrent.futures import ThreadPoolExecutor, wait as _fwait
+            pool = ThreadPoolExecutor(max_workers=4)
+            futures = [pool.submit(_one, batch) for batch in batches]
+            _fwait(futures, timeout=3.0)
+            for fut in futures:
+                try:
+                    if fut.done() and fut.exception() is None:
+                        fields.update(fut.result() or {})
+                except Exception:
+                    continue
+            pool.shutdown(wait=False)
         except Exception:
             for batch in batches:
                 fields.update(_one(batch) or {})
@@ -984,7 +992,9 @@ class Spider(BaseSpider):
         # 官方 clips_ids 混着上千条预告/切片，剧集表只放正片；正片为空才退回花絮
         if not main_vids:
             main_vids, clip_vids = clip_vids, []
-        fields = self._episode_fields(main_vids)
+        # 只给前 30 集（一批）补官方标题，其余用「第 N 集」占位：
+        # 500 多集的专辑把标题都拉一遍要好几秒，详情页没必要为这个等。
+        fields = self._episode_fields(main_vids[:30])
         episodes = []
         for index, vid in enumerate(main_vids):
             info = fields.get(vid) or {}
@@ -3258,13 +3268,13 @@ def _xmf_patch_detail(self, ids):
                 parts.append('#'.join(
                     '%s$XMF|%s|%d|%d' % (t, nm, k + 1, li)
                     for k, t in enumerate(eps)))
-            _sxx = []
-            try:
-                _sxx = _run_to(lambda: _sx_line_list(nm), 5) or []
-            except Exception:
-                _sxx = []
-            _res = _multi({'hj': lambda: _hj_line_list(nm),
-                           'xpg': lambda: _xpg_line_list(nm)}, 3.8)
+            # 2026-12-19：原来「双星」等 5 秒、「华艺/小蜜蜂」再等 3.8 秒，串成两段，
+            # 详情页光补网盘线就 8 秒多——这就是一直转「加载详情」的主因。
+            # 改成三路一起跑、总共只等 2.5 秒，超时的线路不挂，先把详情页给出去。
+            _res = _multi({'sx': lambda: _sx_line_list(nm),
+                           'hj': lambda: _hj_line_list(nm),
+                           'xpg': lambda: _xpg_line_list(nm)}, 1.2)
+            _sxx = _res.get('sx') or []
             _hjx = _res.get('hj') or []
             if _sxx:
                 for label, idx, cnt in _sxx:
