@@ -858,7 +858,7 @@ class Spider(BaseSpider):
                                    "scene": "desk_detail", "app_version": ""},
             "page_context": context or {},
         }
-        cards = ((_api_json(PAGE_API, payload, timeout=20).get("data") or {}).get("CardList")) or []
+        cards = ((_api_json(PAGE_API, payload, timeout=8).get("data") or {}).get("CardList")) or []
         intro, episodes, tabs = {}, [], []
         for card in cards:
             if not isinstance(card, dict):
@@ -880,17 +880,37 @@ class Spider(BaseSpider):
         return intro, episodes, tabs
 
     def _episode_fields(self, vids):
+        """批量拿每集标题/简介。
+
+        2026-12-19：原来一批 30 集、串行、每批 15 秒超时——46 集的剧就要排队两轮，
+        详情页能卡到十几秒甚至一分钟。改成批次并发（4 路）+ 10 秒超时，
+        某批失败就跳过（标题退回「第 N 集」），绝不拖住详情页。
+        """
         fields, pending = {}, [vid for vid in vids if vid]
-        for start in range(0, len(pending), 30):
-            batch = pending[start : start + 30]
+        batches = [pending[i:i + 30] for i in range(0, len(pending), 30)]
+        if not batches:
+            return fields
+
+        def _one(batch):
+            out = {}
             try:
-                payload = _api_json(EPS_API + ",".join(batch), timeout=15)
+                payload = _api_json(EPS_API + ",".join(batch), timeout=10)
             except Exception:
-                continue
+                return out
             for row in (payload.get("results") or []):
                 info = row.get("fields") if isinstance(row, dict) else None
                 if isinstance(info, dict) and VALID_ID.fullmatch(str(info.get("vid") or "")):
-                    fields[info["vid"]] = info
+                    out[info["vid"]] = info
+            return out
+
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                for part in pool.map(_one, batches):
+                    fields.update(part or {})
+        except Exception:
+            for batch in batches:
+                fields.update(_one(batch) or {})
         return fields
 
     def detailContent(self, ids):
@@ -899,8 +919,10 @@ class Spider(BaseSpider):
         if not VALID_ID.fullmatch(album):
             return {"list": []}
         detail, vids, clips, intro = {}, [], [], {}
+        _t0 = time.time()
+        _deadline = _t0 + 12.0   # 详情页总时限：到点就用已拿到的部分出页面，绝不让壳干等
         try:
-            payload = _api_json(DETAIL_API + quote(album), timeout=20)
+            payload = _api_json(DETAIL_API + quote(album), timeout=8)
             core = payload.get("c") or {}
             if core.get("title"):
                 detail = {
@@ -918,6 +940,8 @@ class Spider(BaseSpider):
             detail = {}
         if not detail:
             try:
+                if time.time() > _deadline:
+                    raise RuntimeError('detail deadline')
                 intro, episodes, tabs = self._page_detail(album)
                 for tab in tabs or []:
                     context = tab.get("page_context") if isinstance(tab, dict) else None
@@ -928,6 +952,8 @@ class Spider(BaseSpider):
                             context = json.loads(context)
                         except ValueError:
                             continue
+                    if time.time() > _deadline:
+                        break
                     try:
                         extra = self._page_detail(album, context)[1]
                         episodes.extend(extra)

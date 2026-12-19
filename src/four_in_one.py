@@ -8,7 +8,12 @@
 """
 import base64
 import concurrent.futures
+import os
+import tempfile
+import threading
+import time
 import urllib.request
+import json
 import re
 import zlib
 
@@ -17,10 +22,12 @@ _NAMES = {'tx': '腾讯', 'iq': '爱奇艺', 'yk': '优酷', 'mg': '芒果'}
 _B64 = {}
 _NS = {}
 _OBJ = {}
+_SRC_EVENTS = {}
+_OBJ_EVENTS = {}
 
 
 _SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv'}
-_SRC_Q = 'v=1429&k=tqN'
+_SRC_Q = 'v=1430&k=tqP'
 _POOL = {}
 _SRC_BASE = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/',
@@ -29,32 +36,132 @@ _SRC_BASE = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
              'https://ghproxy.net/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/')
 
 
+_DETAIL_CACHE = {}
+_DETAIL_CACHE_TTL = 6 * 3600
+_DETAIL_LOCK = threading.Lock()
+_WARM_LOCK = threading.Lock()
+_WARMING = set()
+
+
+def _detail_cache_get(key):
+    with _DETAIL_LOCK:
+        row = _DETAIL_CACHE.get(str(key))
+    if not isinstance(row, tuple) or len(row) != 2:
+        return None
+    ts, data = row
+    if time.time() - float(ts or 0) > _DETAIL_CACHE_TTL:
+        return None
+    return json.loads(json.dumps(data, ensure_ascii=False))
+
+
+def _detail_cache_put(key, data):
+    if not isinstance(data, dict) or not (data.get('list') or []):
+        return
+    with _DETAIL_LOCK:
+        _DETAIL_CACHE[str(key)] = (time.time(), json.loads(json.dumps(data, ensure_ascii=False)))
+        if len(_DETAIL_CACHE) > 200:
+            for _k in sorted(_DETAIL_CACHE, key=lambda k: float(_DETAIL_CACHE[k][0] or 0))[:50]:
+                _DETAIL_CACHE.pop(_k, None)
+
+_SRC_CACHE_TTL = 12 * 3600
+_SRC_CACHE_DIR = os.path.join(tempfile.gettempdir(), 'hg_src_cache')
+
+
+def _src_cache_path(name):
+    return os.path.join(_SRC_CACHE_DIR, '%s_%s.py' % (name, _SRC_Q.replace('=', '').replace('&', '_')))
+
+
 def _src(tag):
-    """运行时按需下载子脚本，文件里不再内嵌 base64（那串会被盒子当数据渲染成乱码）"""
+    """运行时按需下载子脚本（文件里不内嵌，避免盒子把 base64 渲染成乱码）。
+
+    2026-12-19：原来每次都现下、超时 25 秒、依次试 4 个镜像，
+    一次冷启动能把「四平台」搜索拖到 17 秒、详情 13 秒——这就是详情页卡的根因。
+    现在脚本落盘缓存 12 小时，命中直接读本地；单次下载超时压到 8 秒。
+    """
     if tag in _POOL:
-        return _POOL[tag] or ''
+        ev = _SRC_EVENTS.get(tag)
+        if ev is not None:
+            ev.wait(20)
+        return _POOL.get(tag) or ''
     _POOL[tag] = None
+    _ev = threading.Event()
+    _SRC_EVENTS[tag] = _ev
+    try:
+        return _src_load(tag)
+    finally:
+        _ev.set()
+
+
+def _src_load(tag):
     name = _SRC_FILES.get(tag)
     if not name:
         return ''
+    path = _src_cache_path(name)
+    try:
+        if time.time() - os.path.getmtime(path) < _SRC_CACHE_TTL:
+            with open(path, 'r', encoding='utf-8', errors='replace') as fp:
+                txt = fp.read()
+            if len(txt) > 1000 and 'def ' in txt:
+                _POOL[tag] = txt
+                return txt
+    except Exception:
+        pass
     for base in _SRC_BASE:
         try:
             u = '%s%s.py?%s' % (base, name, _SRC_Q)
             req = urllib.request.Request(u, headers={'User-Agent': 'okhttp/4.12.0'})
-            txt = urllib.request.urlopen(req, timeout=25).read().decode('utf-8', 'replace')
+            txt = urllib.request.urlopen(req, timeout=8).read().decode('utf-8', 'replace')
             if len(txt) > 1000 and 'def ' in txt:
                 _POOL[tag] = txt
+                try:
+                    os.makedirs(_SRC_CACHE_DIR, exist_ok=True)
+                    tmp = path + '.tmp'
+                    with open(tmp, 'w', encoding='utf-8') as fp:
+                        fp.write(txt)
+                    os.replace(tmp, path)
+                except Exception:
+                    pass
                 return txt
         except Exception:
             continue
     return ''
 
 
+def _preload_all(wait=0.0):
+    """并发预热四个平台的子脚本：首页/搜索在跑的时候，详情要用的脚本已经在下载了。"""
+    ths = []
+    for t in _TAGS:
+        if t in _POOL:
+            continue
+        th = threading.Thread(target=lambda _t=t: _obj(_t), daemon=True)
+        th.start()
+        ths.append(th)
+    if wait and ths:
+        end = time.time() + float(wait)
+        for th in ths:
+            left = end - time.time()
+            if left <= 0:
+                break
+            th.join(left)
+
+
 def _obj(tag):
     """按平台懒加载：各自独立命名空间，互不污染"""
     if tag in _OBJ:
-        return _OBJ[tag]
+        ev = _OBJ_EVENTS.get(tag)
+        if ev is not None:
+            ev.wait(30)
+        return _OBJ.get(tag)
     _OBJ[tag] = None
+    _ev = threading.Event()
+    _OBJ_EVENTS[tag] = _ev
+    try:
+        return _obj_load(tag)
+    finally:
+        _ev.set()
+
+
+def _obj_load(tag):
     src = _src(tag)
     if not src:
         return None
@@ -106,6 +213,10 @@ class Spider:
         ext = str(extend or '').strip().lower()
         want = [t for t in re.split(r'[^a-z]+', ext) if t in _TAGS]
         self._tags = want or list(_TAGS)
+        try:
+            _preload_all()
+        except Exception:
+            pass
         return None
 
     def getName(self):
@@ -203,6 +314,10 @@ class Spider:
 
     def searchContent(self, key, quick=False, pg='1'):
         first_page = str(pg or '1') == '1'
+        try:
+            _preload_all(wait=6.0)
+        except Exception:
+            pass
         res = {}
 
         def _one(t):
@@ -388,15 +503,56 @@ class Spider:
                 _x['vod_remarks'] = ' · '.join(_bits)
         if not first_page:
             out = []
+        try:
+            # 每个平台各预热一条（前三条覆盖最常见的选择），用户点进去时详情已在本地
+            _warm_targets, _tag_cnt = [], {}
+            for _it in out[:4]:
+                _vid = str(_it.get('vod_id') or '')
+                _tg = _vid.split('|', 1)[0]
+                if not _vid:
+                    continue
+                if _tag_cnt.get(_tg, 0) >= 2:   # 同平台最多预热两条，避免并发打爆接口
+                    continue
+                _tag_cnt[_tg] = _tag_cnt.get(_tg, 0) + 1
+                _warm_targets.append(_vid)
+                if len(_warm_targets) >= 3:
+                    break
+            for _warm in _warm_targets:
+                with _WARM_LOCK:
+                    _need = _warm not in _WARMING
+                    if _need:
+                        _WARMING.add(_warm)
+                if not _need:
+                    continue
+
+                def _warm_detail(_vid=_warm):
+                    try:
+                        self.detailContent([_vid])
+                    except Exception:
+                        pass
+                    finally:
+                        with _WARM_LOCK:
+                            _WARMING.discard(_vid)
+
+                threading.Thread(target=_warm_detail, daemon=True).start()
+        except Exception:
+            pass
         return {'list': out, 'page': int(pg) if str(pg).isdigit() else 1,
                 'pagecount': 1, 'limit': 30, 'total': len(out)}
 
     def detailContent(self, ids):
         raw = ids[0] if isinstance(ids, (list, tuple)) and ids else ids
+        _hit = _detail_cache_get(raw)
+        if _hit is not None:
+            return _hit
         tag, rest = _split(raw)
         if not tag:
             # 首页推荐等场景可能给的是裸 id：默认按第一个平台解析
             tag, rest = self._tags[0], str(raw)
+        try:
+            _preload_all(wait=4.0)
+        except Exception:
+            pass
         o = _obj(tag)
         if not o:
             return {'list': []}
@@ -425,6 +581,10 @@ class Spider:
                     if _fl:
                         it['vod_play_from'] = '$$$'.join(_fl)
                         it['vod_play_url'] = '$$$'.join(_ul)
+        except Exception:
+            pass
+        try:
+            _detail_cache_put(raw, r)
         except Exception:
             pass
         return r

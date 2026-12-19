@@ -13,6 +13,7 @@ import hashlib
 import json
 import random
 import re
+import threading
 import string
 import time
 from urllib.parse import quote, urljoin, urlencode
@@ -181,6 +182,22 @@ def _http_text(url, headers=None, timeout=20):
         raw = resp.read()
         charset = resp.headers.get_content_charset() or "utf-8"
         return raw.decode(charset, errors="replace")
+
+
+def _run_budget(fn, timeout):
+    """带总时限地跑一个可能很慢的外部请求；超时返回 None，绝不让详情页卡住。"""
+    out = {}
+
+    def _worker():
+        try:
+            out["v"] = fn()
+        except Exception as exc:
+            out["e"] = exc
+
+    th = threading.Thread(target=_worker, daemon=True)
+    th.start()
+    th.join(timeout)
+    return out.get("v")
 
 
 def _api_json(url, headers=None, timeout=20):
@@ -1766,7 +1783,7 @@ class Spider(BaseSpider):
             if not aid:
                 continue
             try:
-                eps = self._normalize_eps(self._album_eps(aid))
+                eps = _run_budget(lambda: self._normalize_eps(self._album_eps(aid)), 6.0) or []
             except Exception:
                 eps = []
             if eps:
@@ -1779,7 +1796,7 @@ class Spider(BaseSpider):
         if not album_id:
             return {"list": []}
         detail = _api_json("%s%s?agent_type=1&authcookie=&subkey=%s&subscribe=1"
-                           % (API_DETAIL, quote(album_id), quote(album_id))).get("data") or {}
+                           % (API_DETAIL, quote(album_id), quote(album_id)), timeout=8).get("data") or {}
         if not detail:
             return {"list": []}
         cid = detail.get("channelId")
@@ -1790,24 +1807,24 @@ class Spider(BaseSpider):
         if aid:
             if cid in (1, 5, 16):
                 try:
-                    eps = self._normalize_eps(self._album_eps(aid))
+                    eps = _run_budget(lambda: self._normalize_eps(self._album_eps(aid)), 6.0) or []
                 except Exception:
                     eps = []
                 if len(eps) <= 1:
                     eps = self._normalize_eps(single)
             elif cid == 6:
                 try:
-                    eps = self._normalize_eps(self._variety_eps(aid, detail.get("period")))
+                    eps = _run_budget(lambda: self._normalize_eps(self._variety_eps(aid, detail.get("period"))), 6.0) or []
                 except Exception:
                     eps = []
                 if not eps:
                     try:
-                        eps = self._normalize_eps(self._album_eps(aid))
+                        eps = _run_budget(lambda: self._normalize_eps(self._album_eps(aid)), 6.0) or []
                     except Exception:
                         eps = []
             else:
                 try:
-                    eps = self._normalize_eps(self._album_eps(aid))
+                    eps = _run_budget(lambda: self._normalize_eps(self._album_eps(aid)), 6.0) or []
                 except Exception:
                     eps = []
                 if not eps:
@@ -1816,7 +1833,7 @@ class Spider(BaseSpider):
             eps = self._normalize_eps(single)
         if not eps:
             # 有些条目是「合集/同期影视剧」壳子，本身 0 集，按片名去找同名正片专辑借集数
-            eps = self._borrow_eps_by_name(_dump(detail.get("name")), album_id)
+            eps = _run_budget(lambda: self._borrow_eps_by_name(_dump(detail.get("name")), album_id), 5.0) or []
         people = []
         for group in ("main_charactor", "director"):
             for person in ((detail.get("people") or {}).get(group) or []):
@@ -1827,7 +1844,35 @@ class Spider(BaseSpider):
             # 连一集都没有时给个专辑页，交给壳的嗅探/解析再试，避免列表里出现空白集
             eps = [{"order": 1, "title": "正片", "url": "https://www.iqiyi.com/a_%s.html" % aid,
                     "tvid": "", "vip": False}]
-        _agg_from, _agg_url = self._agg_collect(_dump(detail.get("name")))
+        # 2026-12-19：原来「补线路」三步（聚合/小蜜蜂/山楂）串行跑，每步都是外网搜索，
+        # 一部剧能把详情页拖到一分钟。改成三路并发、总预算 5 秒，超时的线路直接不挂——
+        # 先把详情页给出去，比凑满线路重要。
+        _agg_from, _agg_url = [], []
+        _back_from, _back_url = [], []
+        try:
+            from concurrent.futures import ThreadPoolExecutor, wait as _fwait
+            _nm0 = _dump(detail.get("name"))
+            _ex = ThreadPoolExecutor(max_workers=3)
+            _f_agg = _ex.submit(self._agg_collect, _nm0)
+            _f_xm = _ex.submit(self._xm_collect, _nm0)
+            _f_ytc = _ex.submit(_ytc_collect, _nm0)
+            _fwait([_f_agg, _f_xm, _f_ytc], timeout=5.0)
+
+            def _take(f, dflt=(None, [])):
+                try:
+                    if not f.done() or f.exception() is not None:
+                        return dflt
+                    v = f.result()
+                    return v if isinstance(v, tuple) and len(v) == 2 else dflt
+                except Exception:
+                    return dflt
+
+            _agg_from, _agg_url = _take(_f_agg, ([], []))
+            _back_from, _back_url = _take(_f_xm, ([], []))
+            _ytc_from, _ytc_url = _take(_f_ytc, ([], []))
+            _ex.shutdown(wait=False)
+        except Exception:
+            _ytc_from, _ytc_url = [], []
         backfill = []
         for art in _agg_url:
             backfill.append([part for part in str(art).split("#") if "$" in part])
@@ -1841,8 +1886,8 @@ class Spider(BaseSpider):
         vod_name = _dump(detail.get("name"))
         # 线路来源：山楂／华谊／小蜜蜂。爱奇艺官方线路不再挂（那条常给伪地址），
         # 只有在一条第三方线路都没搜到时才回退，避免整部片没有可播线路。
-        _xm_from, _xm_url = self._xm_collect(vod_name)
-        _ytc_from, _ytc_url = _ytc_collect(vod_name)
+        # 小蜜蜂/山楂两条线已在上面并发拿过（5 秒预算），这里不再串行重跑
+        _xm_from, _xm_url = _back_from, _back_url
         src_from = list(_ytc_from) + list(_agg_from) + list(_xm_from)
         src_url = list(_ytc_url) + list(_agg_url) + list(_xm_url)
         # 单独挂一条「爱奇艺·4K云」：取影探 4K 云原件里最靠前的一条（联通云>天翼云>移动云），
