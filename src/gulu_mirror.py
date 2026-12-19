@@ -852,9 +852,9 @@ class _GuluProtocol:
 # ============ T3 接口 ============
 # ==== 静态镜像（国内免翻墙直连）====
 MIRROR_BASES = [
-    "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/mirror/",
-    "https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@mirror/",
-    "https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/mirror/",
+    "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/mirror2/",
+    "https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@mirror2/",
+    "https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/mirror2/",
 ]
 _MIRROR_TTL = 6 * 3600
 _MIRROR_MEM = {}
@@ -887,7 +887,12 @@ def _mirror_fetch(name):
                     f.write(data)
             except Exception:
                 pass
-            return gzip.decompress(data) if name.endswith(".gz") else data
+            if name.endswith(".gz"):
+                try:
+                    return gzip.decompress(data)
+                except Exception:
+                    return data   # 有些代理会先把 gz 解开再给
+            return data
         except Exception:
             continue
     return None
@@ -902,6 +907,12 @@ def _mirror_index():
     try:
         data = json.loads(raw.decode("utf-8"))
     except Exception:
+        return None
+    if not data.get("list"):
+        try:
+            os.remove(os.path.join(_MIRROR_DIR, "index.json"))
+        except Exception:
+            pass
         return None
     _MIRROR_MEM["index"] = data
     return data

@@ -31,6 +31,21 @@
    "timeout": 60
   },
   {
+   "key": "gulu",
+   "name": "🐱咕噜┃4K免翻墙",
+   "type": 3,
+   "api": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/gulu_mirror.py?v=gm1&k=glM",
+   "searchable": 1,
+   "quickSearch": 1,
+   "filterable": 0,
+   "changeable": 0,
+   "timeout": 60,
+   "style": {
+    "type": "rect",
+    "ratio": 0.75
+   }
+  },
+  {
    "key": "hg",
    "name": "🍎红果",
    "type": 3,
