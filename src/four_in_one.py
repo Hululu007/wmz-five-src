@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+import urllib.parse
 import json
 import re
 import zlib
@@ -34,6 +35,244 @@ _SRC_BASE = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
              'https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@main/src/',
              'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/',
              'https://ghproxy.net/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/')
+
+
+
+# ---------------- 四大平台弹幕（腾讯官方弹幕 → B站 XML，本机小服务中转） ----------------
+_DM_H = {'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)',
+         'Referer': 'https://v.qq.com/'}
+_DM_ALBUM = {}
+_DM_VIDS = {}
+_DM_XC = {}
+_DM_LOCK = threading.Lock()
+_DM_SRV = None
+_DM_PORT = 0
+_DM_DIR = os.path.join(tempfile.gettempdir(), 'xmb_dmk')
+_DM_ALBUM_FILE = os.path.join(tempfile.gettempdir(), 'xmb_dm_album.json')
+
+
+def _dm_get(u, t=12):
+    return urllib.request.urlopen(urllib.request.Request(u, headers=_DM_H), timeout=t).read()
+
+
+def _dm_album_load():
+    try:
+        d = json.loads(open(_DM_ALBUM_FILE, encoding='utf-8').read())
+        if isinstance(d, dict):
+            _DM_ALBUM.update({str(k): str(v) for k, v in d.items() if k and v})
+    except Exception:
+        pass
+
+
+def _dm_album_note(name, album):
+    n = re.sub(r'\s+', '', str(name or ''))
+    a = str(album or '').strip()
+    if not n or not a or len(a) < 6:
+        return
+    if not (a.startswith('mzc') or a.isalnum()):
+        return
+    _DM_ALBUM[n] = a
+    try:
+        old = {}
+        if os.path.exists(_DM_ALBUM_FILE):
+            old = json.loads(open(_DM_ALBUM_FILE, encoding='utf-8').read()) or {}
+        old[n] = a
+        if len(old) > 800:
+            old = dict(list(old.items())[-800:])
+        open(_DM_ALBUM_FILE, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False))
+    except Exception:
+        pass
+
+
+def _dm_album_of(name):
+    if not _DM_ALBUM:
+        _dm_album_load()
+    n = re.sub(r'\s+', '', str(name or ''))
+    if n in _DM_ALBUM:
+        return _DM_ALBUM[n]
+    for k, v in list(_DM_ALBUM.items()):
+        if n and (n in k or k in n):
+            return v
+    return ''
+
+
+def _dm_vids(album):
+    now = time.time()
+    hit = _DM_VIDS.get(album)
+    if hit and now - hit[0] < 6 * 3600:
+        return hit[1]
+    try:
+        raw = _dm_get('https://node.video.qq.com/x/api/float_vinfo2?cid=%s' % album)
+        d = json.loads(raw.decode('utf-8', 'replace'))
+
+        def _f(o):
+            if isinstance(o, dict):
+                if 'video_ids' in o:
+                    return o
+                for v in o.values():
+                    r = _f(v)
+                    if r:
+                        return r
+            return None
+
+        vids = (_f(d) or {}).get('video_ids') or []
+    except Exception:
+        vids = []
+    _DM_VIDS[album] = (now, vids)
+    return vids
+
+
+def _dm_tx_xml(vid, budget=9.0):
+    now = time.time()
+    hit = _DM_XC.get(vid)
+    if hit and now - hit[0] < 6 * 3600:
+        return hit[1]
+    try:
+        p = os.path.join(_DM_DIR, vid + '.xml')
+        if os.path.exists(p) and now - os.path.getmtime(p) < 6 * 3600:
+            data = open(p, 'rb').read()
+            if len(data) > 200:
+                _DM_XC[vid] = (now, data)
+                return data
+    except Exception:
+        pass
+    t0 = time.time()
+    items = []
+    try:
+        base = json.loads(_dm_get('https://dm.video.qq.com/barrage/base/' + vid).decode('utf-8', 'replace'))
+        keys = sorted((base.get('segment_index') or {}).keys(), key=lambda x: int(x))
+    except Exception:
+        keys = []
+
+    def _one(k):
+        try:
+            s = int(k)
+            u = 'https://dm.video.qq.com/barrage/segment/%s/t/v1/%d/%d' % (vid, s, s + 30000)
+            j = json.loads(_dm_get(u).decode('utf-8', 'replace'))
+            r = []
+            for it in (j.get('barrage_list') or []):
+                try:
+                    c = str(it.get('content') or '').replace('\n', ' ').strip()
+                    if c:
+                        r.append((int(float(it.get('time_offset') or 0)) / 1000.0, c))
+                except Exception:
+                    pass
+            return r
+        except Exception:
+            return []
+
+    if keys:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+            for r in ex.map(_one, keys):
+                items.extend(r)
+                if time.time() - t0 > budget:
+                    break
+    items.sort()
+    esc = [(t, c.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')) for t, c in items]
+    head = ('<?xml version="1.0" encoding="UTF-8"?><i><chatserver>chat.bilibili.com</chatserver>'
+            '<chatid>%s</chatid><mission>0</mission><maxlimit>99999</maxlimit>' % vid)
+    body = ''.join('<d p="%.2f,1,25,16777215,0,0,0,0">%s</d>' % (t, c) for t, c in esc)
+    data = (head + body + '</i>').encode('utf-8')
+    _DM_XC[vid] = (now, data)
+    try:
+        if not os.path.isdir(_DM_DIR):
+            os.makedirs(_DM_DIR, exist_ok=True)
+        import gzip as _gz
+        open(os.path.join(_DM_DIR, vid + '.xml'), 'wb').write(data)
+    except Exception:
+        pass
+    return data
+
+
+def _dm_serve():
+    global _DM_SRV, _DM_PORT
+    if _DM_SRV is not None:
+        return _DM_PORT
+    try:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import urllib.parse as _up
+
+        class _H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                return
+
+            def do_GET(self):
+                try:
+                    q = _up.parse_qs(_up.urlparse(self.path).query)
+                    vid = (q.get('vid') or [''])[0]
+                    if not re.match(r'^[A-Za-z0-9_\-]{6,40}$', vid or ''):
+                        self.send_response(400)
+                        self.send_header('Content-Length', '0')
+                        self.end_headers()
+                        return
+                    try:
+                        data = _dm_tx_xml(vid)
+                    except Exception:
+                        data = b'<?xml version="1.0"?><i></i>'
+                    try:
+                        import gzip as _gz
+                        _g = 'gzip' in (self.headers.get('Accept-Encoding') or '').lower()
+                        if _g:
+                            data = _gz.compress(data, 6)
+                    except Exception:
+                        _g = False
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/xml; charset=utf-8')
+                    if _g:
+                        self.send_header('Content-Encoding', 'gzip')
+                    self.send_header('Content-Length', str(len(data)))
+                    self.send_header('Access-Control-Allow-Origin', '*')
+                    self.end_headers()
+                    self.wfile.write(data)
+                except Exception:
+                    pass
+
+            def do_HEAD(self):
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/xml; charset=utf-8')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+
+        srv = ThreadingHTTPServer(('127.0.0.1', 0), _H)
+        srv.daemon_threads = True
+        _DM_PORT = int(srv.server_address[1])
+        _DM_SRV = srv
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return _DM_PORT
+    except Exception:
+        return 0
+
+
+def _dm_url(name, ep):
+    try:
+        album = _dm_album_of(name)
+        if not album:
+            return ''
+        vids = _dm_vids(album)
+        ep = int(ep or 0)
+        if not vids or ep < 1 or ep > len(vids):
+            return ''
+        port = _dm_serve()
+        if not port:
+            return ''
+        return 'http://127.0.0.1:%d/dm?vid=%s' % (port, vids[ep - 1])
+    except Exception:
+        return ''
+
+
+def _dm_push(u):
+    def _run():
+        try:
+            q = ('http://127.0.0.1:9978/action?do=refresh&type=danmaku&path='
+                 + urllib.parse.quote(u, safe=''))
+            urllib.request.urlopen(urllib.request.Request(q, headers={'User-Agent': 'okhttp/3.12.0'}), timeout=1).read()
+        except Exception:
+            pass
+    try:
+        threading.Thread(target=_run, daemon=True).start()
+    except Exception:
+        pass
+# ---------------- 弹幕结束 ----------------
 
 
 _DETAIL_CACHE = {}
@@ -564,6 +803,11 @@ class Spider:
             it = (r.get('list') or [{}])[0]
             if it:
                 it['vod_id'] = '%s|%s' % (tag, it.get('vod_id') or rest)
+                if tag == 'tx':
+                    try:
+                        _dm_album_note(it.get('vod_name'), rest)
+                    except Exception:
+                        pass
                 it['vod_play_url'] = _tag_play_urls(tag, it.get('vod_play_url'))
                 # 详情页只留平台官方线，网盘线一律不挂（网盘走独立站点搜索）
                 _f = str(it.get('vod_play_from') or '')
@@ -600,4 +844,19 @@ class Spider:
             r = o.playerContent(flag, rest, vipFlags) or {}
         except Exception:
             r = {}
-        return r if isinstance(r, dict) else {'parse': 0, 'url': '', 'header': {}}
+        if not isinstance(r, dict):
+            return {'parse': 0, 'url': '', 'header': {}}
+        try:
+            _p = str(rest).split('|')
+            _nm = _p[1] if len(_p) > 2 else ''
+            _ep = int(_p[2]) if len(_p) > 2 and str(_p[2]).isdigit() else 0
+            if tag == 'tx' and _nm and _ep and r.get('url'):
+                _u = _dm_url(_nm, _ep)
+                if _u:
+                    r['danmaku'] = [{'name': '四大平台弹幕', 'url': _u}]
+                    r['danmu'] = _u
+                    r['danmaku_url'] = _u
+                    _dm_push(_u)
+        except Exception:
+            pass
+        return r
