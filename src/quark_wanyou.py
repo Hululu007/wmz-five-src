@@ -1670,6 +1670,8 @@ class Spider(Spider):
 import os, tempfile, threading, time, json, re, zlib
 import urllib.request, urllib.parse, concurrent.futures
 _DM_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)'
+_DM_UW = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+          ' (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')
 _DM_MAP = {}
 _DM_DIR = os.path.join(tempfile.gettempdir(), 'xmb_dmu')
 _DM_MAP_FILE = os.path.join(_DM_DIR, 'map.json')
@@ -1725,6 +1727,33 @@ def _dm_map_save():
         pass
 
 
+def _dm_dirmk():
+    try:
+        if not os.path.isdir(_DM_DIR):
+            os.makedirs(_DM_DIR, exist_ok=True)
+    except Exception:
+        pass
+
+
+def _jc_load(fn, ttl=6 * 3600):
+    try:
+        p_ = os.path.join(_DM_DIR, fn)
+        if os.path.exists(p_) and time.time() - os.path.getmtime(p_) < ttl:
+            return json.loads(open(p_, encoding='utf-8').read())
+    except Exception:
+        pass
+    return None
+
+
+def _jc_save(fn, obj):
+    try:
+        _dm_dirmk()
+        open(os.path.join(_DM_DIR, fn), 'w', encoding='utf-8').write(
+            json.dumps(obj, ensure_ascii=False))
+    except Exception:
+        pass
+
+
 def _dm_note_detail(r):
     """详情阶段记录 播放id -> (剧名, 集号)，供播放阶段反查。"""
     try:
@@ -1760,7 +1789,7 @@ _DM3_BASE = 'https://dm.66608880.xyz/87654321'
 _DM3_C = {}
 
 
-def _dm3_get(path, timeout=20, retries=2):
+def _dm3_get(path, timeout=12, retries=1):
     for i in range(max(1, retries)):
         try:
             req = urllib.request.Request(_DM3_BASE + path, headers={'User-Agent': 'okhttp/3.12.0'})
@@ -1837,6 +1866,10 @@ def _iq_album(name):
     hit = _IQ_C.get(key)
     if hit and time.time() - hit[0] < 6 * 3600:
         return hit[1]
+    db = _jc_load('iq_aid.json') or {}
+    if db.get(key):
+        _IQ_C[key] = (time.time(), db[key])
+        return db[key]
     aid, best = '', None
     try:
         u = ('https://search.video.iqiyi.com/o?if=html5&key=%s&pageNum=1&pageSize=12'
@@ -1854,11 +1887,18 @@ def _iq_album(name):
             aid = best
     except Exception:
         pass
+    if aid:
+        db = _jc_load('iq_aid.json') or {}
+        db[key] = aid
+        _jc_save('iq_aid.json', db)
     _IQ_C[key] = (time.time(), aid)
     return aid
 
 
 def _iq_eps(aid):
+    cached = _jc_load('iq_eps_%s.json' % aid)
+    if cached:
+        return {int(k): v for k, v in cached.items()}
     out = {}
     for p in range(1, 4):
         try:
@@ -1880,6 +1920,8 @@ def _iq_eps(aid):
                 n = 0
             if n and e.get('tvId') and n not in out:
                 out[n] = str(e.get('tvId'))
+    if out:
+        _jc_save('iq_eps_%s.json' % aid, {str(k): v for k, v in out.items()})
     return out
 
 
@@ -1918,7 +1960,7 @@ def _iq_xml(name, ep):
         except Exception:
             return ''
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
         txts = list(ex.map(_seg, range(1, 17)))
     items = []
     for txt in txts:
@@ -1996,15 +2038,70 @@ def _yk_call(obj):
     return json.loads(_yk_opener().open(req, timeout=15).read().decode('utf-8', 'replace'))
 
 
+def _dm_name_variants(name):
+    """剧名变体：原名、去标点、按 ·:：- 分段取后段（优酷搜索对含·的长名会风控）"""
+    raw = re.sub(r'\s+', '', str(name or ''))
+    out = [raw]
+    for sep in ('·', ':', '：', '—', '-', '－'):
+        if sep in raw:
+            tail = raw.split(sep)[-1].strip()
+            if len(tail) >= 2:
+                out.append(tail)
+            head = raw.split(sep)[0].strip()
+            if len(head) >= 2:
+                out.append(head)
+    cl = _dm_clean(raw)
+    if cl and cl not in out:
+        out.append(cl)
+    seen, res = set(), []
+    for x in out:
+        if x and x not in seen:
+            seen.add(x)
+            res.append(x)
+    return res[:2]
+
+
+def _yk_search_html(kw):
+    op = _yk_opener()
+    if not getattr(op, '_dm_warm', False):
+        try:
+            op.open(urllib.request.Request(
+                'https://www.youku.com/',
+                headers={'User-Agent': _DM_UW, 'Referer': 'https://www.youku.com/'}), timeout=10).read()
+        except Exception:
+            pass
+        op._dm_warm = True
+    try:
+        u = 'https://so.youku.com/search_video/q_' + urllib.parse.quote(kw)
+        r = urllib.request.Request(u, headers={
+            'User-Agent': _DM_UW, 'Referer': 'https://www.youku.com/',
+            'Accept-Language': 'zh-CN,zh;q=0.9'})
+        h = op.open(r, timeout=15).read().decode('utf-8', 'replace')
+    except Exception:
+        return ''
+    if len(h) < 3000 or 'punish' in h:
+        return ''
+    return h
+
+
 def _yk_find(name):
     key = _dm_norm(name)
     hit = _YK_C.get(key)
     if hit and time.time() - hit[0] < 6 * 3600:
         return hit[1]
+    db = _jc_load('yk_map.json') or {}
+    if key in db and db[key]:
+        out = {int(k): v for k, v in db[key].items()}
+        _YK_C[key] = (time.time(), out)
+        return out
     out = {}
-    try:
-        h = _dm_get('https://so.youku.com/search_video/q_' + urllib.parse.quote(re.sub(r'\s+', '', str(name))),
-                    15, 'https://www.youku.com/').decode('utf-8', 'replace')
+    t_end = time.time() + 3.0
+    for kw in _dm_name_variants(name):
+        if time.time() > t_end:
+            break
+        h = _yk_search_html(kw)
+        if not h:
+            break
         for m in re.finditer(r'"displayName":"(\d+)","chapterName":"[^"]*","videoId":"([^"]+)"', h):
             out.setdefault(int(m.group(1)), m.group(2))
         if not out:
@@ -2012,8 +2109,12 @@ def _yk_find(name):
                 mm = re.search(r'(\d{1,4})\s*$', m.group(2))
                 if mm:
                     out.setdefault(int(mm.group(1)), m.group(1))
-    except Exception:
-        out = {}
+        if out:
+            break
+    if out:
+        db = _jc_load('yk_map.json') or {}
+        db[key] = {str(k): v for k, v in out.items()}
+        _jc_save('yk_map.json', db)
     _YK_C[key] = (time.time(), out)
     return out
 
@@ -2058,7 +2159,7 @@ def _yk_xml(name, ep):
     except Exception:
         pass
     items = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
         for part in ex.map(lambda mt: _yk_para(base, mt), range(0, 61)):
             if part:
                 items.extend(part)
@@ -2081,8 +2182,55 @@ def _yk_xml(name, ep):
 
 
 # ---------- 取数 + 本地服务 ----------
+_DM_INF = {}
+_DM_ILK = threading.Lock()
+
+
+def _dm_prefetch(name, ep):
+    """后台预取：一开播就拉，壳子来取时通常已就绪"""
+    try:
+        key = (re.sub(r'\s+', '', str(name)), max(1, int(ep or 1)))
+    except Exception:
+        return
+    if not key[0]:
+        return
+    with _DM_ILK:
+        if key in _DM_INF:
+            return
+        ev = threading.Event()
+        _DM_INF[key] = [ev, None]
+
+    def run():
+        try:
+            d = _dm_fetch(key[0], key[1])
+        except Exception:
+            d = b''
+        _DM_INF[key] = [ev, d]
+        ev.set()
+
+    try:
+        threading.Thread(target=run, daemon=True).start()
+    except Exception:
+        pass
+
+
+def _dm_wait(name, ep, timeout=40):
+    key = (re.sub(r'\s+', '', str(name)), max(1, int(ep or 1)))
+    _dm_prefetch(*key)
+    ent = _DM_INF.get(key)
+    if ent:
+        ent[0].wait(timeout)
+        if ent[1]:
+            return ent[1]
+    try:
+        return _dm_fetch(*key)
+    except Exception:
+        return b''
+
+
 def _dm_fetch(name, ep):
-    for fn in (_iq_xml, _yk_xml, _dm3_xml):
+    """优酷官方优先（最快命中率最高），其次爱奇艺官方，最后聚合兜底"""
+    for fn in (_yk_xml, _iq_xml, _dm3_xml):
         try:
             d = fn(name, ep)
         except Exception:
@@ -2094,6 +2242,7 @@ def _dm_fetch(name, ep):
 
 def _dm_url(name, ep):
     try:
+        _dm_prefetch(name, ep)
         port = _dm_serve()
         if not port:
             return ''
@@ -2124,7 +2273,7 @@ def _dm_serve():
                     except Exception:
                         ep = 1
                     try:
-                        data = _dm_fetch(nm, ep) or b''
+                        data = _dm_wait(nm, ep, 40) or b''
                     except Exception:
                         data = b''
                     if len(data) < 60:
@@ -2194,6 +2343,14 @@ try:
         r = _DM_OD(self, *a, **kw)
         try:
             _dm_note_detail(r)
+            for it in (r.get('list') or [])[:1]:
+                nm = re.sub(r'\s+', '', str(it.get('vod_name') or ''))
+                pu = str(it.get('vod_play_url') or '')
+                segs = [x for x in pu.split('$$$')[0].split('#') if x]
+                if nm and segs:
+                    _dm_prefetch(nm, 1)
+                    if len(segs) > 1:
+                        _dm_prefetch(nm, len(segs))
         except Exception:
             pass
         return r
