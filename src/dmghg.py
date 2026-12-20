@@ -1750,7 +1750,7 @@ try:
             if nm and ep and isinstance(r, dict):
                 u = _dm_url(nm, ep)
                 if u:
-                    r['danmaku'] = [{'name': '弹幕', 'url': u}]
+                    r['danmaku'] = [{'name': '优酷弹幕', 'url': u}]
                     r['danmu'] = u
                     r['danmaku_url'] = u
         except Exception:
