@@ -447,16 +447,303 @@ def _dm3_xml(name, ep):
     return d if len(d) > 60 else b''
 
 
+# ---------------- 爱奇艺官方弹幕 ----------------
+_IQ_C = {}
+
+
+def _iq_album(name):
+    key = _dm_norm(name)
+    hit = _IQ_C.get(key)
+    if hit and time.time() - hit[0] < 6 * 3600:
+        return hit[1], hit[2]
+    aid, title = '', ''
+    try:
+        u = ('https://search.video.iqiyi.com/o?if=html5&key=%s&pageNum=1&pageSize=12'
+             % urllib.parse.quote(re.sub(r'\s+', '', str(name))))
+        d = json.loads(_dm_get(u).decode('utf-8', 'replace'))
+        best = None
+        for x in ((d.get('data') or {}).get('docinfos') or []):
+            a = x.get('albumDocInfo') or {}
+            t = str(a.get('albumTitle') or '')
+            if _dm_norm(t) == key:
+                aid, title = a.get('albumId'), t
+                break
+            if best is None and key and key in _dm_norm(t):
+                best = (a.get('albumId'), t)
+        if not aid and best:
+            aid, title = best
+    except Exception:
+        pass
+    _IQ_C[key] = (time.time(), aid, title)
+    return aid, title
+
+
+def _iq_eps(aid):
+    out = {}
+    for p in range(1, 4):
+        try:
+            u = 'https://pcw-api.iqiyi.com/albums/album/avlistinfo?aid=%s&page=%d&size=50' % (aid, p)
+            d = json.loads(_dm_get(u).decode('utf-8', 'replace'))
+        except Exception:
+            break
+        lst = (d.get('data') or {}).get('epsodelist') or []
+        if not lst:
+            break
+        for e in lst:
+            n = e.get('itemNumber') or e.get('order')
+            m = re.search(r'第\s*(\d+)\s*集', str(e.get('name') or ''))
+            if m:
+                n = int(m.group(1))
+            try:
+                n = int(n or 0)
+            except Exception:
+                n = 0
+            if n and e.get('tvId') and n not in out:
+                out[n] = str(e.get('tvId'))
+    return out
+
+
+def _iq_seg(tvid, n):
+    s_ = str(tvid)
+    u = 'https://cmts.iqiyi.com/bullet/%s/%s/%s_300_%d.z' % (s_[-4:-2], s_[-2:], s_, n)
+    try:
+        raw = _dm_get(u, 12)
+        try:
+            return zlib.decompress(raw).decode('utf-8', 'replace')
+        except Exception:
+            import gzip as _gz
+            return _gz.decompress(raw).decode('utf-8', 'replace')
+    except Exception:
+        return ''
+
+
+def _iq_xml(name, ep):
+    try:
+        ep = int(ep or 0)
+    except Exception:
+        ep = 0
+    if ep < 1:
+        return b''
+    aid, title = _iq_album(name)
+    if not aid:
+        return b''
+    m = _iq_eps(aid)
+    tv = m.get(ep)
+    if not tv:
+        return b''
+    p = os.path.join(_DM3_DIR, 'iq_%s.xml' % tv)
+    try:
+        if os.path.exists(p) and time.time() - os.path.getmtime(p) < 6 * 3600:
+            d = open(p, 'rb').read()
+            if len(d) > 200:
+                return d
+    except Exception:
+        pass
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
+        txts = list(ex.map(lambda n: _iq_seg(tv, n), range(1, 17)))
+    items = []
+    for txt in txts:
+        if not txt:
+            continue
+        for blk in re.findall(r'<bulletInfo>(.*?)</bulletInfo>', txt, re.S):
+            c = re.search(r'<content>(.*?)</content>', blk, re.S)
+            t = re.search(r'<showTime>(\d+)</showTime>', blk)
+            col = re.search(r'<color>([0-9a-fA-F]{6})</color>', blk)
+            if not (c and t):
+                continue
+            body = c.group(1).replace('<![CDATA[', '').replace(']]>', '').strip()
+            if not body:
+                continue
+            try:
+                ms = int(t.group(1))
+            except Exception:
+                ms = 0
+            items.append((ms / 1000.0 if ms > 10000 else float(ms), body,
+                          int(col.group(1), 16) if col else 16777215))
+    items.sort()
+    head = ('<?xml version="1.0" encoding="UTF-8"?><i><chatserver>chat.bilibili.com</chatserver>'
+            '<chatid>iq%s</chatid><mission>0</mission><maxlimit>99999</maxlimit>' % tv)
+    body = ''.join('<d p="%.2f,1,25,%d,0,0,0,0">%s</d>'
+                   % (t, c, x.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
+                   for t, x, c in items)
+    data = (head + body + '</i>').encode('utf-8')
+    if len(data) > 200:
+        try:
+            if not os.path.isdir(_DM3_DIR):
+                os.makedirs(_DM3_DIR, exist_ok=True)
+            open(p, 'wb').write(data)
+        except Exception:
+            pass
+    return data
+
+
+# ---------------- 优酷官方弹幕 ----------------
+_YK_LOCK = threading.Lock()
+_YK_OP = None
+_YK_TK = {'t': 0, 'v': ''}
+_YK_C = {}
+_YK_APP = '24679788'
+_YK_URL = 'https://acs.youku.com/h5/mopen.youku.danmu.list/1.0/'
+
+
+def _yk_opener():
+    global _YK_OP
+    if _YK_OP is None:
+        import http.cookiejar as _cj
+        jr = _cj.CookieJar()
+        _YK_OP = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jr))
+        _YK_OP._dm_jar = jr
+    return _YK_OP
+
+
+def _yk_token():
+    op = _yk_opener()
+    for c in op._dm_jar:
+        if c.name == '_m_h5_tk':
+            return str(c.value).split('_')[0]
+    return ''
+
+
+def _yk_call(obj):
+    import hashlib
+    op = _yk_opener()
+    data = json.dumps(obj, separators=(',', ':'))
+    t = str(int(time.time() * 1000))
+    token = _yk_token()
+    body = 'data=' + urllib.parse.quote(data)
+    sign = hashlib.md5(('%s&%s&%s&%s' % (token, t, _YK_APP, data)).encode()).hexdigest()
+    q = ('jsv=2.5.1&appKey=%s&t=%s&sign=%s&api=mopen.youku.danmu.list&v=1.0'
+         '&type=originaljson&dataType=json' % (_YK_APP, t, sign))
+    req = urllib.request.Request(_YK_URL + '?' + q, data=body.encode(), headers={
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)',
+        'Referer': 'https://v.youku.com/', 'Content-Type': 'application/x-www-form-urlencoded'},
+        method='POST')
+    raw = op.open(req, timeout=15).read().decode('utf-8', 'replace')
+    return json.loads(raw)
+
+
+def _yk_find(name):
+    key = _dm_norm(name)
+    hit = _YK_C.get(key)
+    if hit and time.time() - hit[0] < 6 * 3600:
+        return hit[1]
+    out = {}
+    try:
+        u = 'https://so.youku.com/search_video/q_' + urllib.parse.quote(re.sub(r'\s+', '', str(name)))
+        h = _dm_get(u, 15).decode('utf-8', 'replace')
+        for m in re.finditer(r'"displayName":"(\d+)","chapterName":"[^"]*","videoId":"([^"]+)"', h):
+            n = int(m.group(1))
+            if n and n not in out:
+                out[n] = m.group(2)
+        if not out:
+            # 退化：按标题里的集号配
+            for m in re.finditer(r'"videoId":"([^"]+)"[^{}]{0,400}?"title":"([^"]+)"', h):
+                mm = re.search(r'(\d{1,4})\s*$', m.group(2))
+                if mm:
+                    out.setdefault(int(mm.group(1)), m.group(1))
+    except Exception:
+        out = {}
+    _YK_C[key] = (time.time(), out)
+    return out
+
+
+def _yk_para(base, mat):
+    try:
+        r = _yk_call(dict(base, mat=mat))
+    except Exception:
+        return []
+    inner = (r.get('data') or {}).get('result')
+    if not inner:
+        return []
+    try:
+        arr = ((json.loads(inner).get('data') or {}).get('result')) or []
+    except Exception:
+        return []
+    return [(int(x.get('playat') or 0) / 1000.0, str(x.get('content') or '').strip()) for x in arr]
+
+
+def _yk_xml(name, ep):
+    try:
+        ep = int(ep or 0)
+    except Exception:
+        ep = 0
+    if ep < 1:
+        return b''
+    m = _yk_find(name)
+    vid = m.get(ep)
+    if not vid:
+        return b''
+    p = os.path.join(_DM3_DIR, 'yk_%s.xml' % vid)
+    try:
+        if os.path.exists(p) and time.time() - os.path.getmtime(p) < 6 * 3600:
+            d = open(p, 'rb').read()
+            if len(d) > 200:
+                return d
+    except Exception:
+        pass
+    base = {'vid': vid, 'type': 1, 'guid': 'xmb%d' % (int(time.time()) % 100000),
+            'pid': 0, 'sver': '3.1.0', 'ctime': 0, 'mcount': 1}
+
+    def _one(mat):
+        with _YK_LOCK:
+            try:
+                if mat == 0:
+                    _yk_call(dict(base, mat=0))  # 预热拿 token
+                r = _yk_call(dict(base, mat=mat))
+            except Exception:
+                return []
+        inner = (r.get('data') or {}).get('result')
+        if not inner:
+            return []
+        try:
+            arr = ((json.loads(inner).get('data') or {}).get('result')) or []
+        except Exception:
+            return []
+        return [(int(x.get('playat') or 0) / 1000.0, str(x.get('content') or '').strip()) for x in arr]
+
+    with _YK_LOCK:
+        try:
+            _yk_call(dict(base, mat=0))  # 预热拿 token，之后并发才不会被判定非法请求
+        except Exception:
+            pass
+    items = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        for part in ex.map(lambda mt: (_yk_para(base, mt)), range(0, 61)):
+            if part:
+                items.extend(part)
+    items = [x for x in items if x[1]]
+    items.sort()
+    head = ('<?xml version="1.0" encoding="UTF-8"?><i><chatserver>chat.bilibili.com</chatserver>'
+            '<chatid>yk%s</chatid><mission>0</mission><maxlimit>99999</maxlimit>' % vid)
+    body = ''.join('<d p="%.2f,1,25,16777215,0,0,0,0">%s</d>'
+                   % (t, x.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
+                   for t, x in items)
+    data = (head + body + '</i>').encode('utf-8')
+    if len(data) > 200:
+        try:
+            if not os.path.isdir(_DM3_DIR):
+                os.makedirs(_DM3_DIR, exist_ok=True)
+            open(p, 'wb').write(data)
+        except Exception:
+            pass
+    return data
+
+
 def _dm_fetch(name, ep, tag=''):
-    """统一入口：腾讯线优先官方，其它线优先 dm3，互相兜底。先 dm3 再官方只用一个循环表达。"""
-    order = ('tx', 'dm3') if tag == 'tx' else ('dm3', 'tx')
+    """各线路优先自己的官方弹幕，拿不到再按 dm3 → 腾讯官方 兜底。"""
+    order = {'tx': ('tx', 'dm3'), 'iq': ('iq', 'dm3', 'tx'),
+             'yk': ('yk', 'dm3', 'tx'), 'mg': ('dm3', 'tx')}.get(tag, ('dm3', 'tx'))
     for src in order:
         try:
-            if src == 'dm3':
+            if src == 'iq':
+                d = _iq_xml(name, ep)
+            elif src == 'yk':
+                d = _yk_xml(name, ep)
+            elif src == 'dm3':
                 d = _dm3_xml(name, ep)
             else:
-                vid = _dm_resolve(name, ep)
-                d = _dm_tx_xml(vid) if vid else b''
+                _v = _dm_resolve(name, ep)
+                d = _dm_tx_xml(_v) if _v else b''
         except Exception:
             d = b''
         if d and len(d) > 400:
