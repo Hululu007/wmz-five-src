@@ -1356,17 +1356,25 @@ def _yk_search_html(kw):
         except Exception:
             pass
         op._dm_warm = True
-    try:
-        u = 'https://so.youku.com/search_video/q_' + urllib.parse.quote(kw)
-        r = urllib.request.Request(u, headers={
-            'User-Agent': _DM_UW, 'Referer': 'https://www.youku.com/',
-            'Accept-Language': 'zh-CN,zh;q=0.9'})
-        h = op.open(r, timeout=15).read().decode('utf-8', 'replace')
-    except Exception:
-        return ''
-    if len(h) < 3000 or 'punish' in h:
-        return ''
-    return h
+    u = 'https://so.youku.com/search_video/q_' + urllib.parse.quote(kw)
+    for attempt in (0, 1):
+        try:
+            r = urllib.request.Request(u, headers={
+                'User-Agent': _DM_UW, 'Referer': 'https://www.youku.com/',
+                'Accept-Language': 'zh-CN,zh;q=0.9'})
+            h = op.open(r, timeout=15).read().decode('utf-8', 'replace')
+        except Exception:
+            h = ''
+        if len(h) > 3000 and 'punish' not in h:
+            return h
+        if attempt == 0:
+            time.sleep(1.2)
+            try:
+                op.open(urllib.request.Request('https://www.youku.com/',
+                        headers={'User-Agent': _DM_UW}), timeout=8).read()
+            except Exception:
+                pass
+    return ''
 
 
 def _yk_find(name):
@@ -1467,6 +1475,61 @@ def _yk_xml(name, ep):
 
 
 # ---------- 取数 + 本地服务 ----------
+_DM_INF = {}
+_DM_ILK = threading.Lock()
+
+
+def _dm_prefetch(name, ep):
+    """后台预取：一开播就拉，壳子来取时通常已就绪"""
+    try:
+        key = (re.sub(r'\s+', '', str(name)), max(1, int(ep or 1)))
+    except Exception:
+        return
+    if not key[0]:
+        return
+    with _DM_ILK:
+        if key in _DM_INF:
+            return
+        ev = threading.Event()
+        _DM_INF[key] = [ev, None]
+
+    def run():
+        try:
+            d = _dm_fetch(key[0], key[1])
+        except Exception:
+            d = b''
+        _DM_INF[key] = [ev, d]
+        ev.set()
+
+    try:
+        threading.Thread(target=run, daemon=True).start()
+    except Exception:
+        pass
+
+
+def _dm_wait(name, ep, timeout=40):
+    key = (re.sub(r'\s+', '', str(name)), max(1, int(ep or 1)))
+    _dm_prefetch(*key)
+    ent = _DM_INF.get(key)
+    if ent:
+        ent[0].wait(timeout)
+        if ent[1]:
+            return ent[1]
+    try:
+        return _dm_fetch(*key)
+    except Exception:
+        return b''
+
+
+def _dm_fetch(name, ep):
+    """只取优酷官方弹幕"""
+    try:
+        d = _yk_xml(name, ep)
+    except Exception:
+        d = b''
+    return d if d and len(d) > 400 else b''
+
+
 _DM_INF = {}
 _DM_ILK = threading.Lock()
 
