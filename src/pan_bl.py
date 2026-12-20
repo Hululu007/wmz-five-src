@@ -231,7 +231,7 @@ _DM3_BASE = 'https://dm.66608880.xyz/87654321'
 _DM3_C = {}
 
 
-def _dm3_get(path, timeout=12, retries=1):
+def _dm3_get(path, timeout=10, retries=2):
     for i in range(max(1, retries)):
         try:
             req = urllib.request.Request(_DM3_BASE + path, headers={'User-Agent': 'okhttp/3.12.0'})
@@ -692,7 +692,7 @@ def _dm_prefetch(name, ep):
         pass
 
 
-def _dm_wait(name, ep, timeout=40):
+def _dm_wait(name, ep, timeout=12):
     key = (re.sub(r'\s+', '', str(name)), max(1, int(ep or 1)))
     _dm_prefetch(*key)
     ent = _DM_INF.get(key)
@@ -700,6 +700,8 @@ def _dm_wait(name, ep, timeout=40):
         ent[0].wait(timeout)
         if ent[1]:
             return ent[1]
+        if ent[0].is_set():
+            return b''
     try:
         return _dm_fetch(*key)
     except Exception:
@@ -800,11 +802,10 @@ def _dm_serve():
             def do_GET(self):
                 try:
                     q = _up.parse_qs(_up.urlparse(self.path).query)
-                    nm = _up.unquote((q.get('n') or [''])[0])
-                    try:
-                        ep = int((q.get('ep') or ['1'])[0])
-                    except Exception:
-                        ep = 1
+                    nm = _up.unquote((q.get('n') or q.get('name') or q.get('title') or [''])[0])
+                    _epr = (q.get('ep') or q.get('episode') or q.get('epi') or ['1'])[0]
+                    _mm = re.search(r'(\d+)', str(_epr))
+                    ep = int(_mm.group(1)) if _mm else 1
                     try:
                         data = _dm_wait(nm, ep, 40) or b''
                     except Exception:
@@ -835,7 +836,15 @@ def _dm_serve():
                 self.send_header('Content-Length', '0')
                 self.end_headers()
 
-        srv = ThreadingHTTPServer(('127.0.0.1', 0), _DH)
+        srv = None
+        for _p in (9800, 0):
+            try:
+                srv = ThreadingHTTPServer(('127.0.0.1', _p), _DH)
+                break
+            except Exception:
+                srv = None
+        if srv is None:
+            return 0
         srv.daemon_threads = True
         _DM_PORT = int(srv.server_address[1])
         _DM_SRV = srv
