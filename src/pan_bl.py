@@ -514,24 +514,16 @@ def _yk_search_html(kw):
             pass
         op._dm_warm = True
     u = 'https://so.youku.com/search_video/q_' + urllib.parse.quote(kw)
-    for attempt in (0, 1):
-        try:
-            r = urllib.request.Request(u, headers={
-                'User-Agent': _DM_UW, 'Referer': 'https://www.youku.com/',
-                'Accept-Language': 'zh-CN,zh;q=0.9'})
-            h = op.open(r, timeout=15).read().decode('utf-8', 'replace')
-        except Exception:
-            h = ''
-        if len(h) > 3000 and 'punish' not in h:
-            return h
-        if attempt == 0:
-            time.sleep(1.2)
-            try:
-                op.open(urllib.request.Request('https://www.youku.com/',
-                        headers={'User-Agent': _DM_UW}), timeout=8).read()
-            except Exception:
-                pass
-    return ''
+    try:
+        r = urllib.request.Request(u, headers={
+            'User-Agent': _DM_UW, 'Referer': 'https://www.youku.com/',
+            'Accept-Language': 'zh-CN,zh;q=0.9'})
+        h = op.open(r, timeout=8).read().decode('utf-8', 'replace')
+    except Exception:
+        return ''
+    if len(h) < 3000 or 'punish' in h:
+        return ''
+    return h
 
 
 def _yk_find(name):
@@ -544,6 +536,42 @@ def _yk_find(name):
         out = {int(k): v for k, v in db[key].items()}
         _YK_C[key] = (time.time(), out)
         return out
+    # 一、先用公开聚合索引定位优酷剧集ID（国内直连，不受优酷网页风控影响）
+    for _cand in _dm_name_variants(name):
+      try:
+        raw = _dm3_get('/api/v2/search/episodes?anime=' + urllib.parse.quote(_cand))
+        if raw:
+            dd = json.loads(raw.decode('utf-8', 'replace'))
+            best, bs = None, 0
+            for a in (dd.get('animes') or []):
+                eps = a.get('episodes') or []
+                if not any('youku' in str(e.get('url') or '').lower() for e in eps):
+                    continue
+                tn = _dm_norm(re.split(r'[（(\[【]', str(a.get('animeTitle') or ''))[0])
+                sc = 3 if tn == key else (2 if (key and _dm_clean(tn) == _dm_clean(name)) else 0)
+                if sc == 0 and key and tn and (key in tn or tn in key):
+                    sc = 1
+                if sc > bs:
+                    best, bs = a, sc
+            if best and bs >= 2:
+                got = {}
+                for e in (best.get('episodes') or []):
+                    u = str(e.get('url') or '')
+                    mm = re.search(r'[?&]vid=([A-Za-z0-9=]+)', u) or re.search(r'/id_([A-Za-z0-9=]+)\.html', u)
+                    if not mm:
+                        continue
+                    ttl = str(e.get('episodeTitle') or '')
+                    em = re.search(r'第\s*(\d+)\s*集', ttl) or re.search(r'(\d+)', ttl)
+                    if em:
+                        got.setdefault(int(em.group(1)), mm.group(1))
+                if got:
+                    db[key] = {str(k): v for k, v in got.items()}
+                    _jc_save('yk_map.json', db)
+                    _YK_C[key] = (time.time(), got)
+                    return got
+      except Exception:
+        pass
+    # 二、兜底：优酷站内搜索
     out = {}
     t_end = time.time() + 3.0
     for kw in _dm_name_variants(name):
