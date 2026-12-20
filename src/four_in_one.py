@@ -55,6 +55,54 @@ def _dm_get(u, t=12):
     return urllib.request.urlopen(urllib.request.Request(u, headers=_DM_H), timeout=t).read()
 
 
+_DM_EPMAP = {}
+_DM_NAME = {}
+_DM_MAP_FILE = os.path.join(tempfile.gettempdir(), 'xmb_dm_epmap.json')
+
+
+def _dm_map_load():
+    try:
+        d = json.loads(open(_DM_MAP_FILE, encoding='utf-8').read())
+        for k, v in (d.get('ep') or {}).items():
+            t, _, sid = k.partition('\x01')
+            _DM_EPMAP[(t, sid)] = int(v)
+        _DM_NAME.update({str(k): str(v) for k, v in (d.get('name') or {}).items()})
+    except Exception:
+        pass
+
+
+def _dm_note_eps(tag, name, pu):
+    """把 (平台, 该集 id) -> 集号 记下来，供 id 里不含集号的线路兜底。"""
+    try:
+        nm = re.sub(r'\s+', '', str(name or ''))
+        if nm:
+            _DM_NAME[tag] = nm
+        n = 0
+        for grp in str(pu or '').split('$$$'):
+            for i, seg in enumerate([x for x in grp.split('#') if x], 1):
+                sid = seg.split('$', 1)[-1]
+                if '|' in sid:
+                    sid = sid.split('|', 1)[1]
+                if sid:
+                    _DM_EPMAP[(tag, sid)] = i
+                n += 1
+        if n:
+            _dm_map_save()
+    except Exception:
+        pass
+
+
+def _dm_map_save():
+    try:
+        if len(_DM_EPMAP) > 40000:
+            return
+        d = {'ep': {'%s\x01%s' % (k[0], k[1]): v for k, v in list(_DM_EPMAP.items())[-30000:]},
+             'name': dict(list(_DM_NAME.items())[-200:])}
+        open(_DM_MAP_FILE, 'w', encoding='utf-8').write(json.dumps(d, ensure_ascii=False))
+    except Exception:
+        pass
+
+
 def _dm_album_load():
     try:
         d = json.loads(open(_DM_ALBUM_FILE, encoding='utf-8').read())
@@ -87,11 +135,11 @@ def _dm_album_note(name, album):
 def _dm_album_of(name):
     if not _DM_ALBUM:
         _dm_album_load()
-    n = re.sub(r'\s+', '', str(name or ''))
-    if n in _DM_ALBUM:
-        return _DM_ALBUM[n]
+    n = _dm_norm(name)
+    if not n:
+        return ''
     for k, v in list(_DM_ALBUM.items()):
-        if n and (n in k or k in n):
+        if _dm_norm(k) == n:
             return v
     return ''
 
@@ -199,16 +247,15 @@ def _dm_serve():
             def do_GET(self):
                 try:
                     q = _up.parse_qs(_up.urlparse(self.path).query)
-                    vid = (q.get('vid') or [''])[0]
-                    if not re.match(r'^[A-Za-z0-9_\-]{6,40}$', vid or ''):
-                        self.send_response(400)
-                        self.send_header('Content-Length', '0')
-                        self.end_headers()
-                        return
+                    _nm = _up.unquote((q.get('n') or [''])[0])
+                    _ep = (q.get('ep') or ['1'])[0]
+                    _tg = (q.get('t') or [''])[0]
                     try:
-                        data = _dm_tx_xml(vid)
+                        data = _dm_fetch(_nm, _ep, _tg) or b''
                     except Exception:
-                        data = b'<?xml version="1.0"?><i></i>'
+                        data = b''
+                    if len(data) < 60:
+                        data = b'<?xml version="1.0" encoding="UTF-8"?><i></i>'
                     try:
                         import gzip as _gz
                         _g = 'gzip' in (self.headers.get('Accept-Encoding') or '').lower()
@@ -243,19 +290,188 @@ def _dm_serve():
         return 0
 
 
-def _dm_url(name, ep):
+def _dm_norm(s):
+    t = str(s or '')
+    t = t.replace('（', '(').replace('）', ')').replace('：', ':').replace('，', ',')
+    t = re.sub(r'[\s·:：\-—_、,，.。!！?？《》<>\[\]()（）]', '', t)
+    return t.lower()
+
+
+def _dm_clean(s):
+    t = _dm_norm(s)
+    t = re.sub(r'第[一二三四五六七八九十\d]+[季部]', '', t)
+    for w in ('4k', '蓝光', '高清', '超清', 'hd', '合集', '全集', '聚合', '普通话', '国语', '粤语', 'tv版', '完整版', '未删减'):
+        t = t.replace(w, '')
+    return t
+
+
+def _dm_album_search(name):
+    """把剧名丢给本文件的腾讯子源搜一次拿 album；只认归一化后完全同名，宁缺勿错。"""
+    n = _dm_norm(name)
+    c = _dm_clean(name)
+    if not n:
+        return ''
     try:
-        album = _dm_album_of(name)
-        if not album:
+        _o = _obj('tx')
+        if not _o:
             return ''
-        vids = _dm_vids(album)
+        r = _o.searchContent(re.sub(r'\s+', '', str(name)), False) or {}
+        for x in (r.get('list') or [])[:12]:
+            _tn = _dm_norm(x.get('vod_name'))
+            if _tn == n or (c and _dm_clean(x.get('vod_name')) == c):
+                aid = str(x.get('vod_id') or '').strip()
+                if aid:
+                    _dm_album_note(name, aid)
+                    return aid
+    except Exception:
+        pass
+    return ''
+
+
+def _dm_resolve(name, ep):
+    """剧名 + 集号 → vid；任何一环拿不到就返回空。"""
+    n = re.sub(r'\s+', '', str(name or ''))
+    if not n:
+        return ''
+    album = _dm_album_of(n) or _dm_album_search(n)
+    if not album:
+        return ''
+    vids = _dm_vids(album)
+    try:
         ep = int(ep or 0)
-        if not vids or ep < 1 or ep > len(vids):
-            return ''
+    except Exception:
+        ep = 0
+    if not vids or ep < 1 or ep > len(vids):
+        return ''
+    return vids[ep - 1]
+
+
+def _dm_warm(name):
+    """详情阶段后台预热：把 album 和 vids 提前拉好，开播时只剩抓弹幕。"""
+    def _run():
+        try:
+            album = _dm_album_of(name) or _dm_album_search(name)
+            if album:
+                _dm_vids(album)
+        except Exception:
+            pass
+    try:
+        threading.Thread(target=_run, daemon=True).start()
+    except Exception:
+        pass
+
+
+_DM3_BASE = 'https://dm.66608880.xyz/87654321'
+_DM3_C = {}
+_DM3_DIR = os.path.join(tempfile.gettempdir(), 'xmb_dm3')
+_DM3_LOCK = threading.Lock()
+
+
+def _dm3_get(path, timeout=20, retries=2):
+    last = None
+    for i in range(max(1, retries)):
+        try:
+            req = urllib.request.Request(_DM3_BASE + path, headers={'User-Agent': 'okhttp/3.12.0'})
+            return urllib.request.urlopen(req, timeout=timeout).read()
+        except Exception as e:
+            last = e
+            time.sleep(0.6)
+    return b''
+
+
+def _dm3_search(name):
+    """按剧名在 dm3 里找片，返回 (候选集号 -> episodeId)。"""
+    key = _dm_norm(name)
+    if not key:
+        return {}
+    with _DM3_LOCK:
+        hit = _DM3_C.get(key)
+    if hit and time.time() - hit[0] < 6 * 3600:
+        return hit[1]
+    raw = _dm3_get('/api/v2/search/episodes?anime=' + urllib.parse.quote(str(name)))
+    m = {}
+    try:
+        an = (json.loads(raw.decode('utf-8', 'replace')).get('animes') or []) if raw else []
+    except Exception:
+        an = []
+    n = _dm_norm(name)
+    c = _dm_clean(name)
+    best, bs = None, 0
+    for a in an:
+        t = str(a.get('animeTitle') or '')
+        tn = _dm_norm(re.split(r'[（(\[【]', t)[0])
+        tc = _dm_clean(tn)
+        sc = 3 if tn == n else (2 if (c and tc == c) else 0)
+        if sc > bs:
+            best, bs = a, sc
+    if best and bs:
+        for e in (best.get('episodes') or []):
+            t = str(e.get('episodeTitle') or '')
+            mm = re.search(r'第\s*(\d+)\s*集', t) or re.search(r'(\d+)', t)
+            eid = e.get('episodeId')
+            if mm and eid:
+                m.setdefault(int(mm.group(1)), str(eid))
+    with _DM3_LOCK:
+        _DM3_C[key] = (time.time(), m)
+    return m
+
+
+def _dm3_xml(name, ep):
+    try:
+        ep = int(ep or 0)
+    except Exception:
+        ep = 0
+    if ep < 1:
+        return b''
+    m = _dm3_search(name)
+    eid = m.get(ep) or ''
+    if not eid:
+        return b''
+    now = time.time()
+    p = os.path.join(_DM3_DIR, eid + '.xml')
+    try:
+        if os.path.exists(p) and now - os.path.getmtime(p) < 6 * 3600:
+            d = open(p, 'rb').read()
+            if len(d) > 200:
+                return d
+    except Exception:
+        pass
+    d = _dm3_get('/api/v2/comment/%s?withRelated=true&format=xml' % eid, timeout=25, retries=2)
+    if len(d) > 200:
+        try:
+            if not os.path.isdir(_DM3_DIR):
+                os.makedirs(_DM3_DIR, exist_ok=True)
+            open(p, 'wb').write(d)
+        except Exception:
+            pass
+    return d if len(d) > 60 else b''
+
+
+def _dm_fetch(name, ep, tag=''):
+    """统一入口：腾讯线优先官方，其它线优先 dm3，互相兜底。先 dm3 再官方只用一个循环表达。"""
+    order = ('tx', 'dm3') if tag == 'tx' else ('dm3', 'tx')
+    for src in order:
+        try:
+            if src == 'dm3':
+                d = _dm3_xml(name, ep)
+            else:
+                vid = _dm_resolve(name, ep)
+                d = _dm_tx_xml(vid) if vid else b''
+        except Exception:
+            d = b''
+        if d and len(d) > 400:
+            return d
+    return b''
+
+
+def _dm_url(name, ep, tag=''):
+    try:
         port = _dm_serve()
         if not port:
             return ''
-        return 'http://127.0.0.1:%d/dm?vid=%s' % (port, vids[ep - 1])
+        return 'http://127.0.0.1:%d/dm?n=%s&ep=%d&t=%s' % (
+            port, urllib.parse.quote(re.sub(r'\s+', '', str(name or ''))),
+            max(1, int(ep or 1)), urllib.parse.quote(str(tag or '')))
     except Exception:
         return ''
 
@@ -781,10 +997,19 @@ class Spider:
 
     def detailContent(self, ids):
         raw = ids[0] if isinstance(ids, (list, tuple)) and ids else ids
+        tag, rest = _split(raw)
         _hit = _detail_cache_get(raw)
         if _hit is not None:
+            # 详情走缓存时也要把集号映射补上，否则播放阶段认不出是第几集
+            try:
+                if tag == 'tx':
+                    _dm_album_note((_hit.get('list') or [{}])[0].get('vod_name'), rest)
+                _it = (_hit.get('list') or [{}])[0]
+                if _it:
+                    _dm_note_eps(tag, _it.get('vod_name'), _it.get('vod_play_url'))
+            except Exception:
+                pass
             return _hit
-        tag, rest = _split(raw)
         if not tag:
             # 首页推荐等场景可能给的是裸 id：默认按第一个平台解析
             tag, rest = self._tags[0], str(raw)
@@ -803,11 +1028,14 @@ class Spider:
             it = (r.get('list') or [{}])[0]
             if it:
                 it['vod_id'] = '%s|%s' % (tag, it.get('vod_id') or rest)
-                if tag == 'tx':
-                    try:
+                try:
+                    if tag == 'tx':
                         _dm_album_note(it.get('vod_name'), rest)
-                    except Exception:
-                        pass
+                    else:
+                        _dm_warm(it.get('vod_name'))
+                    _dm_note_eps(tag, it.get('vod_name'), it.get('vod_play_url'))
+                except Exception:
+                    pass
                 it['vod_play_url'] = _tag_play_urls(tag, it.get('vod_play_url'))
                 # 详情页只留平台官方线，网盘线一律不挂（网盘走独立站点搜索）
                 _f = str(it.get('vod_play_from') or '')
@@ -850,8 +1078,22 @@ class Spider:
             _p = str(rest).split('|')
             _nm = _p[1] if len(_p) > 2 else ''
             _ep = int(_p[2]) if len(_p) > 2 and str(_p[2]).isdigit() else 0
-            if tag == 'tx' and _nm and _ep and r.get('url'):
-                _u = _dm_url(_nm, _ep)
+            if not _nm or not _ep:
+                if not _DM_NAME:
+                    _dm_map_load()
+                _nm = _nm or _DM_NAME.get(tag, '')
+                _ep = _ep or _DM_EPMAP.get((tag, str(rest)), 0)
+                if not _ep:
+                    _cs = [str(rest)]
+                    if '|' in str(rest):
+                        _cs.append(str(rest).split('|', 1)[1])
+                        _cs.append(str(rest).split('|')[-1])
+                    for _c in _cs:
+                        _ep = _DM_EPMAP.get((tag, _c), 0)
+                        if _ep:
+                            break
+            if _nm and _ep:
+                _u = _dm_url(_nm, _ep, tag)
                 if _u:
                     r['danmaku'] = [{'name': '四大平台弹幕', 'url': _u}]
                     r['danmu'] = _u
