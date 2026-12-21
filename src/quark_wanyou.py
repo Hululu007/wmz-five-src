@@ -2208,3 +2208,264 @@ try:
         _YKSP._ykd_on = True
 except Exception:
     pass
+
+# ---------------- 哔哩哔哩 官方弹幕（免登录，仅需 buvid3，国内直连） ----------------
+import ssl as _bl_ssl
+import urllib.parse as _bl_up
+import urllib.request as _bl_ur
+import json as _bl_json
+import os as _bl_os
+import re as _bl_re
+import time as _bl_time
+import tempfile as _bl_temp
+import threading as _bl_th
+import concurrent.futures as _bl_cf
+
+_BL_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
+_BL_DIR = _bl_os.path.join(_bl_temp.gettempdir(), 'xmb_bld')
+_BL_EPMAP = _bl_os.path.join(_bl_temp.gettempdir(), 'xmb_bld_eps.json')
+_BL_CK = {'v': '', 't': 0}
+_BL_CK_LOCK = _bl_th.Lock()
+
+try:
+    _bl_ctx = _bl_ssl.create_default_context()
+    _bl_ctx.check_hostname = False
+    _bl_ctx.verify_mode = _bl_ssl.CERT_NONE
+    _bl_op = _bl_ur.build_opener(_bl_ur.HTTPSHandler(context=_bl_ctx))
+except Exception:
+    _bl_op = _bl_ur.build_opener()
+
+
+def _bl_buvid():
+    """免登录只需要 buvid3，10 小时一换。"""
+    with _BL_CK_LOCK:
+        if _BL_CK['v'] and _bl_time.time() - _BL_CK['t'] < 10 * 3600:
+            return _BL_CK['v']
+    v = ''
+    try:
+        j = _bl_json.loads(_bl_get('https://api.bilibili.com/x/frontend/finger/spi', 8)
+                           .decode('utf-8', 'replace'))
+        v = str((j.get('data') or {}).get('b_3') or '')
+    except Exception:
+        v = ''
+    with _BL_CK_LOCK:
+        _BL_CK['v'] = v
+        _BL_CK['t'] = _bl_time.time()
+    return v
+
+
+def _bl_get(u, t=10, ref='https://www.bilibili.com/'):
+    h = {'User-Agent': _BL_UA, 'Referer': ref}
+    b3 = _BL_CK['v']
+    if b3:
+        h['Cookie'] = 'buvid3=%s' % b3
+    return _bl_op.open(_bl_ur.Request(u, headers=h), timeout=t).read()
+
+
+def _bl_j(u, t=10, ref='https://www.bilibili.com/'):
+    return _bl_json.loads(_bl_get(u, t, ref).decode('utf-8', 'replace'))
+
+
+def _bl_norm(s):
+    s = str(s or '')
+    s = _bl_re.sub(r'[\s\u3000]+', '', s)
+    s = _bl_re.sub(r'[（(【\[].*?[）)】\]]', '', s)
+    for x in ('全集', '全剧', '电视剧', '国语', '高清', '4K', '更新至', '第季', '番剧'):
+        s = s.replace(x, '')
+    return s.strip().lower()
+
+
+def _bl_search(name):
+    """剧名 → (kind, id)。kind='season' 用 season_id，'ugc' 用 bvid。"""
+    _bl_buvid()
+    q = _bl_up.quote(str(name))
+    got = []
+    for st in ('media_bangumi', 'video'):
+        try:
+            j = _bl_j('https://api.bilibili.com/x/web-interface/search/type?search_type=%s&keyword=%s'
+                      % (st, q), 10)
+        except Exception:
+            continue
+        for it in ((j.get('data') or {}).get('result') or []):
+            title = _bl_re.sub(r'<[^>]+>', '', str(it.get('title') or ''))
+            if st == 'media_bangumi':
+                sid = it.get('season_id') or it.get('season_id_str') or ''
+                if str(sid).isdigit():
+                    got.append((title, 'season', str(sid)))
+            else:
+                bv = str(it.get('bvid') or '')
+                if bv.startswith('BV'):
+                    got.append((title, 'ugc', bv))
+    if not got:
+        return ('', '')
+    n = _bl_norm(name)
+    for t, k, i in got:
+        if _bl_norm(t) == n:
+            return (k, i)
+    for t, k, i in got:
+        if n and n in _bl_norm(t):
+            return (k, i)
+    return (got[0][1], got[0][2])
+
+
+def _bl_eps(kind, ident):
+    """→ [(集号, cid), ...]"""
+    out = []
+    if kind == 'season':
+        try:
+            j = _bl_j('https://api.bilibili.com/pgc/view/web/season?season_id=%s' % ident, 12)
+            eps = ((j.get('result') or {}).get('episodes') or [])
+            for i, e in enumerate(eps, 1):
+                cid = e.get('cid')
+                if cid:
+                    out.append((i, str(cid)))
+        except Exception:
+            pass
+    else:
+        try:
+            j = _bl_j('https://api.bilibili.com/x/web-interface/view?bvid=%s' % ident, 10)
+            pages = ((j.get('data') or {}).get('pages') or [])
+            for i, p in enumerate(pages, 1):
+                cid = p.get('cid')
+                if cid:
+                    out.append((i, str(cid)))
+        except Exception:
+            pass
+    return out
+
+
+def _bl_varint(b, i):
+    r = 0
+    s = 0
+    while i < len(b):
+        c = b[i]
+        i += 1
+        r |= (c & 0x7f) << s
+        s += 7
+        if not c & 0x80:
+            break
+    return r, i
+
+
+def _bl_pb(b):
+    out = []
+    i = 0
+    while i < len(b):
+        try:
+            k, i = _bl_varint(b, i)
+            f = k >> 3
+            w = k & 7
+            if w == 0:
+                v, i = _bl_varint(b, i)
+                out.append((f, 0, v))
+            elif w == 2:
+                n, i = _bl_varint(b, i)
+                out.append((f, 2, b[i:i + n]))
+                i += n
+            elif w == 5:
+                out.append((f, 5, b[i:i + 4]))
+                i += 4
+            elif w == 1:
+                out.append((f, 1, b[i:i + 8]))
+                i += 8
+            else:
+                break
+        except Exception:
+            break
+    return out
+
+
+def _bl_seg(cid, n):
+    try:
+        d = _bl_get('https://api.bilibili.com/x/v2/dm/web/seg.so?type=1&oid=%s&segment_index=%d'
+                    % (cid, n), 10, 'https://www.bilibili.com/video/BV1xx411c7mD')
+        if not d or len(d) < 20:
+            return []
+        rows = []
+        for f, w, v in _bl_pb(d):
+            if f != 1:
+                continue
+            t = {'p': 0, 'c': ''}
+            for f2, w2, v2 in _bl_pb(v):
+                if f2 == 2 and w2 == 0:
+                    t['p'] = v2
+                elif f2 == 7 and w2 == 2:
+                    t['c'] = v2.decode('utf-8', 'replace')
+            if t['c']:
+                rows.append((t['p'] / 1000.0, t['c']))
+        return rows
+    except Exception:
+        return []
+
+
+def _bl_xml(name, ep, budget=14.0):
+    """B站官方弹幕 → bilibili 兼容 XML。免登录、国内直连。"""
+    name = str(name or '').strip()
+    ep = max(1, int(ep or 1))
+    if not name:
+        return b''
+    safe = _bl_re.sub(r'[^\w\u4e00-\u9fa5\-]+', '_', name)[:40]
+    p = _bl_os.path.join(_BL_DIR, 'bl_%s_%d.xml' % (safe, ep))
+    try:
+        if _bl_os.path.isfile(p) and _bl_time.time() - _bl_os.path.getmtime(p) < 6 * 3600:
+            d = open(p, 'rb').read()
+            if len(d) > 400:
+                return d
+    except Exception:
+        pass
+    kind, ident = _bl_search(name)
+    if not ident:
+        return b''
+    eps = _bl_eps(kind, ident)
+    if not eps:
+        return b''
+    cid = ''
+    for i, c in eps:
+        if i == ep:
+            cid = c
+            break
+    if not cid:
+        cid = eps[-1][1]
+    segs = list(range(1, 11))
+    rows = []
+    with _bl_cf.ThreadPoolExecutor(max_workers=5) as ex:
+        for part in ex.map(lambda n: _bl_seg(cid, n), segs):
+            if part:
+                rows.extend(part)
+    if not rows:
+        return b''
+    rows.sort()
+    head = ('<?xml version="1.0" encoding="UTF-8"?><i><chatserver>chat.bilibili.com</chatserver>'
+            '<chatid>bl%s</chatid><mission>0</mission><maxlimit>99999</maxlimit>' % cid)
+    body = ''.join('<d p="%.2f,1,25,16777215,0,0,0,0">%s</d>'
+                   % (t, c.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
+                   for t, c in rows)
+    data = (head + body + '</i>').encode('utf-8')
+    try:
+        if not _bl_os.path.isdir(_BL_DIR):
+            _bl_os.makedirs(_BL_DIR, exist_ok=True)
+        open(p, 'wb').write(data)
+    except Exception:
+        pass
+    return data
+# ---------------- 哔哩哔哩 官方弹幕 结束 ----------------
+
+
+# ==== 哔哩哔哩官方弹幕（优酷拿不到时兜底，只追加不覆盖） ====
+try:
+    _BLD_WAIT0 = _ykd_wait
+
+    def _ykd_wait(name, ep, timeout=16):
+        d = _BLD_WAIT0(name, ep, timeout)
+        if d and len(d) > 400:
+            return d
+        try:
+            b = _bl_xml(name, ep)
+            if b and len(b) > 400:
+                return b
+        except Exception:
+            pass
+        return d
+except Exception:
+    pass
