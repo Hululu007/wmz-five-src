@@ -1413,7 +1413,7 @@ class Spider:
                 try:
                     u = 'https://node.video.qq.com/x/api/float_vinfo2?cid=%s' % album
                     rq = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0 Chrome/122', 'Referer': 'https://v.qq.com/'})
-                    b = urllib.request.urlopen(rq, timeout=8).read().decode('utf-8', 'replace')
+                    b = urllib.request.urlopen(rq, timeout=3).read().decode('utf-8', 'replace')
                     d = _js.loads(re.sub(r'^[^(]*\(', '', b).rstrip(')')) if b[:1] in 'Qq' else _js.loads(b)
                     def _f(o):
                         if isinstance(o, dict):
@@ -1434,7 +1434,7 @@ class Spider:
                             continue
                         try:
                             u2 = 'https://vv.video.qq.com/getinfo?vids=%s&platform=10201&otype=json&defn=shd&charge=0&qn=0' % _vid
-                            b2 = urllib.request.urlopen(urllib.request.Request(u2, headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://v.qq.com/'}), timeout=8).read().decode('utf-8', 'replace')
+                            b2 = urllib.request.urlopen(urllib.request.Request(u2, headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://v.qq.com/'}), timeout=3).read().decode('utf-8', 'replace')
                             mm = re.search(r'"ti":"([^"]*)"', b2)
                             if mm:
                                 tt = str(mm.group(1))
