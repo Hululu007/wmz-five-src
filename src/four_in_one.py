@@ -1365,9 +1365,11 @@ class Spider:
         out, seen = [], set()
         for _r, _ln, t, it in cand:
             nm = re.sub(r'[\s\u200b-\u200f\ufeff]+', '', str(it.get('vod_name') or ''))
-            if nm in seen:
+            # MINO 单独占位：它的蓝光4K/EOS 直链是别家给不了的，不能被同名合并掉
+            _sk = nm + ('#mn' if t == 'mn' else '')
+            if _sk in seen:
                 continue
-            seen.add(nm)
+            seen.add(_sk)
             it = dict(it)
             it['vod_id'] = '%s|%s' % (t, it.get('vod_id') or '')
             # 来源·年份·分类·原备注：卡片上一眼看出是哪家、哪年、什么类型
