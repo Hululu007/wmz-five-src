@@ -1679,14 +1679,14 @@ def _ykd_token():
     return ''
 
 
-def _ykd_get(url, ua=None, ref='https://www.youku.com/', timeout=15):
+def _ykd_get(url, ua=None, ref='https://www.youku.com/', timeout=8):
     req = urllib.request.Request(url, headers={
         'User-Agent': ua or _YKDU, 'Referer': ref,
         'Accept': 'text/html,application/json,*/*'})
     return _ykd_opener().open(req, timeout=timeout).read().decode('utf-8', 'replace')
 
 
-def _ykd_call(obj, timeout=12):
+def _ykd_call(obj, timeout=8):
     data = json.dumps(obj, separators=(',', ':'))
     t = str(int(time.time() * 1000))
     tk = _ykd_token()
@@ -1955,7 +1955,7 @@ def _ykd_prefetch(name, ep):
         pass
 
 
-def _ykd_wait(name, ep, timeout=30):
+def _ykd_wait(name, ep, timeout=16):
     key = (_ykd_norm(name), max(1, int(ep or 1)))
     _ykd_prefetch(name, ep)
     ent = _YK_INF.get(key)
@@ -1990,7 +1990,7 @@ def _ykd_serve():
                     mm = re.search(r'(\d+)', str(epr))
                     ep = int(mm.group(1)) if mm else 1
                     try:
-                        data = _ykd_wait(nm, ep, 30) or b''
+                        data = _ykd_wait(nm, ep, 16) or b''
                     except Exception:
                         data = b''
                     if len(data) < 60:
@@ -2050,6 +2050,27 @@ def _ykd_url(name, ep):
             max(1, int(ep or 1)))
     except Exception:
         return ''
+
+
+# ---- 网络加固：优酷域名强制 IPv4（家里 WiFi 常因 IPv6 黑洞导致弹幕为空） ----
+try:
+    import socket as _yksk
+    if not getattr(_yksk, '_ykd_v4', False):
+        _ykd_ogai = _yksk.getaddrinfo
+
+        def _ykd_gai(host, port, family=0, type=0, proto=0, flags=0):
+            try:
+                if isinstance(host, str) and host.lower().endswith('youku.com'):
+                    return _ykd_ogai(host, port, _yksk.AF_INET, type, proto, flags)
+            except Exception:
+                pass
+            return _ykd_ogai(host, port, family, type, proto, flags)
+
+        _yksk.getaddrinfo = _ykd_gai
+        _yksk._ykd_v4 = True
+except Exception:
+    pass
+
 # ---- 优酷官方弹幕 END ----
 
 
