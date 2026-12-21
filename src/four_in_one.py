@@ -1466,13 +1466,7 @@ class Spider:
                 for _x, _num in zip(_mo, _res2):
                     if _num:
                         _x['_rk0'] = '已更%d集' % _num
-            _tq = [x for x in out if str(x.get('vod_id') or '').startswith('tx|') and not str(x.get('_rk0') or '').strip()][:12]
-            if _tq:
-                with concurrent.futures.ThreadPoolExecutor(max_workers=6) as _ex:
-                    _res = list(_ex.map(lambda x: _tx_eps(str(x.get('vod_id') or '').split('|', 1)[1]), _tq))
-                for _x, _num in zip(_tq, _res):
-                    if _num:
-                        _x['_rk0'] = '已更%d集' % _num
+            # 腾讯浮层补集数已移除：DNS 卡死时会把搜索拖到 200 秒，集数由跨平台互借兜底
 
             for _x in out:
                 _rk = str(_x.pop('_rk0', '') or '').strip()
