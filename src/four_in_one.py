@@ -10,6 +10,7 @@ import base64
 import concurrent.futures
 import os
 import tempfile
+import sys
 import threading
 import time
 import urllib.request
@@ -27,10 +28,10 @@ _SRC_EVENTS = {}
 _OBJ_EVENTS = {}
 
 
-_SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv'}
+_SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv', 'mn': 'mino4k'}
 _SRC_Q = 'v=1430&k=tqP'
 _POOL = {}
-_SRC_BASE = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
+_SRC_BASE = ('https://gh-proxy.org/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/',
              'https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@main/src/',
              'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/',
@@ -1134,7 +1135,8 @@ def _src_load(tag):
 def _preload_all(wait=0.0):
     """并发预热四个平台的子脚本：首页/搜索在跑的时候，详情要用的脚本已经在下载了。"""
     ths = []
-    for t in _TAGS:
+    # MINO 不在搜索平台里，但它是 4K 线的兜底，趁搜索时先在后台把源文件拉好
+    for t in _TAGS + ('mn',):
         if t in _POOL:
             continue
         th = threading.Thread(target=lambda _t=t: _obj(_t), daemon=True)
@@ -1147,6 +1149,71 @@ def _preload_all(wait=0.0):
             if left <= 0:
                 break
             th.join(left)
+
+
+_MN_PC = {}
+
+
+def _mn_key(s):
+    return re.sub(r'[\s\u200b-\u200f\ufeff·.\-_:：]+', '', str(s or '')).lower()
+
+
+def _mn_resolve(name, ep):
+    o = _obj('mn')
+    if not o:
+        return {}
+    n0 = _mn_key(name)
+    r = o.searchContent(name) or {}
+    lst = [x for x in (r.get('list') or []) if _mn_key(x.get('vod_name')) == n0]
+    if not lst:
+        lst = [x for x in (r.get('list') or []) if n0 and n0 in _mn_key(x.get('vod_name'))]
+    for it in lst[:3]:
+        d = o.detailContent([it.get('vod_id')]) or {}
+        v = (d.get('list') or [{}])[0]
+        fs = str(v.get('vod_play_from') or '').split('$$$')
+        us = str(v.get('vod_play_url') or '').split('$$$')
+        order = [i for i, f in enumerate(fs) if '蓝光4K' in f]
+        order += [i for i, f in enumerate(fs) if '4K' in f and '蓝光4K' not in f]
+        for i in order:
+            eps = [x for x in us[i].split('#') if x]
+            if len(eps) < ep:
+                continue
+            pid = eps[ep - 1].split('$', 1)[-1]
+            pr = o.playerContent(fs[i], pid, True) or {}
+            u = str(pr.get('url') or '')
+            if u.startswith('http'):
+                return {'parse': 0, 'url': u,
+                        'header': pr.get('header') or {'User-Agent': 'okhttp/4.12.0'}}
+    return {}
+
+
+def _mn_play(name, ep):
+    """MINO 兜底：同名剧第 ep 集的 4K 直链，最多等 8 秒"""
+    try:
+        ep = int(ep or 0)
+    except Exception:
+        ep = 0
+    if not name or ep <= 0:
+        return {}
+    k = (str(name), ep)
+    if k in _MN_PC:
+        return _MN_PC[k]
+    box = {}
+
+    def _w():
+        try:
+            box.update(_mn_resolve(str(name), ep))
+        except Exception:
+            pass
+
+    try:
+        th = threading.Thread(target=_w, daemon=True)
+        th.start()
+        th.join(12)
+    except Exception:
+        pass
+    _MN_PC[k] = box
+    return box
 
 
 def _obj(tag):
@@ -1170,6 +1237,22 @@ def _obj_load(tag):
     if not src:
         return None
     try:
+        try:
+            import base.spider  # noqa: F401
+        except Exception:
+            import types as _tp
+            if 'base.spider' not in sys.modules:
+                class _BS(object):
+                    def __init__(self, *a, **k):
+                        pass
+                    def init(self, *a, **k):
+                        pass
+                _bm = _tp.ModuleType('base')
+                _sm = _tp.ModuleType('base.spider')
+                _sm.Spider, _sm.BaseSpider = _BS, _BS
+                _bm.spider = _sm
+                sys.modules.setdefault('base', _bm)
+                sys.modules.setdefault('base.spider', _sm)
         ns = {'__name__': 'plat_%s' % tag}
         _NS[tag] = ns
         exec(compile(src, 'plat_%s.py' % tag, 'exec'), ns)
@@ -1648,6 +1731,22 @@ class Spider:
                     r['danmu'] = _u
                     r['danmaku_url'] = _u
                     _dm_push(_u)
+        except Exception:
+            pass
+        # 蓝光4K【推荐】/芒果TV·4K 这类线：原平台只丢个平台网页地址、或者根本播不出来，
+        # 就用 MINO 同名剧同集的 EOS 4K 直链顶上。线路名不变，能出真直链的不碰。
+        try:
+            if re.search(r'4K|蓝光', str(flag or '')):
+                _u0 = str((r or {}).get('url') or '').strip()
+                _ok = bool(_u0) and (str((r or {}).get('parse')) == '0' or not re.search(
+                    r'(v\.qq\.com|iqiyi\.com|youku\.com|mgtv\.com|bilibili\.com)/', _u0))
+                if not _ok:
+                    _L = locals()
+                    _r2 = _mn_play(_L.get('_nm') or '', _L.get('_ep') or 0)
+                    if _r2.get('url'):
+                        _dm_keep = dict((k, r[k]) for k in ('danmaku', 'danmu', 'danmaku_url') if isinstance(r, dict) and r.get(k))
+                        r = dict(_r2)
+                        r.update(_dm_keep)
         except Exception:
             pass
         return r
