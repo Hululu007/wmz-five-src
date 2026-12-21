@@ -883,6 +883,8 @@ def _bl_xml(name, ep, budget=14.0):
         for part in ex.map(lambda n: _bl_seg(cid, n), segs):
             if part:
                 rows.extend(part)
+    if kind == 'ugc' and len(rows) < 500:
+        return b''
     if not rows:
         return b''
     rows.sort()
@@ -907,15 +909,12 @@ try:
     _BLD_WAIT0 = _ykd_wait
 
     def _ykd_wait(name, ep, timeout=16):
-        d = _BLD_WAIT0(name, ep, timeout)
-        if d and len(d) > 400:
-            return d
         try:
             b = _bl_xml(name, ep)
             if b and len(b) > 400:
                 return b
         except Exception:
             pass
-        return d
+        return _BLD_WAIT0(name, ep, timeout)
 except Exception:
     pass
