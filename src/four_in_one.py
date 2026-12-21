@@ -1348,7 +1348,7 @@ class Spider:
         cand = []
         for t in self._tags:
             for it in ((res.get(t) or {}).get('list') or []):
-                nm = re.sub(r'\s+', '', str(it.get('vod_name') or ''))
+                nm = re.sub(r'[\s\u200b-\u200f\ufeff]+', '', str(it.get('vod_name') or ''))
                 if not nm or not k:
                     continue
                 if nm == k:
@@ -1364,7 +1364,7 @@ class Spider:
         cand.sort(key=lambda x: (x[0], x[1]))
         out, seen = [], set()
         for _r, _ln, t, it in cand:
-            nm = re.sub(r'\s+', '', str(it.get('vod_name') or ''))
+            nm = re.sub(r'[\s\u200b-\u200f\ufeff]+', '', str(it.get('vod_name') or ''))
             if nm in seen:
                 continue
             seen.add(nm)
