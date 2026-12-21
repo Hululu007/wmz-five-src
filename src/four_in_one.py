@@ -1501,40 +1501,7 @@ class Spider:
                 _x['vod_remarks'] = ' · '.join(_bits)
         if not first_page:
             out = []
-        try:
-            # 每个平台各预热一条（前三条覆盖最常见的选择），用户点进去时详情已在本地
-            _warm_targets, _tag_cnt = [], {}
-            for _it in out[:4]:
-                _vid = str(_it.get('vod_id') or '')
-                _tg = _vid.split('|', 1)[0]
-                if not _vid:
-                    continue
-                if _tag_cnt.get(_tg, 0) >= 2:   # 同平台最多预热两条，避免并发打爆接口
-                    continue
-                _tag_cnt[_tg] = _tag_cnt.get(_tg, 0) + 1
-                _warm_targets.append(_vid)
-                if len(_warm_targets) >= 3:
-                    break
-            for _warm in _warm_targets:
-                with _WARM_LOCK:
-                    _need = _warm not in _WARMING
-                    if _need:
-                        _WARMING.add(_warm)
-                if not _need:
-                    continue
-
-                def _warm_detail(_vid=_warm):
-                    try:
-                        self.detailContent([_vid])
-                    except Exception:
-                        pass
-                    finally:
-                        with _WARM_LOCK:
-                            _WARMING.discard(_vid)
-
-                threading.Thread(target=_warm_detail, daemon=True).start()
-        except Exception:
-            pass
+        # 详情预热已移除：线程 start() 会在子线程卡在 DNS 时锁住主线程，搜索被拖到 60 秒以上
         return {'list': out, 'page': int(pg) if str(pg).isdigit() else 1,
                 'pagecount': 1, 'limit': 30, 'total': len(out)}
 
