@@ -23,7 +23,7 @@
    "key": "ghg",
    "name": "国国┃动漫",
    "type": 3,
-   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/dmghg.py?v=dg5&k=ghC",
+   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/dmghg.py?v=dg6&k=ghC",
    "searchable": 1,
    "quickSearch": 1,
    "filterable": 0,
@@ -49,7 +49,7 @@
    "key": "kuaiying",
    "name": "🗂️快映·夸克",
    "type": 3,
-   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_kuaiying.py?v=pk1",
+   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_kuaiying.py?v=pk2",
    "searchable": 1,
    "quickSearch": 1,
    "filterable": 0
@@ -58,7 +58,7 @@
    "key": "muou",
    "name": "🗂️木偶·夸克",
    "type": 3,
-   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_muou.py?v=pm1",
+   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_muou.py?v=pm2",
    "searchable": 1,
    "quickSearch": 1,
    "filterable": 0
@@ -67,7 +67,7 @@
    "key": "ouge",
    "name": "🗂️欧歌·夸克",
    "type": 3,
-   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_ouge.py?v=po1",
+   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_ouge.py?v=po2",
    "searchable": 1,
    "quickSearch": 1,
    "filterable": 0
@@ -76,7 +76,7 @@
    "key": "wanyou",
    "name": "🗂️玩偶·夸克",
    "type": 3,
-   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_wanyou.py?v=pw1",
+   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_wanyou.py?v=pw2",
    "searchable": 1,
    "quickSearch": 1,
    "filterable": 0
@@ -85,7 +85,7 @@
    "key": "hy_4k",
    "name": "华谊·4K",
    "type": 3,
-   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/huayi4k.py?v=2&k=hyy",
+   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/huayi4k.py?v=3&k=hyy",
    "group": "4K",
    "searchable": 1,
    "quickSearch": 1,
@@ -97,7 +97,7 @@
    "key": "mipan",
    "name": "🗂️觅盘·夸克",
    "type": 3,
-   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_mipan.py?v=pz1",
+   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_mipan.py?v=pz2",
    "searchable": 1,
    "quickSearch": 1,
    "filterable": 0
@@ -106,7 +106,7 @@
    "key": "qupan",
    "name": "🗂️趣盘·夸克",
    "type": 3,
-   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=pq1",
+   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_qupan.py?v=pq2",
    "searchable": 1,
    "quickSearch": 1,
    "filterable": 0
@@ -115,7 +115,7 @@
    "key": "bl",
    "name": "🗂️八零·夸克",
    "type": 3,
-   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/pan_bl.py?v=pb2",
+   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/pan_bl.py?v=pb3",
    "searchable": 1,
    "quickSearch": 1,
    "filterable": 0
@@ -124,7 +124,7 @@
    "key": "sx",
    "name": "🗂️双星·夸克",
    "type": 3,
-   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/pan_sx.py?v=ps2",
+   "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/pan_sx.py?v=ps3",
    "searchable": 1,
    "quickSearch": 1,
    "filterable": 0
