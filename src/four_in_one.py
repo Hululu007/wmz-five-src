@@ -732,13 +732,15 @@ def _yk_xml(name, ep):
 def _dm_fetch(name, ep, tag=''):
     """各线路优先自己的官方弹幕，拿不到再按 dm3 → 腾讯官方 兜底。"""
     order = {'tx': ('tx', 'dm3'), 'iq': ('iq', 'dm3', 'tx'),
-             'yk': ('yk', 'dm3', 'tx'), 'mg': ('dm3', 'tx')}.get(tag, ('dm3', 'tx'))
+             'yk': ('yk', 'dm3', 'tx'), 'mg': ('mg', 'dm3', 'tx')}.get(tag, ('dm3', 'tx'))
     for src in order:
         try:
             if src == 'iq':
                 d = _iq_xml(name, ep)
             elif src == 'yk':
                 d = _yk_xml(name, ep)
+            elif src == 'mg':
+                d = _mgd_xml(name, ep)
             elif src == 'dm3':
                 d = _dm3_xml(name, ep)
             else:
@@ -775,6 +777,239 @@ def _dm_push(u):
         threading.Thread(target=_run, daemon=True).start()
     except Exception:
         pass
+# ---------------- 芒果TV 官方弹幕（国内直连，无需登录/代理） ----------------
+import hashlib as _mg_hash
+import random as _mg_rand
+import ssl as _mg_ssl
+import urllib.parse as _mg_up
+import urllib.request as _mg_ur
+import time as _mg_time
+import json as _mg_json
+import os as _mg_os
+import re as _mg_re
+import tempfile as _mg_temp
+import concurrent.futures as _mg_cf
+
+_MGD_SALT = 'xHAa3YZflWLogZUOzl'
+_MGD_SAFE = ":/?#[]@!$&'()*+,;=-_.~%"
+_MGD_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+           '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
+_MGD_DIR = _mg_os.path.join(_mg_temp.gettempdir(), 'xmb_mgd')
+_MGD_MAP = _mg_os.path.join(_mg_temp.gettempdir(), 'xmb_mgd_eps.json')
+
+try:
+    _mgd_ctx = _mg_ssl.create_default_context()
+    _mgd_ctx.check_hostname = False
+    _mgd_ctx.verify_mode = _mg_ssl.CERT_NONE
+    _mgd_op = _mg_ur.build_opener(_mg_ur.HTTPSHandler(context=_mgd_ctx))
+except Exception:
+    _mgd_op = _mg_ur.build_opener()
+
+
+def _mgd_sign(p):
+    parts = [(k, v) for k, v in p.items() if k != 'signature' and str(v).strip()]
+    parts.sort(key=lambda kv: kv[0])
+    src = '&'.join('%s=%s' % (_mg_up.quote(str(k), safe=_MGD_SAFE),
+                              _mg_up.quote(str(v), safe=_MGD_SAFE)) for k, v in parts)
+    return _mg_hash.md5((_MGD_SALT + src + _MGD_SALT).encode()).hexdigest()
+
+
+def _mgd_get(u, t=12, ref='https://www.mgtv.com/'):
+    req = _mg_ur.Request(u, headers={'User-Agent': _MGD_UA, 'Referer': ref})
+    return _mgd_op.open(req, timeout=t).read()
+
+
+def _mgd_j(u, t=12, ref='https://www.mgtv.com/'):
+    return _mg_json.loads(_mgd_get(u, t, ref).decode('utf-8', 'replace'))
+
+
+def _mgd_norm(s):
+    s = str(s or '')
+    s = _mg_re.sub(r'[\s\u3000]+', '', s)
+    s = _mg_re.sub(r'[（(【\[].*?[）)】\]]', '', s)
+    for x in ('全集', '全剧', '电视剧', '国语', '高清', '4K', '更新至', '第季'):
+        s = s.replace(x, '')
+    return s.strip().lower()
+
+
+def _mgd_search(name):
+    """剧名 → (cid, vid)。取搜索结果里 /b/{cid}/{vid}.html 的第一条有效项。"""
+    try:
+        tm = _mg_time.gmtime()
+        p = {'allowedRC': '1', 'src': 'mgtv', 'did': '3000000000',
+             'timestamp': _mg_time.strftime('%Y-%m-%dT%H:%M:%SZ', tm),
+             'signVersion': '1', 'signNonce': '%032x' % _mg_rand.getrandbits(128),
+             'q': name, 'pn': '1', 'pc': '20', 'uid': '', 'corr': '1',
+             '_support': '10000000'}
+        p['signature'] = _mgd_sign(p)
+        url = ('https://mobileso.bz.mgtv.com/pc/search/v2?'
+               + '&'.join('%s=%s' % (k, _mg_up.quote(str(v), safe='')) for k, v in p.items()))
+        d = _mgd_j(url, 10)
+    except Exception:
+        return ('', '')
+    cands = []
+    stack = [((d.get('data') or {}).get('contents') or [])]
+    seen = 0
+    for e in ((d.get('data') or {}).get('contents') or []):
+        b = e.get('data') or {}
+        title = str(b.get('title') or '')
+        for src in ((b.get('sourceList') or []) + (b.get('yearList') or [])):
+            for s2 in ([src] if isinstance(src, dict) else [src]):
+                u = str((s2 or {}).get('url') or '')
+                m = _mg_re.search(r'/b/(\d+)/(\d+)\.html', u)
+                if m:
+                    cands.append((title, m.group(1), m.group(2)))
+        if seen == 0 and b.get('url'):
+            m = _mg_re.search(r'/b/(\d+)/(\d+)\.html', str(b.get('url')))
+            if m:
+                cands.append((title, m.group(1), m.group(2)))
+        seen += 1
+    if not cands:
+        # 兜底：原文里任何 /b/{cid}/{vid}.html
+        raw = _mg_json.dumps(d, ensure_ascii=False)
+        for m in _mg_re.finditer(r'/b/(\d{3,})/(\d{5,})\.html', raw):
+            cands.append(('', m.group(1), m.group(2)))
+    if not cands:
+        return ('', '')
+    n = _mgd_norm(name)
+    for t, c, v in cands:
+        if _mgd_norm(t) == n:
+            return (c, v)
+    return (cands[0][1], cands[0][2])
+
+
+def _mgd_epsvid(cid, vid, ep):
+    """剧集 → 第 ep 集 video_id。"""
+    key = _mgd_norm('%s|%s' % (cid, vid))
+    cache = {}
+    try:
+        if _mg_os.path.isfile(_MGD_MAP):
+            cache = _mg_json.loads(open(_MGD_MAP, 'r').read() or '{}')
+    except Exception:
+        cache = {}
+    row = cache.get(key) or []
+    if len(row) >= ep and row[ep - 1]:
+        return str(row[ep - 1])
+    got = []
+    page = 1
+    while page <= 6 and len(got) < max(ep, 1):
+        try:
+            j = _mgd_j('https://pcweb.api.mgtv.com/episode/list?video_id=%s&page=%d&pc=30'
+                       % (vid, page))
+        except Exception:
+            break
+        lst = (j.get('data') or {}).get('list') or []
+        if not lst:
+            break
+        for it in lst:
+            m = _mg_re.search(r'/b/\d+/(\d+)\.html', str(it.get('url') or ''))
+            if m:
+                got.append(m.group(1))
+        tp = int((j.get('data') or {}).get('total_page') or 1)
+        if page >= tp:
+            break
+        page += 1
+    if not got:
+        # 兜底：单集就是 vid 本身
+        got = [vid]
+    try:
+        cache[key] = got
+        open(_MGD_MAP, 'w').write(_mg_json.dumps(cache, ensure_ascii=False)[:80000])
+    except Exception:
+        pass
+    if len(got) >= ep and got[ep - 1]:
+        return str(got[ep - 1])
+    return str(got[0])
+
+
+def _mgd_ctl(vid, cid):
+    """从 getctlbarrage 取 cdn_version（弹幕静态文件目录）。"""
+    j = _mgd_j('https://galaxy.bz.mgtv.com/getctlbarrage?vid=%s&cid=%s&time=0' % (vid, cid),
+               12, 'https://www.mgtv.com/b/%s/%s.html' % (cid, vid))
+    d = j.get('data') or {}
+    return (str(d.get('cdn_version') or ''), str(d.get('barrage_count') or ''))
+
+
+def _mgd_shard(cv, n, host='https://bullet-ali.hitv.com/'):
+    try:
+        j = _mgd_j('%s%s/%d.json' % (host, cv, n), 10)
+        return (j.get('data') or {}).get('items') or []
+    except Exception:
+        return None
+
+
+def _mgd_items(cv, cap=120):
+    items = []
+    n = 0
+    while n < cap:
+        rng = list(range(n, min(n + 8, cap)))
+        stop = False
+        with _mg_cf.ThreadPoolExecutor(max_workers=8) as ex:
+            for idx, part in enumerate(ex.map(lambda k: _mgd_shard(cv, k), rng)):
+                if part is None:
+                    stop = True
+                    break
+                if part:
+                    items.extend(part)
+        if stop:
+            break
+        n += 8
+    return items
+
+
+def _mgd_xml(name, ep, budget=14.0):
+    """芒果TV 官方弹幕 → bilibili 兼容 XML。全程国内直连。"""
+    name = str(name or '').strip()
+    ep = max(1, int(ep or 1))
+    if not name:
+        return b''
+    safe = _mg_re.sub(r'[^\w\u4e00-\u9fa5\-]+', '_', name)[:40]
+    p = _mg_os.path.join(_MGD_DIR, 'mg_%s_%d.xml' % (safe, ep))
+    try:
+        if _mg_os.path.isfile(p) and _mg_time.time() - _mg_os.path.getmtime(p) < 6 * 3600:
+            d = open(p, 'rb').read()
+            if len(d) > 400:
+                return d
+    except Exception:
+        pass
+    _t0 = _mg_time.time()
+    cid, vid = _mgd_search(name)
+    if not vid:
+        return b''
+    ev = _mgd_epsvid(cid, vid, ep)
+    cv, cnt = _mgd_ctl(ev, cid)
+    if not cv:
+        return b''
+    rows = _mgd_items(cv)
+    out = []
+    for it in rows:
+        try:
+            t = int(it.get('time') or 0) / 1000.0
+            c = str(it.get('content') or '').strip()
+            if c:
+                out.append((t, c))
+        except Exception:
+            continue
+    if _mg_time.time() - _t0 > budget and len(out) < 20:
+        return b''
+    out.sort()
+    head = ('<?xml version="1.0" encoding="UTF-8"?><i><chatserver>chat.bilibili.com</chatserver>'
+            '<chatid>mg%s</chatid><mission>0</mission><maxlimit>99999</maxlimit>' % ev)
+    body = ''.join('<d p="%.2f,1,25,16777215,0,0,0,0">%s</d>'
+                   % (t, c.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
+                   for t, c in out)
+    data = (head + body + '</i>').encode('utf-8')
+    if out:
+        try:
+            if not _mg_os.path.isdir(_MGD_DIR):
+                _mg_os.makedirs(_MGD_DIR, exist_ok=True)
+            open(p, 'wb').write(data)
+        except Exception:
+            pass
+    return data
+# ---------------- 芒果TV 官方弹幕 结束 ----------------
+
+
 # ---------------- 弹幕结束 ----------------
 
 
