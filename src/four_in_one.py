@@ -732,8 +732,9 @@ def _yk_xml(name, ep):
 
 def _dm_fetch(name, ep, tag=''):
     """各线路优先自己的官方弹幕，拿不到再按 dm3 → 腾讯官方 兜底。"""
-    order = {'tx': ('tx', 'dm3'), 'iq': ('iq', 'dm3', 'tx'),
-             'yk': ('yk', 'dm3', 'tx'), 'mg': ('mg', 'dm3', 'tx')}.get(tag, ('dm3', 'tx'))
+    # 全官方，不碰第三方：本平台拿不到就按 腾讯 -> 爱奇艺 -> 优酷 依次兜底
+    order = {'tx': ('tx', 'iq', 'yk'), 'iq': ('iq', 'tx', 'yk'),
+             'yk': ('yk', 'iq', 'tx'), 'mg': ('mg', 'iq', 'tx')}.get(tag, ('tx', 'iq', 'yk'))
     for src in order:
         try:
             if src == 'iq':

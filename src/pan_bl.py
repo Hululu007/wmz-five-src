@@ -1,3 +1,4 @@
+import zlib
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 import base64
@@ -924,6 +925,305 @@ def _bl_xml(name, ep, budget=14.0):
 # ---------------- 哔哩哔哩 官方弹幕 结束 ----------------
 
 
+# ==== 腾讯官方弹幕（B站、优酷都没有时兜底，国内直连） ====
+_TXD_API = 'https://pbaccess.video.qq.com/trpc.videosearch.mobile_search.MultiTerminalSearch/MbSearch?vplatform=2'
+_TXD_UA = _BL_UA
+_TXD_DIR = _bl_os.path.join(_bl_temp.gettempdir(), 'xmb_txd')
+_TXD_MEM = {}
+_TXD_SG = {}
+
+
+def _txd_req(url, body=None, to=12):
+    hd = {'User-Agent': _TXD_UA, 'Referer': 'https://v.qq.com/', 'Origin': 'https://v.qq.com'}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode('utf-8')
+        hd['Content-Type'] = 'application/json'
+    rq = urllib.request.Request(url, data=data, headers=hd)
+    return urllib.request.urlopen(rq, timeout=to).read()
+
+
+def _txd_key(s):
+    return re.sub(r'[\s\u200b-\u200f\ufeff·:：\-_]+', '', str(s or '')).lower()
+
+
+def _txd_cid(name):
+    nk = _txd_key(name)
+    if not nk:
+        return ''
+    body = {
+        'version': '25042201', 'clientType': 1, 'filterValue': '', 'uuid': 'tx-dm-%d' % int(time.time()),
+        'retry': 0, 'query': str(name), 'pagenum': 0, 'isPrefetch': True, 'pagesize': 20,
+        'queryFrom': 0, 'searchDatakey': '', 'transInfo': '', 'isneedQc': True, 'preQid': '',
+        'adClientInfo': '', 'extraInfo': {'isNewMarkLabel': '1', 'multi_terminal_pc': '1',
+                                          'themeType': '1', 'sugRelatedIds': '{}', 'appVersion': ''},
+    }
+    best = ''
+    for attempt in range(2):
+        body['uuid'] = 'tx-dm-%d-%d' % (int(time.time()), attempt)
+        try:
+            d = json.loads(_txd_req(_TXD_API, body, 15).decode('utf-8', 'replace'))
+        except Exception:
+            d = {}
+        for row in (((d.get('data') or {}).get('normalList') or {}).get('itemList') or []):
+            info = (row or {}).get('videoInfo') or {}
+            doc = (row or {}).get('doc') or {}
+            cid = str(doc.get('id') or '')
+            if not re.fullmatch(r'[a-z0-9]{8,20}', cid):
+                continue
+            sites = [x for x in (info.get('playSites') or []) if isinstance(x, dict)]
+            if sites and not [x for x in sites if x.get('enName') == 'qq']:
+                continue
+            nm = _txd_key(info.get('title'))
+            if nm == nk:
+                return cid
+            if not best and nk and (nk in nm or nm in nk):
+                best = cid
+        if best:
+            break
+        time.sleep(0.3)
+    return best
+
+
+def _txd_vids(cid):
+    try:
+        b = _txd_req('https://node.video.qq.com/x/api/float_vinfo2?cid=%s' % cid, None, 15)
+        s = b.decode('utf-8', 'replace')
+    except Exception:
+        return []
+    m = re.search(r'video_ids"?\s*:\s*\[([^\]]*)\]', s)
+    return re.findall(r'"([^"]+)"', m.group(1)) if m else []
+
+
+def _txd_segs(vid):
+    if vid in _TXD_SG:
+        return _TXD_SG[vid]
+    out = []
+    try:
+        d = json.loads(_txd_req('https://dm.video.qq.com/barrage/base/%s' % vid, None, 12).decode('utf-8', 'replace'))
+        idx = d.get('segment_index') or {}
+        rows = []
+        for k, v in idx.items():
+            try:
+                rows.append((int(k), str((v or {}).get('segment_name') or '')))
+            except Exception:
+                pass
+        rows.sort()
+        out = [n for _, n in rows if n][:80]
+    except Exception:
+        out = []
+    _TXD_SG[vid] = out
+    return out
+
+
+def _txd_part(vid, seg):
+    try:
+        d = json.loads(_txd_req('https://dm.video.qq.com/barrage/segment/%s/%s' % (vid, seg),
+                                None, 12).decode('utf-8', 'replace'))
+    except Exception:
+        return []
+    out = []
+    for it in (d.get('barrage_list') or []):
+        try:
+            t = int(it.get('time_offset') or 0) / 1000.0
+            c = str(it.get('content') or '')
+        except Exception:
+            continue
+        if c:
+            out.append((t, c))
+    return out
+
+
+def _txd_xml(name, ep):
+    ep = max(1, int(ep or 1))
+    nm0 = re.sub(r'\s+', '', str(name or ''))
+    key = (nm0, ep)
+    if key in _TXD_MEM:
+        return _TXD_MEM[key]
+    p = _bl_os.path.join(_TXD_DIR, 'tx_%s_%d.xml' % (re.sub(r'[^\w\u4e00-\u9fa5]', '', nm0)[:40], ep))
+    try:
+        if _bl_os.path.isfile(p) and time.time() - _bl_os.path.getmtime(p) < 12 * 3600:
+            b = open(p, 'rb').read()
+            if b:
+                _TXD_MEM[key] = b
+                return b
+    except Exception:
+        pass
+    cid = _txd_cid(name)
+    if not cid:
+        return b''
+    vids = [v for v in _txd_vids(cid) if len(_txd_segs(v)) >= 20]
+    if len(vids) < ep:
+        return b''
+    vid = vids[ep - 1]
+    segs = _txd_segs(vid)
+    if not segs:
+        return b''
+    rows = []
+    with _bl_cf.ThreadPoolExecutor(max_workers=16) as ex:
+        for part in ex.map(lambda s: _txd_part(vid, s), segs):
+            if part:
+                rows.extend(part)
+    if not rows:
+        return b''
+    rows.sort()
+    # 腾讯一集能有两万多条，盒子渲染不动；均匀抽样到 12000 条，观感不变
+    if len(rows) > 12000:
+        _st = len(rows) / 12000.0
+        rows = [rows[int(i * _st)] for i in range(12000)]
+    head = ('<?xml version="1.0" encoding="UTF-8"?><i><chatserver>barrage.video.qq.com</chatserver>'
+            '<chatid>tx%s</chatid><mission>0</mission><maxlimit>99999</maxlimit>' % vid)
+    body = ''.join('<d p="%.2f,1,25,16777215,0,0,0,0">%s</d>'
+                   % (t, c.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
+                   for t, c in rows)
+    data = (head + body + '</i>').encode('utf-8')
+    try:
+        if not _bl_os.path.isdir(_TXD_DIR):
+            _bl_os.makedirs(_TXD_DIR, exist_ok=True)
+        open(p, 'wb').write(data)
+    except Exception:
+        pass
+    _TXD_MEM[key] = data
+    return data
+# ---------------- 腾讯官方弹幕 结束 ----------------
+
+# ==== 爱奇艺官方弹幕（B站、优酷、腾讯都没有时兜底） ====
+_IQD_DIR = _bl_os.path.join(_bl_temp.gettempdir(), 'xmb_iqd')
+_IQD_C = {}
+
+
+def _iqd_get(url, to=12):
+    rq = urllib.request.Request(url, headers={'User-Agent': _BL_UA, 'Referer': 'https://www.iqiyi.com/'})
+    return urllib.request.urlopen(rq, timeout=to).read()
+
+
+def _iqd_album(name):
+    key = _txd_key(name)
+    hit = _IQD_C.get(key)
+    if hit and time.time() - hit[0] < 6 * 3600:
+        return hit[1], hit[2]
+    aid, title, best = '', '', None
+    try:
+        u = ('https://search.video.iqiyi.com/o?if=html5&key=%s&pageNum=1&pageSize=12'
+             % urllib.parse.quote(re.sub(r'\s+', '', str(name))))
+        d = json.loads(_iqd_get(u).decode('utf-8', 'replace'))
+        for x in ((d.get('data') or {}).get('docinfos') or []):
+            a = x.get('albumDocInfo') or {}
+            t = str(a.get('albumTitle') or '')
+            if _txd_key(t) == key:
+                aid, title = a.get('albumId'), t
+                break
+            if best is None and key and key in _txd_key(t):
+                best = (a.get('albumId'), t)
+        if not aid and best:
+            aid, title = best
+    except Exception:
+        pass
+    _IQD_C[key] = (time.time(), aid, title)
+    return aid, title
+
+
+def _iqd_eps(aid):
+    out = {}
+    for pg in range(1, 4):
+        try:
+            u = 'https://pcw-api.iqiyi.com/albums/album/avlistinfo?aid=%s&page=%d&size=50' % (aid, pg)
+            d = json.loads(_iqd_get(u).decode('utf-8', 'replace'))
+        except Exception:
+            break
+        lst = (d.get('data') or {}).get('epsodelist') or []
+        if not lst:
+            break
+        for e in lst:
+            n = e.get('itemNumber') or e.get('order')
+            m = re.search(r'第\s*(\d+)\s*集', str(e.get('name') or ''))
+            if m:
+                n = int(m.group(1))
+            try:
+                n = int(n or 0)
+            except Exception:
+                n = 0
+            if n and e.get('tvId') and n not in out:
+                out[n] = str(e.get('tvId'))
+    return out
+
+
+def _iqd_seg(tvid, n):
+    s_ = str(tvid)
+    u = 'https://cmts.iqiyi.com/bullet/%s/%s/%s_300_%d.z' % (s_[-4:-2], s_[-2:], s_, n)
+    try:
+        raw = _iqd_get(u, 12)
+        try:
+            return zlib.decompress(raw).decode('utf-8', 'replace')
+        except Exception:
+            import gzip as _gz
+            return _gz.decompress(raw).decode('utf-8', 'replace')
+    except Exception:
+        return ''
+
+
+def _iqd_xml(name, ep):
+    try:
+        ep = int(ep or 0)
+    except Exception:
+        ep = 0
+    if ep < 1:
+        return b''
+    aid, _t = _iqd_album(name)
+    if not aid:
+        return b''
+    tv = _iqd_eps(aid).get(ep)
+    if not tv:
+        return b''
+    p = _bl_os.path.join(_IQD_DIR, 'iq_%s.xml' % tv)
+    try:
+        if _bl_os.path.exists(p) and time.time() - _bl_os.path.getmtime(p) < 6 * 3600:
+            d = open(p, 'rb').read()
+            if len(d) > 200:
+                return d
+    except Exception:
+        pass
+    with _bl_cf.ThreadPoolExecutor(max_workers=5) as ex:
+        txts = list(ex.map(lambda n: _iqd_seg(tv, n), range(1, 17)))
+    items = []
+    for txt in txts:
+        if not txt:
+            continue
+        for blk in re.findall(r'<bulletInfo>(.*?)</bulletInfo>', txt, re.S):
+            c = re.search(r'<content>(.*?)</content>', blk, re.S)
+            t = re.search(r'<showTime>(\d+)</showTime>', blk)
+            col = re.search(r'<color>([0-9a-fA-F]{6})</color>', blk)
+            if not (c and t):
+                continue
+            body = c.group(1).replace('<![CDATA[', '').replace(']]>', '').strip()
+            if not body:
+                continue
+            try:
+                ms = int(t.group(1))
+            except Exception:
+                ms = 0
+            items.append((ms / 1000.0 if ms > 10000 else float(ms), body,
+                          int(col.group(1), 16) if col else 16777215))
+    if not items:
+        return b''
+    items.sort()
+    head = ('<?xml version="1.0" encoding="UTF-8"?><i><chatserver>chat.bilibili.com</chatserver>'
+            '<chatid>iq%s</chatid><mission>0</mission><maxlimit>99999</maxlimit>' % tv)
+    body = ''.join('<d p="%.2f,1,25,%d,0,0,0,0">%s</d>'
+                   % (t, c, x.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
+                   for t, x, c in items)
+    data = (head + body + '</i>').encode('utf-8')
+    if len(data) > 200:
+        try:
+            if not _bl_os.path.isdir(_IQD_DIR):
+                _bl_os.makedirs(_IQD_DIR, exist_ok=True)
+            open(p, 'wb').write(data)
+        except Exception:
+            pass
+    return data
+# ---------------- 爱奇艺官方弹幕 结束 ----------------
+
+
 # ==== 哔哩哔哩官方弹幕（B站优先；B站没有才回退优酷） ====
 try:
     _BLD_WAIT0 = _ykd_wait
@@ -935,6 +1235,21 @@ try:
                 return b
         except Exception:
             pass
-        return _BLD_WAIT0(name, ep, timeout)
+        b = _BLD_WAIT0(name, ep, timeout)
+        if b and len(b) > 400:
+            return b
+        try:
+            b = _txd_xml(name, ep)
+            if b and len(b) > 400:
+                return b
+        except Exception:
+            pass
+        try:
+            b = _iqd_xml(name, ep)
+            if b and len(b) > 400:
+                return b
+        except Exception:
+            pass
+        return b or b''
 except Exception:
     pass
