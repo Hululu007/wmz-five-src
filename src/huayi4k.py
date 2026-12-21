@@ -2428,6 +2428,168 @@ def _bl_xml(name, ep, budget=14.0):
 # ---------------- 哔哩哔哩 官方弹幕 结束 ----------------
 
 
+# ==== 腾讯官方弹幕（B站、优酷都没有时兜底，国内直连） ====
+_TXD_API = 'https://pbaccess.video.qq.com/trpc.videosearch.mobile_search.MultiTerminalSearch/MbSearch?vplatform=2'
+_TXD_UA = _BL_UA
+_TXD_DIR = _bl_os.path.join(_bl_temp.gettempdir(), 'xmb_txd')
+_TXD_MEM = {}
+_TXD_SG = {}
+
+
+def _txd_req(url, body=None, to=12):
+    hd = {'User-Agent': _TXD_UA, 'Referer': 'https://v.qq.com/', 'Origin': 'https://v.qq.com'}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode('utf-8')
+        hd['Content-Type'] = 'application/json'
+    rq = urllib.request.Request(url, data=data, headers=hd)
+    return urllib.request.urlopen(rq, timeout=to).read()
+
+
+def _txd_key(s):
+    return re.sub(r'[\s\u200b-\u200f\ufeff·:：\-_]+', '', str(s or '')).lower()
+
+
+def _txd_cid(name):
+    nk = _txd_key(name)
+    if not nk:
+        return ''
+    body = {
+        'version': '25042201', 'clientType': 1, 'filterValue': '', 'uuid': 'tx-dm-%d' % int(time.time()),
+        'retry': 0, 'query': str(name), 'pagenum': 0, 'isPrefetch': True, 'pagesize': 20,
+        'queryFrom': 0, 'searchDatakey': '', 'transInfo': '', 'isneedQc': True, 'preQid': '',
+        'adClientInfo': '', 'extraInfo': {'isNewMarkLabel': '1', 'multi_terminal_pc': '1',
+                                          'themeType': '1', 'sugRelatedIds': '{}', 'appVersion': ''},
+    }
+    best = ''
+    for attempt in range(2):
+        body['uuid'] = 'tx-dm-%d-%d' % (int(time.time()), attempt)
+        try:
+            d = json.loads(_txd_req(_TXD_API, body, 15).decode('utf-8', 'replace'))
+        except Exception:
+            d = {}
+        for row in (((d.get('data') or {}).get('normalList') or {}).get('itemList') or []):
+            info = (row or {}).get('videoInfo') or {}
+            doc = (row or {}).get('doc') or {}
+            cid = str(doc.get('id') or '')
+            if not re.fullmatch(r'[a-z0-9]{8,20}', cid):
+                continue
+            sites = [x for x in (info.get('playSites') or []) if isinstance(x, dict)]
+            if sites and not [x for x in sites if x.get('enName') == 'qq']:
+                continue
+            nm = _txd_key(info.get('title'))
+            if nm == nk:
+                return cid
+            if not best and nk and (nk in nm or nm in nk):
+                best = cid
+        if best:
+            break
+        time.sleep(0.3)
+    return best
+
+
+def _txd_vids(cid):
+    try:
+        b = _txd_req('https://node.video.qq.com/x/api/float_vinfo2?cid=%s' % cid, None, 15)
+        s = b.decode('utf-8', 'replace')
+    except Exception:
+        return []
+    m = re.search(r'video_ids"?\s*:\s*\[([^\]]*)\]', s)
+    return re.findall(r'"([^"]+)"', m.group(1)) if m else []
+
+
+def _txd_segs(vid):
+    if vid in _TXD_SG:
+        return _TXD_SG[vid]
+    out = []
+    try:
+        d = json.loads(_txd_req('https://dm.video.qq.com/barrage/base/%s' % vid, None, 12).decode('utf-8', 'replace'))
+        idx = d.get('segment_index') or {}
+        rows = []
+        for k, v in idx.items():
+            try:
+                rows.append((int(k), str((v or {}).get('segment_name') or '')))
+            except Exception:
+                pass
+        rows.sort()
+        out = [n for _, n in rows if n][:80]
+    except Exception:
+        out = []
+    _TXD_SG[vid] = out
+    return out
+
+
+def _txd_part(vid, seg):
+    try:
+        d = json.loads(_txd_req('https://dm.video.qq.com/barrage/segment/%s/%s' % (vid, seg),
+                                None, 12).decode('utf-8', 'replace'))
+    except Exception:
+        return []
+    out = []
+    for it in (d.get('barrage_list') or []):
+        try:
+            t = int(it.get('time_offset') or 0) / 1000.0
+            c = str(it.get('content') or '')
+        except Exception:
+            continue
+        if c:
+            out.append((t, c))
+    return out
+
+
+def _txd_xml(name, ep):
+    ep = max(1, int(ep or 1))
+    nm0 = re.sub(r'\s+', '', str(name or ''))
+    key = (nm0, ep)
+    if key in _TXD_MEM:
+        return _TXD_MEM[key]
+    p = _bl_os.path.join(_TXD_DIR, 'tx_%s_%d.xml' % (re.sub(r'[^\w\u4e00-\u9fa5]', '', nm0)[:40], ep))
+    try:
+        if _bl_os.path.isfile(p) and time.time() - _bl_os.path.getmtime(p) < 12 * 3600:
+            b = open(p, 'rb').read()
+            if b:
+                _TXD_MEM[key] = b
+                return b
+    except Exception:
+        pass
+    cid = _txd_cid(name)
+    if not cid:
+        return b''
+    vids = [v for v in _txd_vids(cid) if len(_txd_segs(v)) >= 20]
+    if len(vids) < ep:
+        return b''
+    vid = vids[ep - 1]
+    segs = _txd_segs(vid)
+    if not segs:
+        return b''
+    rows = []
+    with _bl_cf.ThreadPoolExecutor(max_workers=16) as ex:
+        for part in ex.map(lambda s: _txd_part(vid, s), segs):
+            if part:
+                rows.extend(part)
+    if not rows:
+        return b''
+    rows.sort()
+    # 腾讯一集能有两万多条，盒子渲染不动；均匀抽样到 12000 条，观感不变
+    if len(rows) > 12000:
+        _st = len(rows) / 12000.0
+        rows = [rows[int(i * _st)] for i in range(12000)]
+    head = ('<?xml version="1.0" encoding="UTF-8"?><i><chatserver>barrage.video.qq.com</chatserver>'
+            '<chatid>tx%s</chatid><mission>0</mission><maxlimit>99999</maxlimit>' % vid)
+    body = ''.join('<d p="%.2f,1,25,16777215,0,0,0,0">%s</d>'
+                   % (t, c.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
+                   for t, c in rows)
+    data = (head + body + '</i>').encode('utf-8')
+    try:
+        if not _bl_os.path.isdir(_TXD_DIR):
+            _bl_os.makedirs(_TXD_DIR, exist_ok=True)
+        open(p, 'wb').write(data)
+    except Exception:
+        pass
+    _TXD_MEM[key] = data
+    return data
+# ---------------- 腾讯官方弹幕 结束 ----------------
+
 # ==== 哔哩哔哩官方弹幕（B站优先；B站没有才回退优酷） ====
 try:
     _BLD_WAIT0 = _ykd_wait
@@ -2439,6 +2601,15 @@ try:
                 return b
         except Exception:
             pass
-        return _BLD_WAIT0(name, ep, timeout)
+        b = _BLD_WAIT0(name, ep, timeout)
+        if b and len(b) > 400:
+            return b
+        try:
+            b = _txd_xml(name, ep)
+            if b and len(b) > 400:
+                return b
+        except Exception:
+            pass
+        return b or b''
 except Exception:
     pass
