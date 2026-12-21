@@ -719,59 +719,87 @@ def _bl_norm(s):
 
 
 def _bl_search(name):
-    """剧名 → (kind, id)。kind='season' 用 season_id，'ugc' 用 bvid。"""
+    """剧名 → (kind, id)。先按原名/去后缀名分别搜番剧，命中 season 就用；全落空才退回 UGC。"""
     _bl_buvid()
-    q = _bl_up.quote(str(name))
-    got = []
-    for st in ('media_bangumi', 'video'):
+    raw = str(name or '').strip()
+    if not raw:
+        return ('', '')
+    vars_ = []
+
+    def _add(x):
+        x = _bl_re.sub(r'\s+', '', str(x or ''))
+        if x and x not in vars_:
+            vars_.append(x)
+
+    _add(raw)
+    _add(_bl_re.sub(r'(年番|新番|周更|全集|全剧|完整版|国语版|国语|高清|4K|更新至.*)$', '', raw))
+    _add(_bl_re.sub(r'(第[一二三四五六七八九十\d]+[季部篇]|Season\s*\d+)$', '', vars_[-1] if len(vars_) > 1 else raw))
+    _add(_bl_re.sub(r'[（(【\[].*?[）)】\]]', '', vars_[-1]))
+    for v in vars_:
         try:
-            j = _bl_j('https://api.bilibili.com/x/web-interface/search/type?search_type=%s&keyword=%s'
-                      % (st, q), 10)
+            j = _bl_j('https://api.bilibili.com/x/web-interface/search/type'
+                      '?search_type=media_bangumi&keyword=%s&page=1' % _bl_up.quote(v), 10)
+        except Exception:
+            continue
+        res = ((j.get('data') or {}).get('result') or [])
+        if not res:
+            continue
+        nv = _bl_norm(v)
+        best = ''
+        for it in res:
+            sid = str(it.get('season_id') or '')
+            if not sid.isdigit():
+                continue
+            t = _bl_re.sub(r'<[^>]+>', '', str(it.get('title') or ''))
+            if _bl_norm(t) == nv:
+                return ('season', sid)
+            if not best:
+                best = sid
+        if best:
+            return ('season', best)
+    for v in vars_[:3]:
+        try:
+            j = _bl_j('https://api.bilibili.com/x/web-interface/search/type'
+                      '?search_type=video&keyword=%s&page=1' % _bl_up.quote(v), 10)
         except Exception:
             continue
         for it in ((j.get('data') or {}).get('result') or []):
-            title = _bl_re.sub(r'<[^>]+>', '', str(it.get('title') or ''))
-            if st == 'media_bangumi':
-                sid = it.get('season_id') or it.get('season_id_str') or ''
-                if str(sid).isdigit():
-                    got.append((title, 'season', str(sid)))
-            else:
-                bv = str(it.get('bvid') or '')
-                if bv.startswith('BV'):
-                    got.append((title, 'ugc', bv))
-    if not got:
-        return ('', '')
-    n = _bl_norm(name)
-    for t, k, i in got:
-        if _bl_norm(t) == n:
-            return (k, i)
-    for t, k, i in got:
-        if n and n in _bl_norm(t):
-            return (k, i)
-    return (got[0][1], got[0][2])
+            bv = str(it.get('bvid') or '')
+            if bv.startswith('BV'):
+                return ('ugc', bv)
+    return ('', '')
 
 
 def _bl_eps(kind, ident):
-    """→ [(集号, cid), ...]"""
+    """→ [(集号, cid)]。按 title 里的数字对齐集号，预告/PV 一律排除。"""
     out = []
     if kind == 'season':
         try:
             j = _bl_j('https://api.bilibili.com/pgc/view/web/season?season_id=%s' % ident, 12)
             eps = ((j.get('result') or {}).get('episodes') or [])
-            for i, e in enumerate(eps, 1):
+            for e in eps:
+                badge = str(e.get('badge') or '')
+                if '预告' in badge or 'PV' in badge.upper() or '花絮' in badge:
+                    continue
                 cid = e.get('cid')
-                if cid:
-                    out.append((i, str(cid)))
+                if not cid:
+                    continue
+                m = _bl_re.search(r'(\d+)', str(e.get('title') or ''))
+                idx = int(m.group(1)) if m else 0
+                out.append((idx or (len(out) + 1), str(cid)))
+            if not out:
+                for i, e in enumerate(eps, 1):
+                    if e.get('cid'):
+                        out.append((i, str(e.get('cid'))))
         except Exception:
             pass
     else:
         try:
             j = _bl_j('https://api.bilibili.com/x/web-interface/view?bvid=%s' % ident, 10)
             pages = ((j.get('data') or {}).get('pages') or [])
-            for i, p in enumerate(pages, 1):
-                cid = p.get('cid')
-                if cid:
-                    out.append((i, str(cid)))
+            for i, pg in enumerate(pages, 1):
+                if pg.get('cid'):
+                    out.append((i, str(pg.get('cid'))))
         except Exception:
             pass
     return out
@@ -864,19 +892,19 @@ def _bl_xml(name, ep, budget=14.0):
         return b''
     cid = ''
     for i, c in eps:
-        if i == ep:
+        if int(i) == ep:
             cid = c
             break
     if not cid:
-        cid = eps[-1][1]
-    segs = list(range(1, 11))
+        cid = eps[ep - 1][1] if len(eps) >= ep else ''
+    if not cid:
+        return b
+    segs = list(range(1, 7))
     rows = []
     with _bl_cf.ThreadPoolExecutor(max_workers=5) as ex:
         for part in ex.map(lambda n: _bl_seg(cid, n), segs):
             if part:
                 rows.extend(part)
-    if kind == 'ugc' and len(rows) < 500:
-        return b''
     if not rows:
         return b''
     rows.sort()
@@ -896,7 +924,7 @@ def _bl_xml(name, ep, budget=14.0):
 # ---------------- 哔哩哔哩 官方弹幕 结束 ----------------
 
 
-# ==== 哔哩哔哩官方弹幕（优酷拿不到时兜底，只追加不覆盖） ====
+# ==== 哔哩哔哩官方弹幕（B站优先；B站没有才回退优酷） ====
 try:
     _BLD_WAIT0 = _ykd_wait
 
