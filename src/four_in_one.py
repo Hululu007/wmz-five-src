@@ -827,13 +827,40 @@ def _mgd_norm(s):
     s = str(s or '')
     s = _mg_re.sub(r'[\s\u3000]+', '', s)
     s = _mg_re.sub(r'[（(【\[].*?[）)】\]]', '', s)
-    for x in ('全集', '全剧', '电视剧', '国语', '高清', '4K', '更新至', '第季'):
+    for x in ('全集', '全剧', '电视剧', '国语版', '国语', '高清版', '高清', '4K', '更新至', '第季',
+              'DVD版', 'DVD', '蓝光版', '蓝光', 'TV版', '网络版', '未删减', '完整版', '抢先版', '年番', '新番'):
         s = s.replace(x, '')
     return s.strip().lower()
 
 
 def _mgd_search(name):
-    """剧名 → (cid, vid)。取搜索结果里 /b/{cid}/{vid}.html 的第一条有效项。"""
+    """剧名 → (cid, vid)。原名搜不到就自动去 DVD版/蓝光/TV版/年番 等后缀重搜。"""
+    raw = str(name or '').strip()
+    if not raw:
+        return ('', '')
+    vars_ = []
+
+    def _add(x):
+        x = _mg_re.sub(r'[\s\u3000]+', '', str(x or ''))
+        if x and x not in vars_:
+            vars_.append(x)
+
+    _add(raw)
+    _add(_mg_re.sub(r'(DVD版|DVD|蓝光版|蓝光|TV版|网络版|未删减|完整版|抢先版|高清版|国语版|国语|4K|年番|新番|全集|全剧)$', '', raw))
+    _add(_mg_re.sub(r'[（(【\[].*?[）)】\]]', '', raw))
+    _add(_mg_re.sub(r'(电影版|舞台纯享版|竖屏直拍版|成长日记|日常篇)$', '', vars_[-1]))
+    for v in vars_[:3]:
+        try:
+            got = _mgd_search_once(v)
+        except Exception:
+            got = ('', '')
+        if got and got[1]:
+            return got
+    return ('', '')
+
+
+def _mgd_search_once(name):
+    """单次搜索：剧名 → (cid, vid)。"""
     try:
         tm = _mg_time.gmtime()
         p = {'allowedRC': '1', 'src': 'mgtv', 'did': '3000000000',
