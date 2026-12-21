@@ -10,7 +10,6 @@ import base64
 import concurrent.futures
 import os
 import tempfile
-import sys
 import threading
 import time
 import urllib.request
@@ -20,8 +19,7 @@ import re
 import zlib
 
 _TAGS = ('tx', 'iq', 'yk', 'mg')
-_PRELOAD_TAGS = ('tx', 'iq', 'yk', 'mg', 'mn')
-_NAMES = {'tx': '腾讯', 'iq': '爱奇艺', 'yk': '优酷', 'mg': '芒果', 'mn': 'MINO'}
+_NAMES = {'tx': '腾讯', 'iq': '爱奇艺', 'yk': '优酷', 'mg': '芒果'}
 _B64 = {}
 _NS = {}
 _OBJ = {}
@@ -29,10 +27,10 @@ _SRC_EVENTS = {}
 _OBJ_EVENTS = {}
 
 
-_SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv', 'mn': 'mino4k'}
-_SRC_Q = 'v=1458&k=tqP'
+_SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv'}
+_SRC_Q = 'v=1430&k=tqP'
 _POOL = {}
-_SRC_BASE = ('https://gh-proxy.org/https://raw.githubusercontent.com/'
+_SRC_BASE = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/',
              'https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@main/src/',
              'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/',
@@ -1136,7 +1134,7 @@ def _src_load(tag):
 def _preload_all(wait=0.0):
     """并发预热四个平台的子脚本：首页/搜索在跑的时候，详情要用的脚本已经在下载了。"""
     ths = []
-    for t in _PRELOAD_TAGS:
+    for t in _TAGS:
         if t in _POOL:
             continue
         th = threading.Thread(target=lambda _t=t: _obj(_t), daemon=True)
@@ -1149,59 +1147,6 @@ def _preload_all(wait=0.0):
             if left <= 0:
                 break
             th.join(left)
-
-
-_MN_PC = {}
-
-
-def _mn_key(s):
-    return re.sub(r'[\s\u200b-\u200f\ufeff·.\-_:：]+', '', str(s or '')).lower()
-
-
-def _mn_play(name, ep):
-    """用 MINO 源解析同名剧第 ep 集的 4K 直链，给详情页蓝光4K那条线兜底"""
-    try:
-        ep = int(ep or 0)
-    except Exception:
-        ep = 0
-    if not name or ep <= 0:
-        return {}
-    k = (str(name), ep)
-    if k in _MN_PC:
-        return _MN_PC[k]
-    res = {}
-    try:
-        o = _obj('mn')
-        if o:
-            n0 = _mn_key(name)
-            r = o.searchContent(name) or {}
-            lst = [x for x in (r.get('list') or []) if _mn_key(x.get('vod_name')) == n0]
-            if not lst:
-                lst = [x for x in (r.get('list') or []) if n0 and n0 in _mn_key(x.get('vod_name'))]
-            for it in lst[:3]:
-                d = o.detailContent([it.get('vod_id')]) or {}
-                v = (d.get('list') or [{}])[0]
-                fs = str(v.get('vod_play_from') or '').split('$$$')
-                us = str(v.get('vod_play_url') or '').split('$$$')
-                order = [i for i, f in enumerate(fs) if '蓝光4K' in f]
-                order += [i for i, f in enumerate(fs) if '4K' in f and '蓝光4K' not in f]
-                for i in order:
-                    eps = [x for x in us[i].split('#') if x]
-                    if len(eps) < ep:
-                        continue
-                    pid = eps[ep - 1].split('$', 1)[-1]
-                    pr = o.playerContent(fs[i], pid, True) or {}
-                    u = str(pr.get('url') or '')
-                    if u.startswith('http'):
-                        res = {'parse': 0, 'url': u,
-                               'header': pr.get('header') or {'User-Agent': 'okhttp/4.12.0'}}
-                        break
-                if res:
-                    break
-    except Exception:
-        pass
-    _MN_PC[k] = res
-    return res
 
 
 def _obj(tag):
@@ -1225,24 +1170,6 @@ def _obj_load(tag):
     if not src:
         return None
     try:
-        # 个别子源（MINO）写的是 from base.spider import Spider；
-        # 壳里没有这个模块时补一个空壳，避免整条平台加载失败
-        try:
-            import base.spider  # noqa: F401
-        except Exception:
-            import types as _tp
-            if 'base.spider' not in sys.modules:
-                class _BS(object):
-                    def __init__(self, *a, **k):
-                        pass
-                    def init(self, *a, **k):
-                        pass
-                _bm = _tp.ModuleType('base')
-                _sm = _tp.ModuleType('base.spider')
-                _sm.Spider, _sm.BaseSpider = _BS, _BS
-                _bm.spider = _sm
-                sys.modules.setdefault('base', _bm)
-                sys.modules.setdefault('base.spider', _sm)
         ns = {'__name__': 'plat_%s' % tag}
         _NS[tag] = ns
         exec(compile(src, 'plat_%s.py' % tag, 'exec'), ns)
@@ -1421,7 +1348,7 @@ class Spider:
         cand = []
         for t in self._tags:
             for it in ((res.get(t) or {}).get('list') or []):
-                nm = re.sub(r'[\s\u200b-\u200f\ufeff]+', '', str(it.get('vod_name') or ''))
+                nm = re.sub(r'\s+', '', str(it.get('vod_name') or ''))
                 if not nm or not k:
                     continue
                 if nm == k:
@@ -1437,12 +1364,10 @@ class Spider:
         cand.sort(key=lambda x: (x[0], x[1]))
         out, seen = [], set()
         for _r, _ln, t, it in cand:
-            nm = re.sub(r'[\s\u200b-\u200f\ufeff]+', '', str(it.get('vod_name') or ''))
-            # MINO 单独占位：它的蓝光4K/EOS 直链是别家给不了的，不能被同名合并掉
-            _sk = nm + ('#mn' if t == 'mn' else '')
-            if _sk in seen:
+            nm = re.sub(r'\s+', '', str(it.get('vod_name') or ''))
+            if nm in seen:
                 continue
-            seen.add(_sk)
+            seen.add(nm)
             it = dict(it)
             it['vod_id'] = '%s|%s' % (t, it.get('vod_id') or '')
             # 来源·年份·分类·原备注：卡片上一眼看出是哪家、哪年、什么类型
@@ -1488,7 +1413,7 @@ class Spider:
                 try:
                     u = 'https://node.video.qq.com/x/api/float_vinfo2?cid=%s' % album
                     rq = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0 Chrome/122', 'Referer': 'https://v.qq.com/'})
-                    b = urllib.request.urlopen(rq, timeout=3).read().decode('utf-8', 'replace')
+                    b = urllib.request.urlopen(rq, timeout=8).read().decode('utf-8', 'replace')
                     d = _js.loads(re.sub(r'^[^(]*\(', '', b).rstrip(')')) if b[:1] in 'Qq' else _js.loads(b)
                     def _f(o):
                         if isinstance(o, dict):
@@ -1509,7 +1434,7 @@ class Spider:
                             continue
                         try:
                             u2 = 'https://vv.video.qq.com/getinfo?vids=%s&platform=10201&otype=json&defn=shd&charge=0&qn=0' % _vid
-                            b2 = urllib.request.urlopen(urllib.request.Request(u2, headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://v.qq.com/'}), timeout=3).read().decode('utf-8', 'replace')
+                            b2 = urllib.request.urlopen(urllib.request.Request(u2, headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://v.qq.com/'}), timeout=8).read().decode('utf-8', 'replace')
                             mm = re.search(r'"ti":"([^"]*)"', b2)
                             if mm:
                                 tt = str(mm.group(1))
@@ -1541,7 +1466,13 @@ class Spider:
                 for _x, _num in zip(_mo, _res2):
                     if _num:
                         _x['_rk0'] = '已更%d集' % _num
-            # 腾讯浮层补集数已移除：DNS 卡死时会把搜索拖到 200 秒，集数由跨平台互借兜底
+            _tq = [x for x in out if str(x.get('vod_id') or '').startswith('tx|') and not str(x.get('_rk0') or '').strip()][:12]
+            if _tq:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=6) as _ex:
+                    _res = list(_ex.map(lambda x: _tx_eps(str(x.get('vod_id') or '').split('|', 1)[1]), _tq))
+                for _x, _num in zip(_tq, _res):
+                    if _num:
+                        _x['_rk0'] = '已更%d集' % _num
 
             for _x in out:
                 _rk = str(_x.pop('_rk0', '') or '').strip()
@@ -1576,7 +1507,40 @@ class Spider:
                 _x['vod_remarks'] = ' · '.join(_bits)
         if not first_page:
             out = []
-        # 详情预热已移除：线程 start() 会在子线程卡在 DNS 时锁住主线程，搜索被拖到 60 秒以上
+        try:
+            # 每个平台各预热一条（前三条覆盖最常见的选择），用户点进去时详情已在本地
+            _warm_targets, _tag_cnt = [], {}
+            for _it in out[:4]:
+                _vid = str(_it.get('vod_id') or '')
+                _tg = _vid.split('|', 1)[0]
+                if not _vid:
+                    continue
+                if _tag_cnt.get(_tg, 0) >= 2:   # 同平台最多预热两条，避免并发打爆接口
+                    continue
+                _tag_cnt[_tg] = _tag_cnt.get(_tg, 0) + 1
+                _warm_targets.append(_vid)
+                if len(_warm_targets) >= 3:
+                    break
+            for _warm in _warm_targets:
+                with _WARM_LOCK:
+                    _need = _warm not in _WARMING
+                    if _need:
+                        _WARMING.add(_warm)
+                if not _need:
+                    continue
+
+                def _warm_detail(_vid=_warm):
+                    try:
+                        self.detailContent([_vid])
+                    except Exception:
+                        pass
+                    finally:
+                        with _WARM_LOCK:
+                            _WARMING.discard(_vid)
+
+                threading.Thread(target=_warm_detail, daemon=True).start()
+        except Exception:
+            pass
         return {'list': out, 'page': int(pg) if str(pg).isdigit() else 1,
                 'pagecount': 1, 'limit': 30, 'total': len(out)}
 
@@ -1650,7 +1614,15 @@ class Spider:
         tag, rest = _split(id)
         if not tag:
             return {'parse': 0, 'url': '', 'header': {}}
-        _nm, _ep = '', 0
+        o = _obj(tag)
+        if not o:
+            return {'parse': 0, 'url': '', 'header': {}}
+        try:
+            r = o.playerContent(flag, rest, vipFlags) or {}
+        except Exception:
+            r = {}
+        if not isinstance(r, dict):
+            return {'parse': 0, 'url': '', 'header': {}}
         try:
             _p = str(rest).split('|')
             _nm = _p[1] if len(_p) > 2 else ''
@@ -1669,33 +1641,6 @@ class Spider:
                         _ep = _DM_EPMAP.get((tag, _c), 0)
                         if _ep:
                             break
-        except Exception:
-            pass
-        o = _obj(tag)
-        if not o:
-            return {'parse': 0, 'url': '', 'header': {}}
-        try:
-            r = o.playerContent(flag, rest, vipFlags) or {}
-        except Exception:
-            r = {}
-        if not isinstance(r, dict):
-            r = {}
-        # 蓝光4K / 芒果4K 这类线播不出来时，用 MINO 同名剧同集的 EOS 直链顶上
-        try:
-            if re.search(r'4K|蓝光', str(flag or '')):
-                _u0 = str(r.get('url') or '').strip()
-                # 只丢个平台网页地址（还得靠外部解析器、多半出 720P）也算这条 4K 线没修好
-                _ok = bool(_u0) and (str(r.get('parse')) == '0' or not re.search(
-                    r'(v\.qq\.com|iqiyi\.com|youku\.com|mgtv\.com|bilibili\.com)/', _u0))
-                if not _ok:
-                    _r2 = _mn_play(_nm, _ep)
-                    if _r2.get('url'):
-                        r = dict(_r2)
-        except Exception:
-            pass
-        if not r:
-            return {'parse': 0, 'url': '', 'header': {}}
-        try:
             if _nm and _ep:
                 _u = _dm_url(_nm, _ep, tag)
                 if _u:
