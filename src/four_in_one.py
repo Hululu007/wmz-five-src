@@ -10,6 +10,7 @@ import base64
 import concurrent.futures
 import os
 import tempfile
+import sys
 import threading
 import time
 import urllib.request
@@ -1170,6 +1171,24 @@ def _obj_load(tag):
     if not src:
         return None
     try:
+        # 个别子源（MINO）写的是 from base.spider import Spider；
+        # 壳里没有这个模块时补一个空壳，避免整条平台加载失败
+        try:
+            import base.spider  # noqa: F401
+        except Exception:
+            import types as _tp
+            if 'base.spider' not in sys.modules:
+                class _BS(object):
+                    def __init__(self, *a, **k):
+                        pass
+                    def init(self, *a, **k):
+                        pass
+                _bm = _tp.ModuleType('base')
+                _sm = _tp.ModuleType('base.spider')
+                _sm.Spider, _sm.BaseSpider = _BS, _BS
+                _bm.spider = _sm
+                sys.modules.setdefault('base', _bm)
+                sys.modules.setdefault('base.spider', _sm)
         ns = {'__name__': 'plat_%s' % tag}
         _NS[tag] = ns
         exec(compile(src, 'plat_%s.py' % tag, 'exec'), ns)
