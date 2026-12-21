@@ -19,7 +19,8 @@ import json
 import re
 import zlib
 
-_TAGS = ('tx', 'iq', 'yk', 'mg', 'mn')
+_TAGS = ('tx', 'iq', 'yk', 'mg')
+_PRELOAD_TAGS = ('tx', 'iq', 'yk', 'mg', 'mn')
 _NAMES = {'tx': '腾讯', 'iq': '爱奇艺', 'yk': '优酷', 'mg': '芒果', 'mn': 'MINO'}
 _B64 = {}
 _NS = {}
@@ -1135,7 +1136,7 @@ def _src_load(tag):
 def _preload_all(wait=0.0):
     """并发预热四个平台的子脚本：首页/搜索在跑的时候，详情要用的脚本已经在下载了。"""
     ths = []
-    for t in _TAGS:
+    for t in _PRELOAD_TAGS:
         if t in _POOL:
             continue
         th = threading.Thread(target=lambda _t=t: _obj(_t), daemon=True)
@@ -1148,6 +1149,59 @@ def _preload_all(wait=0.0):
             if left <= 0:
                 break
             th.join(left)
+
+
+_MN_PC = {}
+
+
+def _mn_key(s):
+    return re.sub(r'[\s\u200b-\u200f\ufeff·.\-_:：]+', '', str(s or '')).lower()
+
+
+def _mn_play(name, ep):
+    """用 MINO 源解析同名剧第 ep 集的 4K 直链，给详情页蓝光4K那条线兜底"""
+    try:
+        ep = int(ep or 0)
+    except Exception:
+        ep = 0
+    if not name or ep <= 0:
+        return {}
+    k = (str(name), ep)
+    if k in _MN_PC:
+        return _MN_PC[k]
+    res = {}
+    try:
+        o = _obj('mn')
+        if o:
+            n0 = _mn_key(name)
+            r = o.searchContent(name) or {}
+            lst = [x for x in (r.get('list') or []) if _mn_key(x.get('vod_name')) == n0]
+            if not lst:
+                lst = [x for x in (r.get('list') or []) if n0 and n0 in _mn_key(x.get('vod_name'))]
+            for it in lst[:3]:
+                d = o.detailContent([it.get('vod_id')]) or {}
+                v = (d.get('list') or [{}])[0]
+                fs = str(v.get('vod_play_from') or '').split('$$$')
+                us = str(v.get('vod_play_url') or '').split('$$$')
+                order = [i for i, f in enumerate(fs) if '蓝光4K' in f]
+                order += [i for i, f in enumerate(fs) if '4K' in f and '蓝光4K' not in f]
+                for i in order:
+                    eps = [x for x in us[i].split('#') if x]
+                    if len(eps) < ep:
+                        continue
+                    pid = eps[ep - 1].split('$', 1)[-1]
+                    pr = o.playerContent(fs[i], pid, True) or {}
+                    u = str(pr.get('url') or '')
+                    if u.startswith('http'):
+                        res = {'parse': 0, 'url': u,
+                               'header': pr.get('header') or {'User-Agent': 'okhttp/4.12.0'}}
+                        break
+                if res:
+                    break
+    except Exception:
+        pass
+    _MN_PC[k] = res
+    return res
 
 
 def _obj(tag):
@@ -1596,15 +1650,7 @@ class Spider:
         tag, rest = _split(id)
         if not tag:
             return {'parse': 0, 'url': '', 'header': {}}
-        o = _obj(tag)
-        if not o:
-            return {'parse': 0, 'url': '', 'header': {}}
-        try:
-            r = o.playerContent(flag, rest, vipFlags) or {}
-        except Exception:
-            r = {}
-        if not isinstance(r, dict):
-            return {'parse': 0, 'url': '', 'header': {}}
+        _nm, _ep = '', 0
         try:
             _p = str(rest).split('|')
             _nm = _p[1] if len(_p) > 2 else ''
@@ -1623,6 +1669,33 @@ class Spider:
                         _ep = _DM_EPMAP.get((tag, _c), 0)
                         if _ep:
                             break
+        except Exception:
+            pass
+        o = _obj(tag)
+        if not o:
+            return {'parse': 0, 'url': '', 'header': {}}
+        try:
+            r = o.playerContent(flag, rest, vipFlags) or {}
+        except Exception:
+            r = {}
+        if not isinstance(r, dict):
+            r = {}
+        # 蓝光4K / 芒果4K 这类线播不出来时，用 MINO 同名剧同集的 EOS 直链顶上
+        try:
+            if re.search(r'4K|蓝光', str(flag or '')):
+                _u0 = str(r.get('url') or '').strip()
+                # 只丢个平台网页地址（还得靠外部解析器、多半出 720P）也算这条 4K 线没修好
+                _ok = bool(_u0) and (str(r.get('parse')) == '0' or not re.search(
+                    r'(v\.qq\.com|iqiyi\.com|youku\.com|mgtv\.com|bilibili\.com)/', _u0))
+                if not _ok:
+                    _r2 = _mn_play(_nm, _ep)
+                    if _r2.get('url'):
+                        r = dict(_r2)
+        except Exception:
+            pass
+        if not r:
+            return {'parse': 0, 'url': '', 'header': {}}
+        try:
             if _nm and _ep:
                 _u = _dm_url(_nm, _ep, tag)
                 if _u:
