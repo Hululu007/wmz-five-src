@@ -18,8 +18,8 @@ import json
 import re
 import zlib
 
-_TAGS = ('tx', 'iq', 'yk', 'mg')
-_NAMES = {'tx': '腾讯', 'iq': '爱奇艺', 'yk': '优酷', 'mg': '芒果'}
+_TAGS = ('tx', 'iq', 'yk', 'mg', 'mn')
+_NAMES = {'tx': '腾讯', 'iq': '爱奇艺', 'yk': '优酷', 'mg': '芒果', 'mn': 'MINO'}
 _B64 = {}
 _NS = {}
 _OBJ = {}
@@ -27,7 +27,7 @@ _SRC_EVENTS = {}
 _OBJ_EVENTS = {}
 
 
-_SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv'}
+_SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv', 'mn': 'mino4k'}
 _SRC_Q = 'v=1430&k=tqP'
 _POOL = {}
 _SRC_BASE = ('https://gh-proxy.com/https://raw.githubusercontent.com/'
