@@ -3,8 +3,10 @@
 # 播放：lvdou/云盘链接送本地解析口轮询，得到 baidu.con 加密串后 AES-CBC 解出真直链
 import base64
 import json
+import os
 import re
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -15,9 +17,14 @@ _MINO_URL = ('https://gh-proxy.org/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/mino4k.py?v=mn7')
 _MINO = {'o': None, 't': 0.0, 'busy': False}
 # 四平台官方弹幕模块（腾讯/爱奇艺/优酷/芒果，本机 127.0.0.1 小服务中转）
-_DM_SRC_URL = ('https://gh-proxy.org/https://raw.githubusercontent.com/'
-               'gaijinxiang/wmz-five-src/main/src/dm4k.py?v=dm1')
+_DM_SRC_URLS = (
+    'https://ghproxy.net/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/dm4k.py?v=dm1',
+    'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/dm4k.py?v=dm1',
+    'https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/dm4k.py?v=dm1',
+    'https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@main/src/dm4k.py',
+)
 _DM = {'m': None, 't': 0.0, 'busy': False}
+_DM_CACHE = os.path.join(tempfile.gettempdir(), 'xmb_dm4k_mod.py')
 
 _HOME = 'http://fkcms.lyyytv.cn'
 _API = _HOME + '/api.php/app/'
@@ -118,9 +125,29 @@ def _dmmod():
     if _DM.get('busy') or time.time() - _DM.get('t', 0.0) < 300:
         return None
     _DM['busy'] = True
+    src = ''
     try:
-        src = _req(_DM_SRC_URL, 25).decode('utf-8', 'replace')
+        # 先用上次下载到本地的副本，省一次网络
+        try:
+            src = open(_DM_CACHE, 'r', encoding='utf-8').read()
+        except Exception:
+            src = ''
         if 'def dm_url' not in src:
+            src = ''
+            for u in _DM_SRC_URLS:
+                try:
+                    got = _req(u, 10).decode('utf-8', 'replace')
+                except Exception:
+                    continue
+                if 'def dm_url' in got:
+                    src = got
+                    try:
+                        open(_DM_CACHE, 'w', encoding='utf-8').write(got)
+                    except Exception:
+                        pass
+                    break
+        if 'def dm_url' not in src:
+            _DM['t'] = time.time()
             return None
         ns = {'__name__': 'dm_lite'}
         exec(compile(src, 'dm_lite.py', 'exec'), ns)
