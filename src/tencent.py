@@ -1021,7 +1021,9 @@ class Spider(BaseSpider):
         try:
             _junk2 = ('预告', '花絮', '片花', '特辑', '彩蛋', '先导', '幕后', '采访',
                       '未播', '抢先看', '预告片', '纯享', '解说', '片段', 'MV', 'mv',
-                      'reaction', 'Reaction', '直播回放', '见面会', '彩排', '杀青')
+                      'reaction', 'Reaction', '直播回放', '见面会', '彩排', '杀青',
+                      '陪看', '小剧场', '番外', '花式', '名场面', '合辑', '回顾',
+                      'CUT', 'cut', '正片外的', '发布会', '开播', '花式看剧')
             _k2 = [r for r in _rows if not any(w in str(r[0]) for w in _junk2)]
             if _k2 and len(_k2) != len(_rows):
                 _rows = _k2
