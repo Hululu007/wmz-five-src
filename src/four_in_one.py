@@ -730,6 +730,89 @@ def _yk_xml(name, ep):
     return data
 
 
+# ==================== 云盘加密链接解析（4K专区那套） ====================
+# 有些线路不直接给视频流，只丢一个加密串（lvdou+… / https://baidu.con/…），
+# 送 4K专区 的三个解析口轮询，再把结果 AES-128-CBC 解出真直链。
+_K4_PARSE_HOSTS = ['4kzj.lyyytv.cn', 'yjy.lyyytv.cn', 'fys.lyyytv.cn']
+_K4_COMBOS = [(0, 10), (1, 12), (0, 9), (1, 9), (2, 16), (0, 8)]
+_K4_BAD = re.compile(r'(ydownload\.pan\.wo\.cn|openapi/download)', re.I)
+_K4_HINT = re.compile(r'^(lvdou|kuaikan|kuyun)\+|baidu\.con/|ym4kjx\.lyyytv\.cn', re.I)
+_K4_CACHE = {}
+
+
+def _k4_decrypt(url):
+    u = str(url or '').strip()
+    if not u.startswith('https://baidu.con/'):
+        return u
+    rest = u[len('https://baidu.con/'):]
+    if len(rest) <= 16:
+        return ''
+    key = rest[:16].encode('utf-8')
+    try:
+        ct = base64.b64decode(rest[16:])
+    except Exception:
+        return ''
+    out = b''
+    try:
+        from Crypto.Cipher import AES as _A4
+        out = _A4.new(key, _A4.MODE_CBC, key).decrypt(ct)
+    except Exception:
+        try:
+            from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+            _d = Cipher(algorithms.AES(key), modes.CBC(key)).decryptor()
+            out = _d.update(ct) + _d.finalize()
+        except Exception:
+            return ''
+    if not out:
+        return ''
+    pad = out[-1]
+    if 0 < pad <= 16:
+        out = out[:-pad]
+    return out.decode('utf-8', 'replace').strip()
+
+
+def _k4_needs(raw):
+    return bool(_K4_HINT.search(str(raw or '')))
+
+
+def _k4_resolve(raw, timeout=6):
+    """按组合顺序试解析口，拿到 baidu.con 后解密；下载中转链接跳过"""
+    raw = str(raw or '').strip()
+    if not raw:
+        return ''
+    if '|||' in raw:
+        for _one in raw.split('|||'):
+            _g = _k4_resolve(_one, timeout)
+            if _g:
+                return _g
+        return ''
+    if _K4_BAD.search(raw):
+        return ''
+    _ck = 'k4|' + raw
+    _hit = _K4_CACHE.get(_ck)
+    if _hit and time.time() - _hit[1] < 1800:
+        return _hit[0]
+    _q = urllib.parse.quote(raw, safe='')
+    for _hi, _pid in _K4_COMBOS:
+        if _hi >= len(_K4_PARSE_HOSTS):
+            continue
+        _u = 'http://%s/api/index?appid=10001&videoUrl=%s&parsesId=%d' % (_K4_PARSE_HOSTS[_hi], _q, _pid)
+        try:
+            _rq = urllib.request.Request(_u, headers={'User-Agent': 'okhttp/4.12.0', 'Accept-Encoding': 'identity'})
+            _j = json.loads(urllib.request.urlopen(_rq, timeout=timeout).read().decode('utf-8', 'replace'))
+        except Exception:
+            continue
+        _got = str(_j.get('url') or '').strip()
+        if not _got:
+            continue
+        _got = _k4_decrypt(_got)
+        if not _got or _K4_BAD.search(_got):
+            continue
+        _K4_CACHE[_ck] = (_got, time.time())
+        return _got
+    return ''
+
+
 def _dm_fetch(name, ep, tag=''):
     """各线路优先自己的官方弹幕，拿不到再按 dm3 → 腾讯官方 兜底。"""
     # 全官方，不碰第三方：本平台拿不到就按 腾讯 -> 爱奇艺 -> 优酷 依次兜底
@@ -1739,6 +1822,18 @@ class Spider:
             pass
         try:
             _detail_cache_put(raw, r)
+        except Exception:
+            pass
+        # 云盘加密链接兜底：线路只给 lvdou+ / baidu.con 这类串时，解成真直链再播
+        try:
+            _cu = str((r or {}).get('url') or '').strip()
+            if _cu and _k4_needs(_cu) and not str((r or {}).get('parse')) == '0':
+                _k4u = _k4_resolve(_cu)
+                if _k4u:
+                    r['url'] = _k4u
+                    r['parse'] = 0
+                    r['jx'] = 0
+                    r['header'] = {'User-Agent': 'Mozilla/5.0'}
         except Exception:
             pass
         return r
