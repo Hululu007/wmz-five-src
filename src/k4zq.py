@@ -14,6 +14,10 @@ import urllib.request
 _MINO_URL = ('https://gh-proxy.org/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/mino4k.py?v=mn7')
 _MINO = {'o': None, 't': 0.0, 'busy': False}
+# 四平台官方弹幕模块（腾讯/爱奇艺/优酷/芒果，本机 127.0.0.1 小服务中转）
+_DM_SRC_URL = ('https://gh-proxy.org/https://raw.githubusercontent.com/'
+               'gaijinxiang/wmz-five-src/main/src/dm4k.py?v=dm1')
+_DM = {'m': None, 't': 0.0, 'busy': False}
 
 _HOME = 'http://fkcms.lyyytv.cn'
 _API = _HOME + '/api.php/app/'
@@ -106,8 +110,65 @@ def _mino():
         _MINO['busy'] = False
 
 
+def _dmmod():
+    """懒加载 dm4k.py（四平台官方弹幕），失败返回 None；5 分钟内不重复拉"""
+    m = _DM.get('m')
+    if m is not None:
+        return m
+    if _DM.get('busy') or time.time() - _DM.get('t', 0.0) < 300:
+        return None
+    _DM['busy'] = True
+    try:
+        src = _req(_DM_SRC_URL, 25).decode('utf-8', 'replace')
+        if 'def dm_url' not in src:
+            return None
+        ns = {'__name__': 'dm_lite'}
+        exec(compile(src, 'dm_lite.py', 'exec'), ns)
+        _DM['m'] = ns
+        return ns
+    except Exception:
+        _DM['t'] = time.time()
+        return None
+    finally:
+        _DM['busy'] = False
+
+
+def _dm_url_of(name, ep):
+    ns = _dmmod()
+    if not ns:
+        return ''
+    try:
+        return str(ns['dm_url'](name, ep) or '')
+    except Exception:
+        return ''
+
+
+def _dm_warm(name):
+    """详情页后台预热弹幕：把剧名+集号的解析提前做好"""
+    def _run():
+        try:
+            ns = _dmmod()
+            if ns and name:
+                ns['dm_warm'](name)
+        except Exception:
+            pass
+    try:
+        threading.Thread(target=_run, daemon=True).start()
+    except Exception:
+        pass
+
+
+def _b64d(s):
+    try:
+        s = str(s or '')
+        s += '=' * (-len(s) % 4)
+        return base64.urlsafe_b64decode(s.encode('ascii')).decode('utf-8', 'replace')
+    except Exception:
+        return ''
+
+
 def _mino_lines(name, year):
-    """同名剧的 MINO 线路，返回 [(线路名, '名称$mn|token#...'), ...]，4K 优先"""
+    """同名剧的真蓝光4K，返回 [(线路名, '名称$mn|剧名b64|集号|token#...')]"""
     o = _mino()
     if not o or not name:
         return []
@@ -152,13 +213,19 @@ def _mino_lines(name, year):
             if i >= len(us) or not us[i]:
                 continue
             eps = []
+            _t64 = base64.urlsafe_b64encode(_clean(name).encode('utf-8')).decode('ascii').rstrip('=')
             for seg in us[i].split('#'):
                 if '$' not in seg:
                     continue
                 en, tk = seg.split('$', 1)
                 if not tk:
                     continue
-                eps.append('%s$mn|%s' % (en or ('第%d集' % (len(eps) + 1)), tk))
+                _m = re.search(r'\d+', en or '')
+                _no = int(_m.group()) if _m else len(eps) + 1
+                if _no < 1 or _no > 2000:
+                    _no = len(eps) + 1
+                # mn|剧名b64|集号|token —— 剧名和集号要留给弹幕用
+                eps.append('%s$mn|%s|%d|%s' % (en or ('第%d集' % (len(eps) + 1)), _t64, _no, tk))
             if eps:
                 out.append(('真蓝光4K', '#'.join(eps)))
                 break
@@ -356,6 +423,7 @@ class Spider(object):
             if extra:
                 nf = [x[0] for x in extra]
                 nu = [x[1] for x in extra]
+                _dm_warm(name)
         except Exception:
             pass
         return {'list': [{
@@ -375,20 +443,41 @@ class Spider(object):
     # ---------------- 播放 ----------------
     def playerContent(self, flag, id, vipFlags=None):
         raw = str(id or '')
-        # MINO 线：token 直接交给 MINO 换票解析
+        # MINO 线：mn|剧名b64|集号|token
         if 'mn|' in raw:
-            tok = raw.split('mn|', 1)[1]
+            parts = raw.split('mn|', 1)[1].split('|', 3)
+            title, ep, tok = '', 0, ''
+            if len(parts) >= 3:
+                title = _b64d(parts[0])
+                try:
+                    ep = int(parts[1] or 0)
+                except Exception:
+                    ep = 0
+                tok = parts[2] if len(parts) == 3 else '|'.join(parts[2:])
+            else:
+                tok = parts[-1]
+            out = {'parse': 0, 'url': '', 'header': {}}
             o = _mino()
             if o:
                 try:
                     r = o.playerContent(flag, tok, None) or {}
                     u = str(r.get('url') or '')
                     if u.startswith('http'):
-                        return {'parse': 0, 'url': u, 'jx': 0,
-                                'header': r.get('header') or {'User-Agent': 'okhttp/4.12.0'}}
+                        out = {'parse': 0, 'url': u, 'jx': 0,
+                               'header': r.get('header') or {'User-Agent': 'okhttp/4.12.0'}}
                 except Exception:
                     pass
-            return {'parse': 0, 'url': '', 'header': {}}
+            # 四平台官方弹幕（腾讯/爱奇艺/优酷/芒果依次兜底）
+            if out.get('url') and title and ep:
+                try:
+                    du = _dm_url_of(title, ep)
+                    if du:
+                        out['danmaku'] = [{'name': '四大平台弹幕', 'url': du}]
+                        out['danmu'] = du
+                        out['danmaku_url'] = du
+                except Exception:
+                    pass
+            return out
         url = _resolve(raw)
         if url:
             hdr = {'User-Agent': 'Mozilla/5.0'}
