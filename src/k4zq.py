@@ -135,19 +135,20 @@ def _mino_lines(name, year):
 
         def qs(nm):
             nm = str(nm or '').lower()
-            if '4k' in nm or '2160' in nm:
+            if '蓝光4k' in nm or '4k蓝光' in nm:
                 return 100
+            if '4k' in nm or '2160' in nm:
+                return 90
             if '蓝光' in nm or '原画' in nm:
                 return 70
             if '1080' in nm:
                 return 60
-            if '超清' in nm:
-                return 50
-            if '高清' in nm:
-                return 40
             return 30
         idx = sorted(range(len(fs)), key=lambda i: (-qs(fs[i]), i))
-        for i in idx[:2]:
+        # 只要真蓝光4K 一条线
+        for i in idx:
+            if qs(fs[i]) < 90:
+                break
             if i >= len(us) or not us[i]:
                 continue
             eps = []
@@ -159,7 +160,8 @@ def _mino_lines(name, year):
                     continue
                 eps.append('%s$mn|%s' % (en or ('第%d集' % (len(eps) + 1)), tk))
             if eps:
-                out.append(('MINO·%s' % _clean(fs[i]), '#'.join(eps)))
+                out.append(('真蓝光4K', '#'.join(eps)))
+                break
         if out:
             break
     return out
@@ -347,13 +349,13 @@ class Spider(object):
             nu = [nu[i] for i in _ord]
         except Exception:
             pass
-        # 自家线第 2 集起是 lvdou+ 密文放不了，MINO 同名剧的 4K 直链顶在最前面
+        # 只要真蓝光4K：自家线第 2 集起是 lvdou+ 密文放不了，直接由 MINO 同名剧的真蓝光4K 顶替
         try:
             name = _clean(it.get('vod_name'))
             extra = _mino_lines(name, str(it.get('vod_year') or ''))
             if extra:
-                nf = [x[0] for x in extra] + nf
-                nu = [x[1] for x in extra] + nu
+                nf = [x[0] for x in extra]
+                nu = [x[1] for x in extra]
         except Exception:
             pass
         return {'list': [{
