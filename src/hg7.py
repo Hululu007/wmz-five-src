@@ -2802,13 +2802,53 @@ class _StreamHandler(BaseHTTPRequestHandler):
             self.close_connection = True
 
 
+_LAN_HOST_CACHE = {"v": "", "t": 0.0}
+
+
+def _lan_host() -> str:
+    """壳会把 127.0.0.1 的播放地址重映射到自己的 SpiderProxy；换成局域网 IP 直连。"""
+    now = time.time()
+    if _LAN_HOST_CACHE["v"] and now - _LAN_HOST_CACHE["t"] < 300:
+        return _LAN_HOST_CACHE["v"]
+    host = "127.0.0.1"
+    try:
+        import socket as _sk
+        s = _sk.socket(_sk.AF_INET, _sk.SOCK_DGRAM)
+        try:
+            s.connect(("223.5.5.5", 80))
+            ip = s.getsockname()[0]
+        finally:
+            try:
+                s.close()
+            except Exception:
+                pass
+        if ip and not ip.startswith("127.") and not ip.startswith("0."):
+            host = ip
+    except Exception:
+        host = "127.0.0.1"
+    if host != "127.0.0.1":
+        # 端口本机自测，不可达就回退，免得盒子取到怪地址播不了
+        try:
+            import socket as _sk2
+            _c = _sk2.create_connection((host, int(_STREAM_STATE.get("port") or 0)), 0.8)
+            _c.close()
+        except Exception:
+            # 端口还没起来：先给出地址但不缓存，下一轮再校验
+            if not _STREAM_STATE.get("port"):
+                return host
+            host = "127.0.0.1"
+    _LAN_HOST_CACHE["v"] = host
+    _LAN_HOST_CACHE["t"] = now
+    return host
+
+
 def _start_stream_server() -> int:
     with _STREAM_LOCK:
         if _STREAM_STATE["port"]:
             return int(_STREAM_STATE["port"])
         for port in range(_STREAM_PORT_RANGE[0], _STREAM_PORT_RANGE[1]):
             try:
-                server = ThreadingHTTPServer(("127.0.0.1", port), _StreamHandler)
+                server = ThreadingHTTPServer(("0.0.0.0", port), _StreamHandler)
             except OSError:
                 continue
             server.daemon_threads = True
@@ -6831,7 +6871,7 @@ class Spider(_BaseSpider):
             "did": self.devid or "",
             "iid": self.install_id or "",
         })
-        url = "http://127.0.0.1:%d/hg_dm?%s" % (port, query)
+        url = "http://%s:%d/hg_dm?%s" % (_lan_host(), port, query)
                                               
                                                     
                                                      
@@ -6922,7 +6962,7 @@ class Spider(_BaseSpider):
                 "parse": 0,
                 "jx": 0,
                 "playUrl": "",
-                "url": "http://127.0.0.1:%d/hg.mp4?%s" % (port, urlencode(params)),
+                "url": "http://%s:%d/hg.mp4?%s" % (_lan_host(), port, urlencode(params)),
                 "header": {"User-Agent": UA},
             }
             try:
@@ -6965,9 +7005,8 @@ class Spider(_BaseSpider):
                 pass
             return result
 
-        builders = (_stream_result, _proxy_result) if (
-            PREFER_LOCAL_STREAM and _aes_is_fast()
-        ) else (_proxy_result, _stream_result)
+        # 本地流永远优先：壳的 SpiderProxy 常报 no active engine → 502
+        builders = (_stream_result, _proxy_result)
         for build in builders:
             result = build()
             if result:
