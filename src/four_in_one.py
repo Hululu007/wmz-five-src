@@ -1701,8 +1701,19 @@ class Spider:
                                     _cnt = [len([x for x in _u.split('#') if x]) for _u in _nu]
                                     _bi = _cnt.index(max(_cnt)) if _cnt and max(_cnt) > 0 else -1
                                 if _bi >= 0:
-                                    _base = _nu[_bi]
-                                    _nu = [_base] * len(_nu)
+                                    # 集数按真蓝光4K 对齐，但每条线仍旧播自己的源，
+                                    # 不拿基准线的地址去顶替别人的
+                                    _want = len([x for x in _nu[_bi].split('#') if x])
+                                    _out = []
+                                    for _u in _nu:
+                                        _it0 = [x for x in _u.split('#') if x]
+                                        if not _it0:
+                                            _out.append(_u)
+                                            continue
+                                        while len(_it0) < _want:
+                                            _it0.append(_it0[-1])
+                                        _out.append('#'.join(_it0[:_want]))
+                                    _nu = _out
                             it['vod_play_from'] = '$$$'.join(_nf)
                             it['vod_play_url'] = '$$$'.join(_nu)
                     except Exception:
