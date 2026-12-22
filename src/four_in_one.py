@@ -1699,6 +1699,13 @@ class Spider:
                                     _e = _r
                                 _nf.append(_a2)
                                 _nu.append('#'.join(_e))
+                            # 只留集数最多的那条线，避免详情页里几条残线集数打架
+                            if _nf:
+                                _cnt = [len([x for x in _u.split('#') if x]) for _u in _nu]
+                                _mx = max(_cnt)
+                                if _mx > 0:
+                                    _nf = [_nf[i] for i in range(len(_nf)) if _cnt[i] == _mx][:1]
+                                    _nu = [_nu[i] for i in range(len(_nu)) if _cnt[i] == _mx][:1]
                             it['vod_play_from'] = '$$$'.join(_nf)
                             it['vod_play_url'] = '$$$'.join(_nu)
                     except Exception:
