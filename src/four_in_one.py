@@ -1687,6 +1687,14 @@ class Spider:
                                 _k = [x for x in _e if not any(w in x.split('$')[0] for w in _JW)]
                                 _nf.append(_a2)
                                 _nu.append('#'.join(_k if _k else _e))
+                            # 所有线路集数对齐：以集数最多的那条为准，其余线路共用同一套集，
+                            # 免得「真蓝光4K」这类线集数比主线少一截
+                            if _nu:
+                                _cnt = [len([x for x in _u.split('#') if x]) for _u in _nu]
+                                _mx = max(_cnt) if _cnt else 0
+                                if _mx > 0:
+                                    _base = _nu[_cnt.index(_mx)]
+                                    _nu = [_base] * len(_nu)
                             it['vod_play_from'] = '$$$'.join(_nf)
                             it['vod_play_url'] = '$$$'.join(_nu)
                     except Exception:
