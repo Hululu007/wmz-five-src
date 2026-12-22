@@ -1669,14 +1669,15 @@ class Spider:
                     _dm_note_eps(tag, it.get('vod_name'), it.get('vod_play_url'))
                 except Exception:
                     pass
-                # 腾讯详情只留正片：预告/花絮/片花/特辑/彩蛋/陪看/小剧场等一律剔掉
+                # 腾讯详情只剔掉预告/花絮/片花/特辑/彩蛋/陪看/小剧场/MV 等非正片，
+                # 集名和集号全部沿用片源自带的，不自己编、不重排、不并线
                 if tag == 'tx':
                     try:
                         _JW = ('预告', '花絮', '片花', '特辑', '彩蛋', '先导', '幕后', '采访',
                                '未播', '抢先看', '陪看', '小剧场', '番外', '名场面', '发布会',
                                '彩排', '杀青', '直播回放', '见面会', '纯享', '解说',
                                'MV', '片头曲', '片尾曲', '主题曲', '插曲', 'OST', '推广曲',
-                               '插曲版', '完整版歌曲', '音乐特辑', '群像', '｜', '|')
+                               '音乐特辑', '群像')
                         _f0 = str(it.get('vod_play_from') or '')
                         _u0 = str(it.get('vod_play_url') or '')
                         if _f0 and _u0:
@@ -1684,28 +1685,8 @@ class Spider:
                             for _a2, _b2 in zip(_f0.split('$$$'), _u0.split('$$$')):
                                 _e = [x for x in _b2.split('#') if x]
                                 _k = [x for x in _e if not any(w in x.split('$')[0] for w in _JW)]
-                                if _k and len(_k) < len(_e):
-                                    # 剔完重排集号，避免出现「01 02 03 06 07」这种跳号
-                                    _r = []
-                                    for _i, _x in enumerate(_k):
-                                        _nm, _, _rest = _x.partition('$')
-                                        _nm = re.sub(r'^\d{1,4}\s+', '', _nm)
-                                        # 子源把后面集数标成「第 31 集」这类占位时要对齐真实顺序，
-                                        # 否则详情页会出现 01~05 后面直接接「第 31 集」
-                                        _m3 = re.match(r'^第\s*(\d{1,4})\s*集$', _nm)
-                                        if _m3 and int(_m3.group(1)) != _i + 1:
-                                            _nm = '第 %d 集' % (_i + 1)
-                                        _r.append('%02d %s$%s' % (_i + 1, _nm, _rest))
-                                    _e = _r
                                 _nf.append(_a2)
-                                _nu.append('#'.join(_e))
-                            # 只留集数最多的那条线，避免详情页里几条残线集数打架
-                            if _nf:
-                                _cnt = [len([x for x in _u.split('#') if x]) for _u in _nu]
-                                _mx = max(_cnt)
-                                if _mx > 0:
-                                    _nf = [_nf[i] for i in range(len(_nf)) if _cnt[i] == _mx][:1]
-                                    _nu = [_nu[i] for i in range(len(_nu)) if _cnt[i] == _mx][:1]
+                                _nu.append('#'.join(_k if _k else _e))
                             it['vod_play_from'] = '$$$'.join(_nf)
                             it['vod_play_url'] = '$$$'.join(_nu)
                     except Exception:
