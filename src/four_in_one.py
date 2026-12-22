@@ -29,9 +29,9 @@ _OBJ_EVENTS = {}
 
 
 _SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv', 'mn': 'mino4k'}
-_SRC_Q = 'v=1463&x=tqt'
+_SRC_Q = 'v=1464&x=tqu'
 _POOL = {}
-_SRC_BASE = ('https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@main/src/',
+_SRC_BASE = ('https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@d7abd26/src/',
              'https://gh-proxy.org/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/',
              'https://ghproxy.net/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/',
