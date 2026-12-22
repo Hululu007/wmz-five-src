@@ -29,7 +29,7 @@ _OBJ_EVENTS = {}
 
 
 _SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv', 'mn': 'mino4k'}
-_SRC_Q = 'v=1469&k=tqP'
+_SRC_Q = 'v=1470&k=tqP'
 _POOL = {}
 _SRC_BASE = ('https://gh-proxy.org/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/',
@@ -1676,7 +1676,7 @@ class Spider:
                                '未播', '抢先看', '陪看', '小剧场', '番外', '名场面', '发布会',
                                '彩排', '杀青', '直播回放', '见面会', '纯享', '解说',
                                'MV', '片头曲', '片尾曲', '主题曲', '插曲', 'OST', '推广曲',
-                               '插曲版', '完整版歌曲', '音乐特辑')
+                               '插曲版', '完整版歌曲', '音乐特辑', '群像', '｜', '|')
                         _f0 = str(it.get('vod_play_from') or '')
                         _u0 = str(it.get('vod_play_url') or '')
                         if _f0 and _u0:
