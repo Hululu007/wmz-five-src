@@ -4,6 +4,7 @@
 
 import http.client as _lsp_http
 import json
+import html as _htmllib
 import zlib
 import os
 import re
@@ -1198,6 +1199,24 @@ def maccms_search(site, key, pg):
     return vods
 
 
+def _safe_name(x):
+    """文件名里的 HTML 实体、# $ 都会拆坏分集串，统一还原+替空格。"""
+    s = _htmllib.unescape(str(x or ''))
+    s = s.replace('#', ' ').replace('$', ' ').replace('@@', '@')
+    return re.sub(r'\s+', ' ', s).strip()
+
+
+_TITLE_JUNK_RE = re.compile(r'(剧情介绍|剧情简介|分集剧情|全集|完整版|高清|在线观看|免费观看|下载|迅雷下载|第\s*\d+\s*集).*$')
+
+
+def _clean_title(t):
+    x = str(t or '').strip()
+    x = x.split('--')[0].split('_')[0]
+    x = _TITLE_JUNK_RE.sub('', x).strip()
+    x = re.sub(r'[（(【\[].*?[)）】\]]', '', x).strip()
+    return x
+
+
 def maccms_detail_pans(site, detail_url):
     html = http_get(site["session"], _to_detail_url(detail_url), timeout=10)
     found = {}
@@ -1393,6 +1412,10 @@ class Spider(Spider):
                     pic = img.get("data-src") or img.get("src", "")
                 info = soup.select_one(".module-info-introduction-content") or soup.select_one(".vod_content")
                 content = info.get_text(strip=True) if info else ""
+            if not pans and title:
+                alt = self._alt_quark(title, real_id)
+                if alt:
+                    pans = alt
             if not pans:
                 return {"list": [{"vod_id": vod_id, "vod_name": title or SITE["id"],
                                   "vod_play_from": "提示",
@@ -1400,6 +1423,36 @@ class Spider(Spider):
             return {"list": [self._build_vod(vod_id, title, pic, content, pans)]}
         except Exception:
             return {"list": []}
+
+    def _alt_quark(self, title, self_id):
+        """这条记录只挂了 115 等非夸克盘时，回本站按剧名找一条有夸克的记录。"""
+        key = _clean_title(title)
+        if not key or len(key) < 2:
+            return {}
+        ck = "alt:" + key
+        ent = self._link_cache.get(ck)
+        if ent and time.time() - ent[1] < 1800:
+            return ent[0]
+        me = _to_detail_url(self_id)
+        try:
+            vods = maccms_search(self.site, key, 1)
+        except Exception:
+            vods = []
+        best = {}
+        for v in (vods or [])[:8]:
+            u = _to_detail_url(v.get("vod_id") or "")
+            if not u or u == me:
+                continue
+            try:
+                p, _ = maccms_detail_pans(self.site, u)
+            except Exception:
+                p = {}
+            if p.get("夸克"):
+                best = p
+                break
+        if best:
+            self._link_cache[ck] = (best, time.time())
+        return best
 
     def _vod_pan_links(self, real_id):
         ent = self._link_cache.get(real_id)
@@ -1466,7 +1519,7 @@ class Spider(Spider):
         return ""
 
     def _ep_display(self, fname, idx, size=0):
-        raw = (fname or "").strip()
+        raw = _safe_name(fname)
         m = re.search(r"\.(mp4|mkv|avi|ts|m2ts|flv|wmv|mov|rmvb|rm|webm|m4v|mpg|mpeg|iso|m3u8)$", raw, re.I)
         ext = m.group(1).upper() if m else ""
         base = raw[:m.start()] if m else raw
@@ -1496,8 +1549,8 @@ class Spider(Spider):
                 for i, it in enumerate(items):
                     _no = (it.get("_n") or (i + 1))
                     lb = self._ep_display(it["file_name"], _no, it.get("size"))
-                    eps.append(f"{lb}$Q~{it['file_name']}__{it['fid']}+{it['pwd_id']}"
-                               f"+{it['share_fid_token']}")
+                    eps.append(f"{_safe_name(lb)}$Q~{_safe_name(it['file_name'])}__{it['fid']}"
+                               f"+{it['pwd_id']}+{it['share_fid_token']}")
                 quark_lines.append((len(eps), "#".join(eps)))
         play_from, play_url = [], []
         for i, (cnt, urls) in enumerate(sorted(quark_lines, key=lambda x: -x[0])):
@@ -1626,7 +1679,7 @@ class Spider(Spider):
             try:
                 rest = play_id[2:]
                 head, pwd_id, fid_token = rest.rsplit("+", 2)
-                fid = head.split("__", 1)[-1] if "__" in head else head
+                fid = head.rsplit("__", 1)[-1] if "__" in head else head
                 rst = self._quark_play(pwd_id, fid, fid_token)
                 if rst.get("url"):
                     return rst

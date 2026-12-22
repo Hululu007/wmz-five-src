@@ -225,7 +225,10 @@ def _dm_serve():
                     _ep = (q.get('ep') or ['1'])[0]
                     _tg = (q.get('t') or [''])[0]
                     try:
-                        data = _dm_fetch(_nm, _ep, _tg) or b''
+                        if _tg == 'all':
+                            data = _dm_all(_nm, _ep) or b''
+                        else:
+                            data = _dm_fetch(_nm, _ep, _tg) or b''
                     except Exception:
                         data = b''
                     if len(data) < 60:
@@ -788,6 +791,63 @@ def _dm_fetch(name, ep, tag=''):
         if d and len(d) > 400:
             return d
     return b''
+
+
+_DM_ALL_CACHE = {}
+
+
+def _dm_all(name, ep, budget=18.0):
+    """把腾讯/爱奇艺/优酷/芒果四家官方弹幕并成一个 XML。"""
+    key = (str(name or ''), max(1, int(ep or 1)))
+    now = time.time()
+    hit = _DM_ALL_CACHE.get(key)
+    if hit and now - hit[0] < 1800 and len(hit[1]) > 60:
+        return hit[1]
+    jobs = [
+        lambda: (_dm_tx_xml(_dm_resolve(name, ep)) if _dm_resolve(name, ep) else b''),
+        lambda: _iq_xml(name, ep),
+        lambda: _yk_xml(name, ep),
+        lambda: _mgd_xml(name, ep),
+    ]
+    t0 = time.time()
+    items, seen = [], set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        fus = [ex.submit(f) for f in jobs]
+        for fu in fus:
+            left = budget - (time.time() - t0)
+            try:
+                d = fu.result(timeout=max(1.0, left))
+            except Exception:
+                continue
+            if not d:
+                continue
+            try:
+                txt = d.decode('utf-8', 'replace') if isinstance(d, bytes) else d
+            except Exception:
+                continue
+            for m in re.finditer(r'<d p="([^"]*)">(.*?)</d>', txt, re.S):
+                pas, c = m.group(1), m.group(2).strip()
+                if not c:
+                    continue
+                try:
+                    t = float(pas.split(',')[0])
+                except Exception:
+                    t = 0.0
+                k = (round(t, 1), c)
+                if k in seen:
+                    continue
+                seen.add(k)
+                items.append((t, c))
+    if not items:
+        return b''
+    items.sort()
+    head = ('<?xml version="1.0" encoding="UTF-8"?><i><chatserver>chat.bilibili.com</chatserver>'
+            '<chatid>%s_%d</chatid><mission>0</mission><maxlimit>99999</maxlimit>'
+            % (urllib.parse.quote(str(name or '')), key[1]))
+    body = ''.join('<d p="%.2f,1,25,16777215,0,0,0,0">%s</d>' % (t, c) for t, c in items)
+    data = (head + body + '</i>').encode('utf-8')
+    _DM_ALL_CACHE[key] = (now, data)
+    return data
 
 
 def _dm_url(name, ep, tag=''):
