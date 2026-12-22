@@ -4,9 +4,16 @@
 import base64
 import json
 import re
+import sys
+import threading
 import time
+import types
 import urllib.parse
 import urllib.request
+
+_MINO_URL = ('https://gh-proxy.org/https://raw.githubusercontent.com/'
+             'gaijinxiang/wmz-five-src/main/src/mino4k.py?v=mn7')
+_MINO = {'o': None, 't': 0.0, 'busy': False}
 
 _HOME = 'http://fkcms.lyyytv.cn'
 _API = _HOME + '/api.php/app/'
@@ -37,6 +44,125 @@ def _clean(s):
     s = str(s or '')
     s = re.sub(r'<[^>]+>', '', s)
     return s.replace('&nbsp;', ' ').replace('&amp;', '&').replace('&quot;', '"').strip()
+
+
+# ------------------------------------------------------------------ MINO 兜底
+# fkcms 第 2 集起是 lvdou+ 私有密文，任何解析口都解不出（海阔也解不出，
+# 它靠 gz70 引擎回落 MINO 同名剧的 4K 直链）。这里做同一件事：
+# 详情页追加一条「MINO·4K」线，token 前缀 mn|，播放直接走 MINO。
+def _nkey(s):
+    return re.sub(r'[\s\u200b-\u200f\ufeff·・:：\-—_《》\"\'“”‘’()（）\[\]]+', '',
+                  str(s or '')).lower()
+
+
+def _mino():
+    """懒加载 mino4k.py（远程），失败返回 None；5 分钟内不重复拉"""
+    o = _MINO.get('o')
+    if o is not None:
+        return o
+    if _MINO.get('busy'):
+        return None
+    if time.time() - _MINO.get('t', 0.0) < 300:
+        return None
+    _MINO['busy'] = True
+    try:
+        src = _req(_MINO_URL, 25).decode('utf-8', 'replace')
+        if 'class Spider' not in src:
+            return None
+        if 'base.spider' not in sys.modules:
+            _bm = types.ModuleType('base')
+            _sm = types.ModuleType('base.spider')
+
+            class _BS(object):
+                def __init__(self, *a, **k):
+                    pass
+
+                def init(self, *a, **k):
+                    pass
+
+                def getCache(self, *a, **k):
+                    return ''
+
+                def setCache(self, *a, **k):
+                    pass
+            _sm.Spider = _BS
+            _sm.BaseSpider = _BS
+            _bm.spider = _sm
+            sys.modules.setdefault('base', _bm)
+            sys.modules.setdefault('base.spider', _sm)
+        ns = {'__name__': 'mino_lite'}
+        exec(compile(src, 'mino_lite.py', 'exec'), ns)
+        o = ns['Spider']()
+        try:
+            o.init('')
+        except Exception:
+            pass
+        _MINO['o'] = o
+        return o
+    except Exception:
+        _MINO['t'] = time.time()
+        return None
+    finally:
+        _MINO['busy'] = False
+
+
+def _mino_lines(name, year):
+    """同名剧的 MINO 线路，返回 [(线路名, '名称$mn|token#...'), ...]，4K 优先"""
+    o = _mino()
+    if not o or not name:
+        return []
+    try:
+        r = o.searchContent(name) or {}
+    except Exception:
+        return []
+    hits = [x for x in (r.get('list') or []) if x.get('vod_id')]
+    if not hits:
+        return []
+    n0 = _nkey(name)
+    hits.sort(key=lambda x: (0 if _nkey(x.get('vod_name')) == n0 else
+                             (1 if n0 and n0 in _nkey(x.get('vod_name')) else 2)))
+    out = []
+    for it in hits[:2]:
+        if _nkey(it.get('vod_name')) not in (n0,) and not (n0 and n0 in _nkey(it.get('vod_name'))):
+            continue
+        try:
+            d = o.detailContent([it.get('vod_id')]) or {}
+        except Exception:
+            continue
+        v = (d.get('list') or [{}])[0]
+        fs = str(v.get('vod_play_from') or '').split('$$$')
+        us = str(v.get('vod_play_url') or '').split('$$$')
+
+        def qs(nm):
+            nm = str(nm or '').lower()
+            if '4k' in nm or '2160' in nm:
+                return 100
+            if '蓝光' in nm or '原画' in nm:
+                return 70
+            if '1080' in nm:
+                return 60
+            if '超清' in nm:
+                return 50
+            if '高清' in nm:
+                return 40
+            return 30
+        idx = sorted(range(len(fs)), key=lambda i: (-qs(fs[i]), i))
+        for i in idx[:2]:
+            if i >= len(us) or not us[i]:
+                continue
+            eps = []
+            for seg in us[i].split('#'):
+                if '$' not in seg:
+                    continue
+                en, tk = seg.split('$', 1)
+                if not tk:
+                    continue
+                eps.append('%s$mn|%s' % (en or ('第%d集' % (len(eps) + 1)), tk))
+            if eps:
+                out.append(('MINO·%s' % _clean(fs[i]), '#'.join(eps)))
+        if out:
+            break
+    return out
 
 
 def _baidu_decrypt(url):
@@ -221,6 +347,15 @@ class Spider(object):
             nu = [nu[i] for i in _ord]
         except Exception:
             pass
+        # 自家线第 2 集起是 lvdou+ 密文放不了，MINO 同名剧的 4K 直链顶在最前面
+        try:
+            name = _clean(it.get('vod_name'))
+            extra = _mino_lines(name, str(it.get('vod_year') or ''))
+            if extra:
+                nf = [x[0] for x in extra] + nf
+                nu = [x[1] for x in extra] + nu
+        except Exception:
+            pass
         return {'list': [{
             'vod_id': vid,
             'vod_name': _clean(it.get('vod_name')),
@@ -238,6 +373,20 @@ class Spider(object):
     # ---------------- 播放 ----------------
     def playerContent(self, flag, id, vipFlags=None):
         raw = str(id or '')
+        # MINO 线：token 直接交给 MINO 换票解析
+        if 'mn|' in raw:
+            tok = raw.split('mn|', 1)[1]
+            o = _mino()
+            if o:
+                try:
+                    r = o.playerContent(flag, tok, None) or {}
+                    u = str(r.get('url') or '')
+                    if u.startswith('http'):
+                        return {'parse': 0, 'url': u, 'jx': 0,
+                                'header': r.get('header') or {'User-Agent': 'okhttp/4.12.0'}}
+                except Exception:
+                    pass
+            return {'parse': 0, 'url': '', 'header': {}}
         url = _resolve(raw)
         if url:
             hdr = {'User-Agent': 'Mozilla/5.0'}
