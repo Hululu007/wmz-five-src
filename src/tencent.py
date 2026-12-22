@@ -1003,35 +1003,9 @@ class Spider(BaseSpider):
             episodes.append({"vid": vid, "title": title, "sub": _text(info.get("desc"))})
         if not episodes:
             return {"list": []}
-        # 详情页只要正片：标题里带预告/花絮/片花/特辑/彩蛋/先导/幕后/采访/未播/抢先看 的一律剔除
-        # 全删光了才原样保留，避免整部剧变成空集
-        try:
-            _junk = ('预告', '花絮', '片花', '特辑', '彩蛋', '先导', '幕后', '采访',
-                     '未播', '抢先看', '预告片', '纯享', '解说', '片段', 'MV', 'mv',
-                     'reaction', 'Reaction', '直播回放', '见面会')
-            _keep = [e for e in episodes if not any(w in str(e.get('title') or '') for w in _junk)]
-            if _keep and len(_keep) != len(episodes):
-                episodes = _keep
-                main_vids = [e['vid'] for e in episodes]
-        except Exception:
-            pass
-        # 最终集的显示名是 _episode_title 拼出来的（形如「04 预告片_04」），
-        # 必须在这一步再筛一遍，否则预告片还会留在详情页里
-        _rows = [(_episode_title(item, index), item) for index, item in enumerate(episodes)]
-        try:
-            _junk2 = ('预告', '花絮', '片花', '特辑', '彩蛋', '先导', '幕后', '采访',
-                      '未播', '抢先看', '预告片', '纯享', '解说', '片段', 'MV', 'mv',
-                      'reaction', 'Reaction', '直播回放', '见面会', '彩排', '杀青',
-                      '陪看', '小剧场', '番外', '花式', '名场面', '合辑', '回顾',
-                      'CUT', 'cut', '正片外的', '发布会', '开播', '花式看剧')
-            _k2 = [r for r in _rows if not any(w in str(r[0]) for w in _junk2)]
-            if _k2 and len(_k2) != len(_rows):
-                _rows = _k2
-        except Exception:
-            pass
         play_url = "#".join(
-            "%s$%s" % (t, _encode_token(_video_url(album, item["vid"]), item["vid"], album))
-            for t, item in _rows
+            "%s$%s" % (_episode_title(item, index), _encode_token(_video_url(album, item["vid"]), item["vid"], album))
+            for index, item in enumerate(episodes)
         )
         return {
             "list": [

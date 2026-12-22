@@ -29,11 +29,11 @@ _OBJ_EVENTS = {}
 
 
 _SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv', 'mn': 'mino4k'}
-_SRC_Q = 'v=1464&x=tqu'
+_SRC_Q = 'v=1465&x=tqv'
 _POOL = {}
-_SRC_BASE = ('https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@d7abd26/src/',
-             'https://gh-proxy.org/https://raw.githubusercontent.com/'
+_SRC_BASE = ('https://gh-proxy.org/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/',
+             'https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@main/src/',
              'https://ghproxy.net/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/',
              'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/')
 
@@ -1669,6 +1669,27 @@ class Spider:
                     _dm_note_eps(tag, it.get('vod_name'), it.get('vod_play_url'))
                 except Exception:
                     pass
+                # 腾讯详情只留正片：预告/花絮/片花/特辑/彩蛋/陪看/小剧场等一律剔掉
+                if tag == 'tx':
+                    try:
+                        _JW = ('预告', '花絮', '片花', '特辑', '彩蛋', '先导', '幕后', '采访',
+                               '未播', '抢先看', '陪看', '小剧场', '番外', '名场面', '发布会',
+                               '彩排', '杀青', '直播回放', '见面会', '纯享', '解说')
+                        _f0 = str(it.get('vod_play_from') or '')
+                        _u0 = str(it.get('vod_play_url') or '')
+                        if _f0 and _u0:
+                            _nf, _nu = [], []
+                            for _a2, _b2 in zip(_f0.split('$$$'), _u0.split('$$$')):
+                                _e = [x for x in _b2.split('#') if x]
+                                _k = [x for x in _e if not any(w in x.split('$')[0] for w in _JW)]
+                                if _k and len(_k) < len(_e):
+                                    _e = _k
+                                _nf.append(_a2)
+                                _nu.append('#'.join(_e))
+                            it['vod_play_from'] = '$$$'.join(_nf)
+                            it['vod_play_url'] = '$$$'.join(_nu)
+                    except Exception:
+                        pass
                 it['vod_play_url'] = _tag_play_urls(tag, it.get('vod_play_url'))
                 # 详情页只留平台官方线，网盘线一律不挂（网盘走独立站点搜索）
                 _f = str(it.get('vod_play_from') or '')
