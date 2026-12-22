@@ -29,7 +29,7 @@ _OBJ_EVENTS = {}
 
 
 _SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv', 'mn': 'mino4k'}
-_SRC_Q = 'v=1470&k=tqP'
+_SRC_Q = 'v=1471&k=tqP'
 _POOL = {}
 _SRC_BASE = ('https://gh-proxy.org/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/',
@@ -1684,21 +1684,22 @@ class Spider:
                             for _a2, _b2 in zip(_f0.split('$$$'), _u0.split('$$$')):
                                 _e = [x for x in _b2.split('#') if x]
                                 _k = [x for x in _e if not any(w in x.split('$')[0] for w in _JW)]
-                                if _k and len(_k) < len(_e):
-                                    # 剔完重排集号，避免出现「01 02 03 06 07」这种跳号
-                                    _r = []
-                                    for _i, _x in enumerate(_k):
-                                        _nm, _, _rest = _x.partition('$')
-                                        _nm = re.sub(r'^\d{1,4}\s+', '', _nm)
-                                        # 子源把后面集数标成「第 31 集」这类占位时要对齐真实顺序，
-                                        # 否则详情页会出现 01~05 后面直接接「第 31 集」
-                                        _m3 = re.match(r'^第\s*(\d{1,4})\s*集$', _nm)
-                                        if _m3 and int(_m3.group(1)) != _i + 1:
-                                            _nm = '第 %d 集' % (_i + 1)
-                                        _r.append('%02d %s$%s' % (_i + 1, _nm, _rest))
-                                    _e = _r
+                                if not _k:
+                                    _nf.append(_a2)
+                                    _nu.append('#'.join(_e))
+                                    continue
+                                # 集数一律用我们自己的顺序号，不采用官方那套乱命名
+                                _r, _seen = [], set()
+                                for _x in _k:
+                                    _nm, _, _rest = _x.partition('$')
+                                    if _rest in _seen:
+                                        continue
+                                    _seen.add(_rest)
+                                    _r.append(_rest)
+                                _nu.append('#'.join(
+                                    '%02d 第 %d 集$%s' % (_i + 1, _i + 1, _rest)
+                                    for _i, _rest in enumerate(_r)))
                                 _nf.append(_a2)
-                                _nu.append('#'.join(_e))
                             it['vod_play_from'] = '$$$'.join(_nf)
                             it['vod_play_url'] = '$$$'.join(_nu)
                     except Exception:
