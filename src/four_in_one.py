@@ -1690,6 +1690,11 @@ class Spider:
                                     for _i, _x in enumerate(_k):
                                         _nm, _, _rest = _x.partition('$')
                                         _nm = re.sub(r'^\d{1,4}\s+', '', _nm)
+                                        # 子源把后面集数标成「第 31 集」这类占位时要对齐真实顺序，
+                                        # 否则详情页会出现 01~05 后面直接接「第 31 集」
+                                        _m3 = re.match(r'^第\s*(\d{1,4})\s*集$', _nm)
+                                        if _m3 and int(_m3.group(1)) != _i + 1:
+                                            _nm = '第 %d 集' % (_i + 1)
                                         _r.append('%02d %s$%s' % (_i + 1, _nm, _rest))
                                     _e = _r
                                 _nf.append(_a2)
