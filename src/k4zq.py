@@ -223,39 +223,44 @@ def _mino_lines(name, year):
 
         def qs(nm):
             nm = str(nm or '').lower()
+            if '4k' not in nm and '2160' not in nm:
+                return 0
+            # 纯「4K」线给的是 HLS(m3u8)，壳能放；「蓝光4K」给 MKV，很多壳吃不下
             if '蓝光4k' in nm or '4k蓝光' in nm:
-                return 100
-            if '4k' in nm or '2160' in nm:
-                return 90
-            if '蓝光' in nm or '原画' in nm:
-                return 70
-            if '1080' in nm:
-                return 60
-            return 30
+                return 2
+            return 3
         idx = sorted(range(len(fs)), key=lambda i: (-qs(fs[i]), i))
-        # 只要真蓝光4K 一条线
+        idx = [i for i in idx if qs(fs[i]) >= 2][:3]
+        if not idx:
+            continue
+        # 同集把多条候选串起来（|||），播放时优先给 m3u8
+        _t64 = base64.urlsafe_b64encode(_clean(name).encode('utf-8')).decode('ascii').rstrip('=')
+        per = {}
+        order = []
         for i in idx:
-            if qs(fs[i]) < 90:
-                break
             if i >= len(us) or not us[i]:
                 continue
-            eps = []
-            _t64 = base64.urlsafe_b64encode(_clean(name).encode('utf-8')).decode('ascii').rstrip('=')
-            for seg in us[i].split('#'):
+            for pos, seg in enumerate(us[i].split('#')):
                 if '$' not in seg:
                     continue
                 en, tk = seg.split('$', 1)
                 if not tk:
                     continue
                 _m = re.search(r'\d+', en or '')
-                _no = int(_m.group()) if _m else len(eps) + 1
+                _no = int(_m.group()) if _m else pos + 1
                 if _no < 1 or _no > 2000:
-                    _no = len(eps) + 1
-                # mn|剧名b64|集号|token —— 剧名和集号要留给弹幕用
-                eps.append('%s$mn|%s|%d|%s' % (en or ('第%d集' % (len(eps) + 1)), _t64, _no, tk))
-            if eps:
-                out.append(('真蓝光4K', '#'.join(eps)))
-                break
+                    _no = pos + 1
+                if _no not in per:
+                    per[_no] = {'name': en or ('第%d集' % (pos + 1)), 'toks': []}
+                    order.append(_no)
+                per[_no]['toks'].append(tk)
+        eps = []
+        for _no in order:
+            e = per[_no]
+            eps.append('%s$mn|%s|%d|%s' % (e['name'], _t64, _no, '|||'.join(e['toks'])))
+        if eps:
+            out.append(('真蓝光4K', '#'.join(eps)))
+            break
         if out:
             break
     return out
@@ -486,14 +491,25 @@ class Spider(object):
             out = {'parse': 0, 'url': '', 'header': {}}
             o = _mino()
             if o:
-                try:
-                    r = o.playerContent(flag, tok, None) or {}
+                best = ''
+                best_hdr = None
+                for one in [x for x in tok.split('|||') if x.strip()]:
+                    try:
+                        r = o.playerContent(flag, one.strip(), None) or {}
+                    except Exception:
+                        continue
                     u = str(r.get('url') or '')
-                    if u.startswith('http'):
-                        out = {'parse': 0, 'url': u, 'jx': 0,
-                               'header': r.get('header') or {'User-Agent': 'okhttp/4.12.0'}}
-                except Exception:
-                    pass
+                    if not u.startswith('http'):
+                        continue
+                    # m3u8 分片壳最稳，直接就用；mkv 直链先记着当兜底
+                    if '.m3u8' in u.split('?')[0]:
+                        best, best_hdr = u, (r.get('header') or {'User-Agent': 'okhttp/4.12.0'})
+                        break
+                    if not best:
+                        best, best_hdr = u, (r.get('header') or {'User-Agent': 'okhttp/4.12.0'})
+                if best:
+                    out = {'parse': 0, 'url': best, 'jx': 0,
+                           'header': best_hdr or {'User-Agent': 'okhttp/4.12.0'}}
             # 四平台官方弹幕（腾讯/爱奇艺/优酷/芒果依次兜底）
             if out.get('url') and title and ep:
                 try:
