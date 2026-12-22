@@ -29,7 +29,7 @@ _OBJ_EVENTS = {}
 
 
 _SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv', 'mn': 'mino4k'}
-_SRC_Q = 'v=1467&k=tqP'
+_SRC_Q = 'v=1468&k=tqP'
 _POOL = {}
 _SRC_BASE = ('https://gh-proxy.org/https://raw.githubusercontent.com/'
              'gaijinxiang/wmz-five-src/main/src/',
@@ -1683,7 +1683,13 @@ class Spider:
                                 _e = [x for x in _b2.split('#') if x]
                                 _k = [x for x in _e if not any(w in x.split('$')[0] for w in _JW)]
                                 if _k and len(_k) < len(_e):
-                                    _e = _k
+                                    # 剔完重排集号，避免出现「01 02 03 06 07」这种跳号
+                                    _r = []
+                                    for _i, _x in enumerate(_k):
+                                        _nm, _, _rest = _x.partition('$')
+                                        _nm = re.sub(r'^\d{1,4}\s+', '', _nm)
+                                        _r.append('%02d %s$%s' % (_i + 1, _nm, _rest))
+                                    _e = _r
                                 _nf.append(_a2)
                                 _nu.append('#'.join(_e))
                             it['vod_play_from'] = '$$$'.join(_nf)
