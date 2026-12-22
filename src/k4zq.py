@@ -207,6 +207,13 @@ class Spider(object):
             nu.append('#'.join(eps))
         if not nf:
             return {'list': []}
+        # 4K(123) 是 8bit HEVC、多数盒子能硬解；4K(BD) 是 10bit HEVC，盒子基本放不动，排到最后
+        try:
+            _ord = sorted(range(len(nf)), key=lambda i: (2 if 'BD' in nf[i] else (0 if '123' in nf[i] else 1), i))
+            nf = [nf[i] for i in _ord]
+            nu = [nu[i] for i in _ord]
+        except Exception:
+            pass
         return {'list': [{
             'vod_id': vid,
             'vod_name': _clean(it.get('vod_name')),
@@ -227,5 +234,6 @@ class Spider(object):
         url = _resolve(raw)
         if url:
             hdr = {'User-Agent': 'Mozilla/5.0'}
-            return {'parse': 0, 'url': url, 'header': hdr, 'jx': 0}
+            # 这些直链其实是 MKV 封装（服务器谎报 mp4），标一下格式免得播放器按 mp4 解失败
+            return {'parse': 0, 'url': url, 'header': hdr, 'jx': 0, 'format': 'video/x-matroska'}
         return {'parse': 0, 'url': '', 'header': {}}
