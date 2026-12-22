@@ -190,8 +190,15 @@ class Spider(object):
         it = d.get('data') or {}
         if not it:
             return {'list': []}
-        froms = str(it.get('vod_play_from') or '').split('$$$')
-        groups = str(it.get('vod_play_url') or '').split('$$$')
+        # 优先用 vod_url_with_player：这是给播放器的完整 http 列表；
+        # vod_play_url 除第一集外都是 lvdou+ 加密串，解析口解不出来
+        _wp = it.get('vod_url_with_player') or []
+        if _wp:
+            froms = [_clean(w.get('code') or w.get('name') or '') for w in _wp]
+            groups = [str(w.get('url') or '') for w in _wp]
+        else:
+            froms = str(it.get('vod_play_from') or '').split('$$$')
+            groups = str(it.get('vod_play_url') or '').split('$$$')
         nf, nu = [], []
         for a, b in zip(froms, groups):
             if not a or not b:
