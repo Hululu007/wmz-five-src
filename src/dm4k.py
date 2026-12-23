@@ -515,7 +515,8 @@ def _iq_eps(aid):
             d = json.loads(_dm_get(u).decode('utf-8', 'replace'))
         except Exception:
             break
-        lst = (d.get('data') or {}).get('epsodelist') or []
+        _data = d.get('data') if isinstance(d, dict) else None
+        lst = (_data.get('epsodelist') if isinstance(_data, dict) else None) or []
         if not lst:
             break
         for e in lst:
@@ -788,7 +789,8 @@ def _dm_fetch(name, ep, tag=''):
                 d = _dm_tx_xml(_v) if _v else b''
         except Exception:
             d = b''
-        if d and len(d) > 400:
+        # 2 条弹幕的「命中」基本是搜错专辑（同名电影/花絮），跳过去试下一家
+        if d and (d.count(b'<d p=') >= 20 or len(d) > 4000):
             return d
     return b''
 
