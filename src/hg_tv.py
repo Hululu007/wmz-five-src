@@ -13934,8 +13934,10 @@ def _dmi_bind(cls):
             official = ''
             if isinstance(rows, list) and rows and isinstance(rows[0], dict):
                 official = str(rows[0].get('url') or '')
-            # 红果自家弹幕按短剧时间轴切分，和集长完全对位；四平台是长剧轴，混用会错位。
-            if official and _dmi_official_ok(official) is not False:
+            ok = _dmi_official_ok(official, 3.0) if official else False
+            if ok is True:
+                # 红果自家弹幕按短剧时长切分，与集长严格对位，优先单用
+                r['danmaku'] = [{'name': '红果官方弹幕', 'source': '红果', 'url': official}]
                 r['danmu'] = official
                 r['danmaku_url'] = official
                 return r
@@ -13945,12 +13947,16 @@ def _dmi_bind(cls):
                 m = _re.search(r'(\d{1,4})\s*[集话]', '%s %s' % (flag, pid))
                 ep = int(m.group(1)) if m else 1
             u = _dmi_url(nm, ep)
+            items = []
             if u:
-                items = list(rows) if isinstance(rows, list) else []
-                items.append({'name': '四平台官方弹幕(备用)', 'source': 'TX/IQ/YK/MG', 'url': u})
+                items.append({'name': '四平台官方弹幕', 'source': 'TX/IQ/YK/MG', 'url': u})
+            if official:
+                items.append({'name': '红果官方弹幕', 'source': '红果', 'url': official})
+            if items:
+                first = items[0]['url']
                 r['danmaku'] = items
-                r['danmu'] = u
-                r['danmaku_url'] = u
+                r['danmu'] = first
+                r['danmaku_url'] = first
         except Exception:
             pass
         return r
