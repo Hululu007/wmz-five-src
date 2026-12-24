@@ -12813,7 +12813,9 @@ def _lan_host():
                     break
         except Exception:
             ip = ''
-    _lan_host._ip = ip or '127.0.0.1'
+    if (not ip) or ip.startswith('127.') or ip.startswith('169.254.'):
+        ip = '127.0.0.1'
+    _lan_host._ip = ip
     return _lan_host._ip
 
 
