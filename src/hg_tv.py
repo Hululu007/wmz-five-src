@@ -12071,6 +12071,7 @@ def catalogue_parse_latest(upstream, target_date, state=None):
 catalogue_APP_SEARCH_PATH = '/reading/bookapi/search/tab/v'
 catalogue_APP_SEARCH_ORIGIN = catalogue_SEARCH
 catalogue_PATHS[catalogue_APP_SEARCH_ORIGIN].add(catalogue_APP_SEARCH_PATH)
+catalogue_PATHS[catalogue_BOOKMALL].add('/reading/bookapi/plan/v')
 
 def catalogue_search_device(options):
     """Optional local catalogue context; never an account Cookie or token."""
@@ -12430,6 +12431,64 @@ def catalogue_search_json_fetch(reader, query, state=None):
     page = catalogue_integer((state or {}).get('page'), 1)
     value = reader.search(query, page)
     return catalogue_search_json_page(value, state)
+
+def _hgtv_app_seasons(reader, sid):
+    """App 官方取季（plan/v + cell/change/v 翻页）：返回 [{no, sid, cnt, subscribe}]，按季号升序。"""
+    sid = str(sid)
+    if not catalogue_re.fullmatch(r'[1-9][0-9]{9,29}', sid):
+        return []
+    params = {'scene': 10, 'from': 'single_col_same_ip_series',
+              'book_id': sid, 'filter_ids': sid}
+    try:
+        resp = reader.request(catalogue_BOOKMALL, '/reading/bookapi/plan/v', params, None)
+    except Exception:
+        return []
+    if str(resp.get('code')) not in ('0', 'None'):
+        return []
+    cell = None
+    for value in (resp.get('data') or []):
+        if not isinstance(value, dict):
+            continue
+        rows0 = value.get('video_data')
+        if isinstance(rows0, list) and any(
+                isinstance(x, dict) and catalogue_integer(x.get('season_index')) > 0 for x in rows0):
+            cell = value
+            break
+    if not cell:
+        return []
+    rows, cursors = {}, set()
+    for page in range(10):
+        for video in (cell.get('video_data') or []):
+            if not isinstance(video, dict):
+                continue
+            vid = str(video.get('series_id_str') or video.get('series_id') or '')
+            season = catalogue_integer(video.get('season_index'))
+            if not catalogue_re.fullmatch(r'[1-9][0-9]{9,29}', vid) or not season or season > 200:
+                continue
+            rows[vid] = {'no': season, 'sid': vid,
+                         'cnt': catalogue_integer(video.get('episode_cnt')),
+                         'subscribe': bool(video.get('subscribe_item'))}
+        if cell.get('has_more') is not True:
+            break
+        cursor = {'cell_id': str(cell.get('cell_id_str') or ''),
+                  'offset': catalogue_integer(cell.get('next_offset')),
+                  'session_id': str(cell.get('session_id') or ''),
+                  'filter_ids': sid}
+        key = cursor['cell_id'] + ':' + str(cursor['offset'])
+        if not cursor['cell_id'] or not cursor['offset'] or key in cursors or page == 9:
+            break
+        cursors.add(key)
+        try:
+            nxt = reader.request(catalogue_BOOKMALL, '/reading/bookapi/bookmall/cell/change/v', cursor, None)
+        except Exception:
+            break
+        if str(nxt.get('code')) not in ('0', 'None') or not isinstance(nxt.get('data'), dict):
+            break
+        cell = nxt['data'].get('cell_view')
+        if not isinstance(cell, dict):
+            break
+    return sorted(rows.values(), key=lambda r: r['no'])
+
 
 class catalogue_DirectoryService:
 
@@ -13729,20 +13788,36 @@ class Spider(_HG_TV_BASE141):
         mode = 'compatible' if str(self.options.get('quality', 'highest')) == 'compatible' else 'highest'
         seasons = self._hgtv_seasons(engine, info) if str(self.options.get('season_lines', '1')) != '0' else [info]
         if len(seasons) > 1:
-            froms = ['全季连播']
-            urls = []
-            total = 0
-            joined = []
-            for season in seasons:
-                for ep in season['episodes']:
-                    total += 1
-                    joined.append('%d$%s|%s|%s' % (total, season['id'], ep['id'], mode))
-            urls.append('#'.join(joined))
-            for season in seasons:
-                froms.append('第%s季 超清' % _hgtv_cn(_hgtv_season(season.get('name'))))
+            now_sid = str(info['id'])
+            seq = sorted(seasons, key=lambda d: (_hgtv_season(d.get('name')), str(d.get('id'))))
+            # 当前点进来的那一季排第一，壳默认选中的就是它，避免点第五季却落在第一季
+            ordered = [d for d in seq if str(d.get('id')) == now_sid] + \
+                      [d for d in seq if str(d.get('id')) != now_sid]
+            froms, urls, used = [], [], set()
+            for season in ordered:
+                evids = list(season.get('episodes') or [])
+                sig = tuple(e['id'] for e in evids)
+                if not evids or sig in used:
+                    continue
+                used.add(sig)
+                label = '第%s季 超清' % _hgtv_cn(_hgtv_season(season.get('name')))
+                if label in froms:
+                    label += '2'
+                froms.append(label)
                 urls.append('#'.join('%d$%s|%s|%s' % (i + 1, season['id'], ep['id'], mode)
-                                     for i, ep in enumerate(season['episodes'])))
-            remarks = '红果 · 全 %d 季 · 全季 %d 集' % (len(seasons), total)
+                                     for i, ep in enumerate(evids)))
+            # 全季连播：按季号把所有季的集顺次拼成一条，放最前，壳默认选它，自动下一集能跨季
+            seen_all, eps_all = set(), []
+            for season in seq:
+                for ep in season.get('episodes') or []:
+                    if ep['id'] in seen_all:
+                        continue
+                    seen_all.add(ep['id'])
+                    eps_all.append('%d$%s|%s|%s' % (len(eps_all) + 1, season['id'], ep['id'], mode))
+            if eps_all and urls and len(eps_all) > len(urls[0].split('#')):
+                froms.insert(0, '全季连播 %d集' % len(eps_all))
+                urls.insert(0, '#'.join(eps_all))
+            remarks = '红果 · 全 %d 季 · 全季 %d 集' % (len(seq), len(eps_all) or sum(len(d['episodes']) for d in seq))
             play_from = '$$$'.join(froms)
             play_url = '$$$'.join(urls)
         else:
@@ -13772,7 +13847,22 @@ class Spider(_HG_TV_BASE141):
         if key in cached and now - cached[key][0] < 900:
             return cached[key][1]
         candidates = []
-        if base and len(base) >= 2:
+        # ① 官方取季：plan/v 精确拿到这部剧的全部季（季号/series_id/集数），比搜索猜季可靠
+        try:
+            rows = _hgtv_app_seasons(self._tv_directory().reader, key)
+        except Exception:
+            rows = []
+        for row in rows:
+            sid = str(row.get('sid') or '')
+            if not sid or sid == key or sid in found:
+                continue
+            if row.get('subscribe') or int(row.get('cnt') or 0) <= 0:
+                continue
+            candidates.append(sid)
+            if len(candidates) >= 24:
+                break
+        # ② 官方没给分季：回退到同名搜索探测
+        if not candidates and base and len(base) >= 2:
             try:
                 result = self._tv_page141('search', {'type': 'all', 'query': base}, 1)
                 for item in result.get('items') or []:
