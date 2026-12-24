@@ -24,6 +24,7 @@ _NAMES = {'tx': '腾讯', 'iq': '爱奇艺', 'yk': '优酷', 'mg': '芒果'}
 _B64 = {}
 _NS = {}
 _OBJ = {}
+_OBJ_FAIL = {}
 _SRC_EVENTS = {}
 _OBJ_EVENTS = {}
 
@@ -1303,16 +1304,25 @@ def _mn_play(name, ep):
 def _obj(tag):
     """按平台懒加载：各自独立命名空间，互不污染"""
     if tag in _OBJ:
-        ev = _OBJ_EVENTS.get(tag)
-        if ev is not None:
-            ev.wait(30)
-        return _OBJ.get(tag)
+        if _OBJ.get(tag) is None:
+            # 上一次加载失败（网络/超时）不能永久判死，冷却 8 秒后允许重试
+            if time.time() - _OBJ_FAIL.get(tag, 0) < 8:
+                return None
+            _OBJ.pop(tag, None)
+            _OBJ_EVENTS.pop(tag, None)
+        else:
+            ev = _OBJ_EVENTS.get(tag)
+            if ev is not None:
+                ev.wait(30)
+            return _OBJ.get(tag)
     _OBJ[tag] = None
     _ev = threading.Event()
     _OBJ_EVENTS[tag] = _ev
     try:
         return _obj_load(tag)
     finally:
+        if _OBJ.get(tag) is None:
+            _OBJ_FAIL[tag] = time.time()
         _ev.set()
 
 
@@ -1351,12 +1361,22 @@ def _obj_load(tag):
         return None
 
 
+_ID_SEPS = ('|', '@@', '@', '~~', '~', ':', '-')
+
+
 def _split(tag_id):
+    """把「平台|分类」拆开；有的壳会吞掉分隔符，所以再按平台名前缀兜一层。"""
     s = str(tag_id or '')
-    if '|' in s:
-        t, rest = s.split('|', 1)
-        if t in _TAGS:
-            return t, rest
+    for sep in _ID_SEPS:
+        if sep in s:
+            t, rest = s.split(sep, 1)
+            if t in _TAGS:
+                return t, rest
+    for t in _TAGS:
+        if s == t:
+            return t, ''
+        if s.startswith(t) and len(s) > len(t) and not s[len(t)].isdigit():
+            return t, s[len(t):]
     return '', s
 
 
@@ -1463,6 +1483,22 @@ class Spider:
                 pass
         return r
 
+    def _default_tid(self, tag, obj):
+        cache = getattr(self, '_default_tid_cache', None)
+        if cache is None:
+            cache = self._default_tid_cache = {}
+        if tag in cache:
+            return cache[tag]
+        tid = ''
+        try:
+            cls = (obj.homeContent(False) or {}).get('class') or []
+            if cls:
+                tid = str(cls[0].get('type_id') or '')
+        except Exception:
+            tid = ''
+        cache[tag] = tid
+        return tid
+
     def categoryContent(self, tid, pg, filter, extend=''):
         tag, rest = _split(tid)
         if not tag:
@@ -1475,6 +1511,16 @@ class Spider:
         except Exception:
             r = {}
         r = r if isinstance(r, dict) else {}
+        if not (r.get('list') or []) and str(pg or '1') == '1':
+            # 分类号被壳改坏（吞分隔符/丢后缀）时，退回该平台第一个分类，别让分区直接空白
+            fallback = self._default_tid(tag, o)
+            if fallback and fallback != str(rest):
+                try:
+                    r2 = o.categoryContent(fallback, pg, filter, extend)
+                except Exception:
+                    r2 = {}
+                if isinstance(r2, dict) and (r2.get('list') or []):
+                    r = r2
         for it in (r.get('list') or []):
             try:
                 if not str(it.get('vod_id') or '').startswith(tag + '|'):

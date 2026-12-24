@@ -13519,7 +13519,44 @@ class Spider(_HG_TV_BASE141):
         result = {'class': _HG_TV_META141['tabs']}
         if filter:
             result['filters'] = _HG_TV_META141['filters']
+        # 只读 homeContent 的壳不会去调 homeVideoContent，推荐这里也带一份，否则首页空白
+        cards = self._tv_home_cards()
+        if cards:
+            result['list'] = cards
         return result
+
+    def _tv_home_cards(self):
+        """首页推荐卡片：双流合并去重，带 3 分钟缓存，失败只降级不抛异常。"""
+        import time
+        cache = getattr(self, '_tv_home_cache', None)
+        if cache is None:
+            cache = self._tv_home_cache = [0.0, []]
+        now = time.monotonic()
+        if cache[1] and now - cache[0] < 180:
+            return cache[1]
+        cards, seen = [], set()
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+            service = self._tv_directory()
+            def read(kind):
+                try:
+                    return service.call('recommend', {'type': kind}).get('items', [])
+                except Exception:
+                    return []
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                pages = list(workers.map(read, ['drama', 'manju']))
+            for index in range(max([len(x) for x in pages] or [0])):
+                for n, values in enumerate(pages):
+                    if index >= len(values):
+                        continue
+                    card = self._tv_card141(values[index], '推荐·' + ('真人剧' if n == 0 else '漫剧'))
+                    if card and card['vod_id'] not in seen:
+                        cards.append(card); seen.add(card['vod_id'])
+        except Exception:
+            cards = []
+        if cards:
+            cache[0], cache[1] = now, cards
+        return cards
 
     def _tv_card141(self, item, label=''):
         card = self._tv_card(item)
@@ -13543,23 +13580,7 @@ class Spider(_HG_TV_BASE141):
 
     def homeVideoContent(self):
         # Theatre recommendations are a distinct feed from the discovery rank.
-        from concurrent.futures import ThreadPoolExecutor
-        service = self._tv_directory()
-        def read(kind):
-            try:
-                return service.call('recommend', {'type': kind}).get('items', [])
-            except Exception:
-                return []
-        with ThreadPoolExecutor(max_workers=2) as workers:
-            pages = list(workers.map(read, ['drama', 'manju']))
-        cards, seen = [], set()
-        for index in range(max([len(x) for x in pages] or [0])):
-            for n, values in enumerate(pages):
-                if index >= len(values):
-                    continue
-                card = self._tv_card141(values[index], '推荐·' + ('真人剧' if n == 0 else '漫剧'))
-                if card and card['vod_id'] not in seen:
-                    cards.append(card);seen.add(card['vod_id'])
+        cards = self._tv_home_cards()
         return {'list': cards} if cards else self._tv_note141('推荐暂未加载，请进入分类重试', 'App 推荐服务暂未响应；分类入口仍可使用。')
 
     def _tv_page141(self, op, args, page):
