@@ -7182,3 +7182,98 @@ class Spider(_BaseSpider):
             msg = "hg localProxy failed: %s\n%s" % (exc, traceback.format_exc())
             return [500, "text/plain; charset=utf-8", msg.encode("utf-8")]
 
+
+
+# ============ 播放增强：借用红果 TV 明文内核的真 mp4 播放通道（勿删） ============
+_HGT_PLAY = {'mod': None, 'spider': None, 'done': False, 'url': {}}
+_HGT_PLAY_SRC = (
+    'https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/hg_tv.py?v=5',
+    'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/hg_tv.py?v=5',
+)
+
+
+def _hgt_module():
+    import threading as _th
+    if _HGT_PLAY['mod'] is not None:
+        return _HGT_PLAY['mod']
+    if _HGT_PLAY['done']:
+        return None
+    _HGT_PLAY['done'] = True
+    import urllib.request as _ur
+    src = ''
+    for u in _HGT_PLAY_SRC:
+        try:
+            src = _ur.urlopen(_ur.Request(u, headers={'User-Agent': 'okhttp/3.12.0'}),
+                              timeout=12).read().decode('utf-8', 'replace')
+            if 'class Spider' in src and 'engine_start_local' in src:
+                break
+            src = ''
+        except Exception:
+            src = ''
+    if not src:
+        return None
+    g = {'__name__': 'hgt_play_inner', '__file__': ''}
+    try:
+        exec(compile(src, 'hg_tv.py', 'exec'), g)
+        _HGT_PLAY['mod'] = g
+        return g
+    except Exception:
+        return None
+
+
+def _hgt_spider():
+    if _HGT_PLAY['spider'] is not None:
+        return _HGT_PLAY['spider']
+    g = _hgt_module()
+    if not g:
+        return None
+    try:
+        sp = g['Spider']()
+        sp.init('')
+        _HGT_PLAY['spider'] = sp
+        return sp
+    except Exception:
+        return None
+
+
+def _hgt_play(flag, vid):
+    """用 TV 内核按 (sid, vid) 出真 mp4 地址；失败返回 None。"""
+    sid = ''
+    try:
+        sid = _dm_series_of(vid)
+    except Exception:
+        sid = ''
+    if not sid or not str(vid).isdigit():
+        return None
+    key = '%s|%s' % (sid, vid)
+    hit = _HGT_PLAY['url'].get(key)
+    if hit:
+        return dict(hit)
+    sp = _hgt_spider()
+    if not sp:
+        return None
+    try:
+        r = sp.playerContent(str(flag or ''), '%s|%s' % (sid, vid))
+    except Exception:
+        return None
+    if not isinstance(r, dict) or not str(r.get('url') or '').startswith('http'):
+        return None
+    _HGT_PLAY['url'] = {key: dict(r)}
+    return dict(r)
+
+
+_old_player = Spider.playerContent
+
+
+def _player_with_tv_core(self, flag, id, vipFlags=None):
+    try:
+        q, vid = _split_episode_token(id)
+        got = _hgt_play(flag or q, vid)
+        if got:
+            return got
+    except Exception:
+        pass
+    return _old_player(self, flag, id, vipFlags)
+
+
+Spider.playerContent = _player_with_tv_core
