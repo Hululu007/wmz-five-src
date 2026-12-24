@@ -13733,3 +13733,196 @@ def jar_dispatch(spider, operation, arguments):
     if operation == 'liveContent' and isinstance(value, str):
         return value
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+
+
+# ====================== 四平台官方弹幕（自动注入，勿删） ======================
+_DMI_SRC = (
+    'https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/dm4k.py?v=dm4',
+    'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/dm4k.py?v=dm4',
+    'https://ghproxy.net/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/dm4k.py?v=dm4',
+)
+_DMI = {'mod': None, 'done': False, 'url': {}}
+_DMI_LK = [None]
+
+
+def _dmi_load():
+    import threading as _th
+    if _DMI['mod'] is not None:
+        return _DMI['mod']
+    if _DMI_LK[0] is None:
+        _DMI_LK[0] = _th.Lock()
+    with _DMI_LK[0]:
+        if _DMI['mod'] is not None:
+            return _DMI['mod']
+        if _DMI['done']:
+            return None
+        _DMI['done'] = True
+        return _dmi_fetch()
+    return None
+
+
+def _dmi_fetch():
+    import os as _os, tempfile as _tf, time as _t, urllib.request as _ur
+    _cache = _os.path.join(_tf.gettempdir(), 'xmb_dm4k_mod_v2.py')
+    src = ''
+    try:
+        if _os.path.exists(_cache) and _t.time() - _os.path.getmtime(_cache) < 86400:
+            src = open(_cache, encoding='utf-8').read()
+    except Exception:
+        src = ''
+    if 'def dm_url' not in src:
+        src = ''
+        for u in _DMI_SRC:
+            try:
+                src = _ur.urlopen(_ur.Request(u, headers={'User-Agent': 'okhttp/3.12.0'}),
+                                  timeout=10).read().decode('utf-8', 'replace')
+                if 'def dm_url' in src:
+                    break
+                src = ''
+            except Exception:
+                src = ''
+            if src:
+                break
+        if src:
+            try:
+                open(_cache, 'w', encoding='utf-8').write(src)
+            except Exception:
+                pass
+    if not src:
+        return None
+    g = {'__name__': 'xmb_dm4k_inj'}
+    try:
+        exec(compile(src, 'dm4k.py', 'exec'), g)
+        _DMI['mod'] = g
+        return g
+    except Exception:
+        return None
+
+
+def _dmi_names(nm):
+    """《庆余年2》《庆余年 第2季》在平台叫《庆余年 第二季》，补季数变体。"""
+    import re as _re
+    n = str(nm or '').strip()
+    out = []
+    cnv = lambda mm: '第%s季' % '一二三四五六七八九'[int(mm.group(1)) - 1]
+    n2 = _re.sub(r'第\s*([1-9])\s*季', cnv, n)
+    if n2 != n:
+        out.append(n2)
+    m = _re.search(r'^(.*?)[\s·:：]*([2-9])$', n)
+    if m and m.group(1):
+        out.append('%s第%s季' % (m.group(1), '一二三四五六七八九'[int(m.group(2)) - 1]))
+    out.append(n)
+    for pat in (r'[\s·:：]*第[一二三四五六七八九十\d]+季$',
+                r'[\s·:：]*第[一二三四五六七八九十\d]+部$',
+                r'[\s·:：]*[（(]?[2-9][)）]?$',
+                r'[\s·:：]*[ⅡⅢ]$'):
+        q = _re.sub(pat, '', n).strip()
+        if q and q not in out:
+            out.append(q)
+    if not _re.search(r'第[一二三四五六七八九十\d]+季$', n):
+        out.append(n + '第一季')
+    seen, ret = set(), []
+    for x in out:
+        if x and x not in seen:
+            seen.add(x)
+            ret.append(x)
+    return ret[:4]
+
+
+def _dmi_has(url):
+    import urllib.request as _ur
+    try:
+        if not str(url).startswith('http'):
+            return False
+        b = _ur.urlopen(_ur.Request(url, headers={'User-Agent': 'okhttp/3.12.0'}),
+                        timeout=14).read(6000)
+        return b'<d p=' in b
+    except Exception:
+        return False
+
+
+def _dmi_url(name, ep, wait=6.0):
+    """立刻返回第一候选的中转地址（不等抓取），后台再校验是否真有条目。"""
+    if not name:
+        return ''
+    key = '%s|%s' % (name, ep)
+    hit = _DMI['url'].get(key)
+    if hit is not None:
+        return hit
+    import threading as _th
+    g = _dmi_load()
+    if not g:
+        return ''
+    first = ''
+    for cand in _dmi_names(name):
+        try:
+            u = g['dm_url'](cand, max(1, int(ep or 1))) or ''
+        except Exception:
+            u = ''
+        if u:
+            first = u
+            break
+    if not first:
+        return ''
+    _DMI['url'][key] = first
+
+    def _chk():
+        if not _dmi_has(first):
+            _DMI['url'].pop(key, None)
+
+    _th.Thread(target=_chk, daemon=True).start()
+    return first
+
+
+def _dmi_bind(cls):
+    """保留红果官方弹幕，再追加腾讯/爱奇艺/优酷/芒果四平台官方弹幕。"""
+    import re as _re, threading as _th
+    _od = cls.detailContent
+    _op = cls.playerContent
+
+    def detailContent(self, ids):
+        r = _od(self, ids)
+        try:
+            v = (r.get('list') or [{}])[0]
+            self._dm_name = str(v.get('vod_name') or '')
+            mp = {}
+            for ln in str(v.get('vod_play_url') or '').split('$$$'):
+                for i, e in enumerate([x for x in ln.split('#') if x]):
+                    tok = e.rsplit('$', 1)[-1] if '$' in e else e
+                    mp.setdefault(str(tok), i + 1)
+            self._dm_map = mp
+            if self._dm_name:
+                _th.Thread(target=lambda: _dmi_url(self._dm_name, 1), daemon=True).start()
+        except Exception:
+            pass
+        return r
+
+    def playerContent(self, flag, pid, *a, **k):
+        r = _op(self, flag, pid, *a, **k)
+        try:
+            if isinstance(r, dict) and str(r.get('url') or '').startswith('http'):
+                nm = getattr(self, '_dm_name', '') or ''
+                ep = (getattr(self, '_dm_map', {}) or {}).get(str(pid), 0)
+                if not ep:
+                    m = _re.search(r'(\d{1,4})\s*[集话]', '%s %s' % (flag, pid))
+                    ep = int(m.group(1)) if m else 1
+                u = _dmi_url(nm, ep)
+                if u:
+                    rows = r.get('danmaku')
+                    items = list(rows) if isinstance(rows, list) else []
+                    items.insert(0, {'name': '四平台官方弹幕', 'source': 'TX/IQ/YK/MG', 'url': u})
+                    r['danmaku'] = items
+                    r['danmu'] = u
+                    r['danmaku_url'] = u
+        except Exception:
+            pass
+        return r
+
+    cls.detailContent = detailContent
+    cls.playerContent = playerContent
+
+
+try:
+    _dmi_bind(Spider)
+except Exception:
+    pass

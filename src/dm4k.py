@@ -206,6 +206,38 @@ def _dm_tx_xml(vid, budget=9.0):
     return data
 
 
+def _dm_host():
+    """壳会把 127.0.0.1 改写成自己的代理口（502），弹幕中转走本机局域网 IP。"""
+    ip = getattr(_dm_host, '_ip', '')
+    if ip:
+        return ip
+    ip = ''
+    try:
+        import socket as _s
+        u = _s.socket(_s.AF_INET, _s.SOCK_DGRAM)
+        u.settimeout(0.35)
+        try:
+            u.connect(('223.5.5.5', 53))
+            ip = u.getsockname()[0]
+        finally:
+            u.close()
+    except Exception:
+        ip = ''
+    if (not ip) or ip.startswith('127.') or ip.startswith('169.254.'):
+        ip = ''
+        try:
+            import socket as _s
+            for info in _s.getaddrinfo(_s.gethostname(), None, _s.AF_INET):
+                a = info[4][0]
+                if a and not a.startswith('127.') and not a.startswith('169.254.'):
+                    ip = a
+                    break
+        except Exception:
+            ip = ''
+    _dm_host._ip = ip or '127.0.0.1'
+    return _dm_host._ip
+
+
 def _dm_serve():
     global _DM_SRV, _DM_PORT
     if _DM_SRV is not None:
@@ -257,7 +289,7 @@ def _dm_serve():
                 self.send_header('Content-Length', '0')
                 self.end_headers()
 
-        srv = ThreadingHTTPServer(('127.0.0.1', 0), _H)
+        srv = ThreadingHTTPServer(('0.0.0.0', 0), _H)
         srv.daemon_threads = True
         _DM_PORT = int(srv.server_address[1])
         _DM_SRV = srv
@@ -857,8 +889,8 @@ def _dm_url(name, ep, tag=''):
         port = _dm_serve()
         if not port:
             return ''
-        return 'http://127.0.0.1:%d/dm?n=%s&ep=%d&t=%s' % (
-            port, urllib.parse.quote(re.sub(r'\s+', '', str(name or ''))),
+        return 'http://%s:%d/dm?n=%s&ep=%d&t=%s' % (
+            _dm_host(), port, urllib.parse.quote(re.sub(r'\s+', '', str(name or ''))),
             max(1, int(ep or 1)), urllib.parse.quote(str(tag or '')))
     except Exception:
         return ''

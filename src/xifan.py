@@ -27892,9 +27892,9 @@ spider = Spider
 
 # ====================== 四平台官方弹幕（自动注入，勿删） ======================
 _DMI_SRC = (
-    'https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/dm4k.py?v=dm3',
-    'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/dm4k.py?v=dm3',
-    'https://ghproxy.net/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/dm4k.py?v=dm3',
+    'https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/dm4k.py?v=dm4',
+    'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/dm4k.py?v=dm4',
+    'https://ghproxy.net/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/dm4k.py?v=dm4',
 )
 _DMI = {'mod': None, 'done': False, 'url': {}}
 _DMI_LK = [None]
