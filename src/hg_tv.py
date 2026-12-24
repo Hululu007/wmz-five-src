@@ -13874,6 +13874,34 @@ def _dmi_url(name, ep, wait=6.0):
     return first
 
 
+_DMI_OFFICIAL = {}
+
+
+def _dmi_official_ok(url, timeout=1.5):
+    """红果官方弹幕是否真有内容。True=有, False=空, None=暂时未知（按有处理）。"""
+    if not url:
+        return False
+    if url in _DMI_OFFICIAL:
+        return _DMI_OFFICIAL[url]
+    import urllib.request as _ur
+    ok = None
+    try:
+        b = _ur.urlopen(_ur.Request(url, headers={'User-Agent': 'okhttp/3.12.0'}),
+                        timeout=timeout).read(8000)
+        if b[:2] == b'\x1f\x8b':
+            import gzip as _gz
+            b = _gz.decompress(b)
+        if b'<d p=' in b:
+            ok = True
+        elif b'<i' in b:
+            ok = False
+    except Exception:
+        ok = None
+    if ok is not None:
+        _DMI_OFFICIAL[url] = ok
+    return ok
+
+
 def _dmi_bind(cls):
     """保留红果官方弹幕，再追加腾讯/爱奇艺/优酷/芒果四平台官方弹幕。"""
     import re as _re, threading as _th
@@ -13900,20 +13928,29 @@ def _dmi_bind(cls):
     def playerContent(self, flag, pid, *a, **k):
         r = _op(self, flag, pid, *a, **k)
         try:
-            if isinstance(r, dict) and str(r.get('url') or '').startswith('http'):
-                nm = getattr(self, '_dm_name', '') or ''
-                ep = (getattr(self, '_dm_map', {}) or {}).get(str(pid), 0)
-                if not ep:
-                    m = _re.search(r'(\d{1,4})\s*[集话]', '%s %s' % (flag, pid))
-                    ep = int(m.group(1)) if m else 1
-                u = _dmi_url(nm, ep)
-                if u:
-                    rows = r.get('danmaku')
-                    items = list(rows) if isinstance(rows, list) else []
-                    items.insert(0, {'name': '四平台官方弹幕', 'source': 'TX/IQ/YK/MG', 'url': u})
-                    r['danmaku'] = items
-                    r['danmu'] = u
-                    r['danmaku_url'] = u
+            if not isinstance(r, dict) or not str(r.get('url') or '').startswith('http'):
+                return r
+            rows = r.get('danmaku')
+            official = ''
+            if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+                official = str(rows[0].get('url') or '')
+            # 红果自家弹幕按短剧时间轴切分，和集长完全对位；四平台是长剧轴，混用会错位。
+            if official and _dmi_official_ok(official) is not False:
+                r['danmu'] = official
+                r['danmaku_url'] = official
+                return r
+            nm = getattr(self, '_dm_name', '') or ''
+            ep = (getattr(self, '_dm_map', {}) or {}).get(str(pid), 0)
+            if not ep:
+                m = _re.search(r'(\d{1,4})\s*[集话]', '%s %s' % (flag, pid))
+                ep = int(m.group(1)) if m else 1
+            u = _dmi_url(nm, ep)
+            if u:
+                items = list(rows) if isinstance(rows, list) else []
+                items.append({'name': '四平台官方弹幕(备用)', 'source': 'TX/IQ/YK/MG', 'url': u})
+                r['danmaku'] = items
+                r['danmu'] = u
+                r['danmaku_url'] = u
         except Exception:
             pass
         return r
