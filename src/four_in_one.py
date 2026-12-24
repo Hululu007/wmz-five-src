@@ -1361,7 +1361,23 @@ def _obj_load(tag):
         return None
 
 
+_TAG_CODE = {'tx': '1', 'iq': '2', 'yk': '3', 'mg': '4'}
 _ID_SEPS = ('|', '@@', '@', '~~', '~', ':', '-')
+
+
+def _code_tid(tag, index):
+    """分类号做成纯数字（101/102…），壳不会改写，也不会和 | 分隔符打架。"""
+    return _TAG_CODE.get(tag, '9') + '%02d' % int(index)
+
+
+def _split_code(tid):
+    s = str(tid or '')
+    if s.isdigit() and 3 <= len(s) <= 4:
+        head, tail = s[:1], int(s[1:])
+        for tag, code in _TAG_CODE.items():
+            if code == head and tail > 0:
+                return tag, tail
+    return None, 0
 
 
 def _split(tag_id):
@@ -1444,10 +1460,11 @@ class Spider:
                 r = o.homeContent(filter) or {}
             except Exception:
                 continue
-            for c in (r.get('class') or []):
+            for index, c in enumerate(r.get('class') or [], 1):
                 try:
                     c2 = dict(c)
-                    c2['type_id'] = '%s|%s' % (t, c.get('type_id'))
+                    # 纯数字分类号：有的壳会把 | 当分隔符吃掉，数字怎么都不会被改
+                    c2['type_id'] = _code_tid(t, index)
                     c2['type_name'] = '%s·%s' % (_NAMES.get(t, t), c.get('type_name'))
                     out.append(c2)
                 except Exception:
@@ -1483,6 +1500,24 @@ class Spider:
                 pass
         return r
 
+    def _tid_at(self, tag, obj, index):
+        """按 homeContent 里看到的顺序，把第 index 个分类的内层 type_id 取回来。"""
+        cache = getattr(self, '_tid_list_cache', None)
+        if cache is None:
+            cache = self._tid_list_cache = {}
+        if tag not in cache:
+            tids = []
+            try:
+                cls = (obj.homeContent(False) or {}).get('class') or []
+                tids = [str(c.get('type_id') or '') for c in cls]
+            except Exception:
+                tids = []
+            cache[tag] = tids
+        tids = cache[tag]
+        if 1 <= int(index) <= len(tids):
+            return tids[int(index) - 1]
+        return ''
+
     def _default_tid(self, tag, obj):
         cache = getattr(self, '_default_tid_cache', None)
         if cache is None:
@@ -1501,9 +1536,16 @@ class Spider:
 
     def categoryContent(self, tid, pg, filter, extend=''):
         tag, rest = _split(tid)
+        index = 0
+        if not tag:
+            code_tag, code_index = _split_code(tid)
+            if code_tag:
+                tag, index, rest = code_tag, code_index, ''
         if not tag:
             tag, rest = self._tags[0], str(tid)
         o = _obj(tag) or self._first()[1]
+        if o and index:
+            rest = self._tid_at(tag, o, index) or rest
         if not o:
             return {'list': [], 'page': int(pg or 1), 'pagecount': 1, 'limit': 20, 'total': 0}
         try:
