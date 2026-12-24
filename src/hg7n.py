@@ -1234,6 +1234,57 @@ def _dm_get(vid: str, series_id: str = "", device_id: str = "", install_id: str 
     return _dm_state(vid)
 
 
+_SID_FILE = os.path.join(tempfile.gettempdir(), 'xmb_hg_sid.json')
+_SID_SAVE = {'t': 0.0, 'run': False}
+
+
+def _sid_save_now():
+    try:
+        with _DM_LOCKS:
+            data = dict(_DM_SID_MAP)
+        tmp = _SID_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, _SID_FILE)
+    except Exception:
+        pass
+
+
+def _sid_save_later():
+    """每 1.5s 合并写一次，壳重启后还能按剧集 id 找到播放内核要的剧 id。"""
+    now = time.time()
+    if now - _SID_SAVE['t'] < 1.5 or _SID_SAVE['run']:
+        return
+    _SID_SAVE['t'] = now
+    _SID_SAVE['run'] = True
+
+    def _run():
+        try:
+            time.sleep(1.5)
+            _sid_save_now()
+        finally:
+            _SID_SAVE['run'] = False
+
+    try:
+        threading.Thread(target=_run, daemon=True).start()
+    except Exception:
+        _sid_save_now()
+
+
+def _sid_load():
+    try:
+        if not os.path.exists(_SID_FILE):
+            return
+        with open(_SID_FILE, encoding='utf-8') as f:
+            data = json.load(f)
+        if isinstance(data, dict) and data:
+            with _DM_LOCKS:
+                for k, v in list(data.items())[-_DM_SID_MAP_MAX:]:
+                    _DM_SID_MAP.setdefault(str(k), str(v))
+    except Exception:
+        pass
+
+
 def _dm_remember_series(vid: str, series_id: str) -> None:
     if not vid or not series_id:
         return
@@ -1242,11 +1293,18 @@ def _dm_remember_series(vid: str, series_id: str) -> None:
             while len(_DM_SID_MAP) >= _DM_SID_MAP_MAX:
                 _DM_SID_MAP.pop(next(iter(_DM_SID_MAP)), None)
         _DM_SID_MAP[str(vid)] = str(series_id)
+    _sid_save_later()
 
 
 def _dm_series_of(vid: str) -> str:
+    key = str(vid or "")
     with _DM_LOCKS:
-        return str(_DM_SID_MAP.get(str(vid or "")) or "")
+        got = str(_DM_SID_MAP.get(key) or "")
+    if got:
+        return got
+    _sid_load()
+    with _DM_LOCKS:
+        return str(_DM_SID_MAP.get(key) or "")
 
 
                                              
@@ -2822,7 +2880,8 @@ def _lan_host() -> str:
                 s.close()
             except Exception:
                 pass
-        if ip and not ip.startswith("127.") and not ip.startswith("0."):
+        if (ip and not ip.startswith("127.") and not ip.startswith("0.")
+                and not ip.startswith("169.254.")):
             host = ip
     except Exception:
         host = "127.0.0.1"
@@ -6677,6 +6736,7 @@ class Spider(_BaseSpider):
             {"type_id": "all", "type_name": "真人短剧"},
             {"type_id": "comic", "type_name": "漫剧"},
             {"type_id": "ai_comic", "type_name": "AI剧"},
+            {"type_id": "hgcheck", "type_name": "❗播放自检"},
         ]
                                                        
         results = {}
@@ -6721,6 +6781,10 @@ class Spider(_BaseSpider):
             q = {"tab": "1", "sort_type": "1"}
         return _category_loader(pg, q)
     def categoryContent(self, tid, pg, filter, extend):
+        if str(tid) == "hgcheck":
+            return {"page": 1, "pagecount": 1, "limit": 1, "total": 1, "list": [{
+                "vod_id": "hgcheck:1", "vod_name": "点开看播放诊断",
+                "vod_pic": "", "vod_remarks": _hg_check_brief()}]}
         try:
             page = max(1, int(pg))
         except (TypeError, ValueError):
@@ -6795,6 +6859,11 @@ class Spider(_BaseSpider):
 
 
     def detailContent(self, ids):
+        if ids and str(ids[0]).startswith("hgcheck:"):
+            return {"list": [{"vod_id": str(ids[0]), "vod_name": "红果播放自检",
+                              "vod_pic": "", "vod_content": _hg_check_text(),
+                              "vod_play_from": "", "vod_play_url": "",
+                              "vod_remarks": "诊断"}]}
         """破壳方案的单季详情：一季在列表里各占一条，这里只取当前这条。
 
         2026-12-20 重写（群友版详情太慢的根因就在这一段）：
@@ -7236,6 +7305,46 @@ def _hgt_spider():
         return None
 
 
+_HGT_LAST = {'at': 0.0, 'ok': False, 'err': '', 'url': ''}
+
+
+def _hg_check_brief():
+    last = _HGT_LAST
+    if not last['at']:
+        return "还没播过"
+    return ("内核成功" if last['ok'] else "内核失败") + " · " + str(last['err'])[:40]
+
+
+def _hg_check_text():
+    rows = ["【红果播放自检】", "本机地址: " + str(_lan_host())]
+    rows.append("剧集→单集映射: %d 条（文件缓存 %s）" % (
+        len(_DM_SID_MAP), "有" if os.path.exists(_SID_FILE) else "无"))
+    mod = _HGT_PLAY['mod']
+    rows.append("TV 播放内核: " + ("已加载" if mod else "未加载"))
+    if mod is None:
+        try:
+            g = _hgt_module()
+            rows[-1] = "TV 播放内核: " + ("已加载" if g else "下载/加载失败")
+        except Exception as exc:
+            rows[-1] = "TV 播放内核: 加载异常 " + str(exc)[:60]
+    sp = _HGT_PLAY['spider']
+    rows.append("内核实例: " + ("已就绪" if sp else "未创建"))
+    if sp is not None:
+        try:
+            e, d = sp._ensure()
+            rows.append("设备注册: 成功 · " + str(d.get('base') or ''))
+        except Exception as exc:
+            rows.append("设备注册: 失败 · " + type(exc).__name__ + " · " + str(exc)[:90])
+    last = _HGT_LAST
+    if last['at']:
+        rows.append("最近一次播放: " + ("成功 " + last['url'][:70] if last['ok'] else "失败 " + str(last['err'])[:120]))
+    else:
+        rows.append("最近一次播放: 无记录")
+    rows.append("")
+    rows.append("说明：内核成功就走真 mp4；内核失败自动回落老的本地流。")
+    return "\n".join(rows)
+
+
 def _hgt_play(flag, vid):
     """用 TV 内核按 (sid, vid) 出真 mp4 地址；失败返回 None。"""
     sid = ''
@@ -7244,6 +7353,8 @@ def _hgt_play(flag, vid):
     except Exception:
         sid = ''
     if not sid or not str(vid).isdigit():
+        _HGT_LAST.update({'at': time.time(), 'ok': False,
+                          'err': '没有剧集映射 sid=%r vid=%r' % (sid, vid), 'url': ''})
         return None
     key = '%s|%s' % (sid, vid)
     hit = _HGT_PLAY['url'].get(key)
@@ -7251,13 +7362,18 @@ def _hgt_play(flag, vid):
         return dict(hit)
     sp = _hgt_spider()
     if not sp:
+        _HGT_LAST.update({'at': time.time(), 'ok': False, 'err': '内核实例创建失败', 'url': ''})
         return None
     try:
         r = sp.playerContent(str(flag or ''), '%s|%s' % (sid, vid))
-    except Exception:
+    except Exception as exc:
+        _HGT_LAST.update({'at': time.time(), 'ok': False,
+                          'err': type(exc).__name__ + ': ' + str(exc)[:110], 'url': ''})
         return None
     if not isinstance(r, dict) or not str(r.get('url') or '').startswith('http'):
+        _HGT_LAST.update({'at': time.time(), 'ok': False, 'err': '内核未返回可播地址', 'url': ''})
         return None
+    _HGT_LAST.update({'at': time.time(), 'ok': True, 'err': '', 'url': str(r.get('url') or '')})
     _HGT_PLAY['url'] = {key: dict(r)}
     return dict(r)
 
