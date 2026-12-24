@@ -1396,6 +1396,46 @@ def _split(tag_id):
     return '', s
 
 
+def _dedup_play(it):
+    """线路去重：同一播放源（选集串一致）只留一条；集数残缺的坏线和不挂网盘线。
+    只删重复线，不拿某条线的地址去顶替别的线，各线照旧播自家的源。"""
+    if not isinstance(it, dict):
+        return it
+    frs = str(it.get('vod_play_from') or '')
+    urs = str(it.get('vod_play_url') or '')
+    if not frs or not urs:
+        return it
+    import hashlib as _hh
+    pan = ('夸克', '觅盘', '趣盘', '双星', '八零', '网盘', 'UC', '百度', '115', '迅雷', '阿里')
+    pairs = []
+    for a, b in zip(frs.split('$$$'), urs.split('$$$')):
+        if not a or not b:
+            continue
+        if any(k in a for k in pan):
+            continue
+        items = [x for x in str(b).split('#') if x]
+        if not items:
+            continue
+        pairs.append((a, b, items))
+    if not pairs:
+        return it
+    top = max(len(items) for _, _, items in pairs)
+    out, seen = [], set()
+    for a, b, items in pairs:
+        key = _hh.md5(('|'.join(x.split('$')[-1] for x in items)).encode()).hexdigest()
+        if key in seen:
+            continue
+        # 集数明显残缺（不足最多那条的三分之一）的坏线不挂，点了也只能播一两集
+        if top >= 10 and len(items) * 3 < top:
+            continue
+        seen.add(key)
+        out.append((a, b))
+    if out:
+        it['vod_play_from'] = '$$$'.join(a for a, _ in out)
+        it['vod_play_url'] = '$$$'.join(b for _, b in out)
+    return it
+
+
 def _tag_play_urls(tag, pu):
     out = []
     for grp in str(pu or '').split('$$$'):
@@ -1804,6 +1844,11 @@ class Spider:
         tag, rest = _split(raw)
         _hit = _detail_cache_get(raw)
         if _hit is not None:
+            try:
+                for _one in (_hit.get('list') or []):
+                    _dedup_play(_one)
+            except Exception:
+                pass
             # 详情走缓存时也要把集号映射补上，否则播放阶段认不出是第几集
             try:
                 if tag == 'tx':
@@ -1906,6 +1951,11 @@ class Spider:
                     if _fl:
                         it['vod_play_from'] = '$$$'.join(_fl)
                         it['vod_play_url'] = '$$$'.join(_ul)
+        except Exception:
+            pass
+        try:
+            for _one in ((r or {}).get('list') or []):
+                _dedup_play(_one)
         except Exception:
             pass
         try:
