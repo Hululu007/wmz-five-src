@@ -107,16 +107,55 @@ class Spider(Spider):
     def playerContent(self, flag, pid, vipFlags=None):
         ns = _tx()
         s = str(pid or '')
-        if s.startswith('S|'):
-            try:
-                _p, name, ep, idx = s.split('|', 3)
-                r = ns.get('_xpg_play')(unquote(name), int(ep), int(idx))
-                if r and str(r.get('url') or '').startswith('http'):
-                    r.setdefault('parse', 0)
-                    return r
-            except Exception:
-                pass
-        return {'parse': 1, 'url': '', 'header': {}}
+        if not s.startswith('S|'):
+            return {'parse': 0, 'url': '', 'header': {}}
+        try:
+            _p, name, ep, idx = s.split('|', 3)
+            name, ep, idx = unquote(name), int(ep), int(idx)
+        except Exception:
+            return {'parse': 0, 'url': '', 'header': {}}
+        # ① 按详情页选中的线路直取（小苹果内部会自己再挑 4K 线并验证可达）
+        try:
+            r = ns.get('_xpg_play')(name, ep, idx)
+            if r and str(r.get('url') or '').startswith('http'):
+                r.setdefault('parse', 0)
+                r.setdefault('jx', 0)
+                return r
+        except Exception:
+            pass
+        # ② 不走壳的解析兜底：逐条线路直接取直链，谁先给出 http 地址就用谁
+        try:
+            o, frs, urs = ns.get('_xpg_detail')(name)
+        except Exception:
+            o, frs, urs = None, [], []
+        if o and frs:
+            order = ([idx] if 0 <= idx < len(frs) else []) + \
+                    [i for i in range(len(frs)) if i != idx]
+            best = None
+            for i in order:
+                if not (0 <= i < len(frs)) or i >= len(urs):
+                    continue
+                segs = [x for x in str(urs[i]).split('#') if x]
+                if not (1 <= ep <= len(segs)):
+                    continue
+                seg = segs[ep - 1].split('$', 1)[-1]
+                try:
+                    res = o.playerContent(frs[i], seg, None) or {}
+                except Exception:
+                    continue
+                url = str(res.get('url') or '')
+                if not url.startswith('http'):
+                    continue
+                res['parse'] = 0
+                res.setdefault('jx', 0)
+                if best is None:
+                    best = res
+                # 有 m3u8/mp4 直链就直接用，不再往下试
+                if '.m3u8' in url or '.mp4' in url:
+                    return res
+            if best is not None:
+                return best
+        return {'parse': 0, 'url': '', 'header': {}}
 
 # ---- 优酷官方弹幕（国内直连，无需代理） BEGIN ----
 import os, tempfile, threading, time, json, re, hashlib
