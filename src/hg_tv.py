@@ -12959,6 +12959,24 @@ def _hgtv_season(name):
     return 1
 
 
+def _hgtv_has_season(name):
+    t = str(name or '')
+    return bool(re.search(r'第\s*[一二三四五六七八九十\d]{1,3}\s*[季部]', t)
+                or re.search(r'[（(]\s*[一二三四五六七八九十\d]{1,3}\s*[)）]\s*$', t)
+                or re.search(r'\s+[2-9]\s*$', t)
+                or re.search(r'(?:S|Season)\s*[0-9]{1,2}\s*$', t, re.I))
+
+
+def _hgtv_show_season(name):
+    """名字上显季：本身没写季就补「 第N季」，让人一眼看清是哪一季。"""
+    raw = str(name or '').strip()
+    if not raw:
+        return raw
+    if _hgtv_has_season(raw):
+        return raw
+    return raw + ' ' + _hgtv_season_label(raw)
+
+
 def _hgtv_season_label(name):
     return '第%s季' % _hgtv_cn(_hgtv_season(name))
 
@@ -13488,6 +13506,7 @@ class Spider(_HG_TV_BASE141):
     def _tv_card141(self, item, label=''):
         card = self._tv_card(item)
         if card:
+            card['vod_name'] = _hgtv_show_season(card.get('vod_name'))
             card['vod_pic'] = _hg117_module().app_cover(card['vod_pic'])
             try:
                 tag = '第%s季' % _hgtv_cn(_hgtv_season(card.get('vod_name')))
@@ -13676,7 +13695,7 @@ class Spider(_HG_TV_BASE141):
             # 选集沿用实测稳的写法：集名就是纯序号 1、2、3，不拿 App 原名（原名带 $ # 会串集）
             groups.append('#'.join('%d$%s|%s|%s' % (i + 1, info['id'], ep['id'], mode)
                                    for i, ep in enumerate(info['episodes'])))
-        return {'list': [{'vod_id': info['id'], 'vod_name': info['name'], 'vod_pic': info.get('pic', ''),
+        return {'list': [{'vod_id': info['id'], 'vod_name': _hgtv_show_season(info.get('name')), 'vod_pic': info.get('pic', ''),
                           'vod_content': info.get('story', ''), 'vod_remarks': '红果 · ' + _hgtv_season_label(info.get('name')) + ' · 全 %d 集' % len(info['episodes']),
                           'vod_play_from': '$$$'.join(name for name, _ in modes),
                           'vod_play_url': '$$$'.join(groups)}]}
