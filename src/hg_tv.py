@@ -12904,6 +12904,65 @@ def _lan_ok(peer):
         return False
 
 
+_HGTV_CN = '零一二三四五六七八九十'
+
+
+def _hgtv_cn(n):
+    try:
+        n = int(n)
+    except Exception:
+        return str(n)
+    if 0 <= n <= 10:
+        return _HGTV_CN[n]
+    if n < 20:
+        return '十' + _HGTV_CN[n % 10]
+    if n < 100:
+        return _HGTV_CN[n // 10] + '十' + (_HGTV_CN[n % 10] if n % 10 else '')
+    return str(n)
+
+
+def _hgtv_num(text):
+    text = str(text or '').strip()
+    if text.isdigit():
+        return int(text)
+    if not text:
+        return 0
+    if text == '十':
+        return 10
+    if '十' in text:
+        a, _, b = text.partition('十')
+        return (_HGTV_CN.index(a) if a in _HGTV_CN else 1) * 10 + (_HGTV_CN.index(b) if b and b in _HGTV_CN else 0)
+    return _HGTV_CN.index(text) if text in _HGTV_CN else 0
+
+
+def _hgtv_season(name):
+    """从剧名推出季号：显「第N季」。认不出分季的短剧按第 1 季。"""
+    t = str(name or '')
+    m = re.search(r'第\s*([一二三四五六七八九十\d]{1,3})\s*[季部]', t)
+    if m:
+        n = _hgtv_num(m.group(1))
+        if 0 < n <= 99:
+            return n
+    m = re.search(r'[（(]\s*([一二三四五六七八九十\d]{1,3})\s*[)）]\s*$', t)
+    if m:
+        n = _hgtv_num(m.group(1))
+        if 1 < n <= 99:
+            return n
+    m = re.search(r'\s+([2-9])\s*$', t)
+    if m:
+        return int(m.group(1))
+    m = re.search(r'(?:S|Season)\s*([0-9]{1,2})\s*$', t, re.I)
+    if m:
+        n = int(m.group(1))
+        if 0 < n <= 99:
+            return n
+    return 1
+
+
+def _hgtv_season_label(name):
+    return '第%s季' % _hgtv_cn(_hgtv_season(name))
+
+
 def _private_app_base(value):
     """Recognize app-internal storage only; never derive a root from shared storage.
 
@@ -13430,6 +13489,13 @@ class Spider(_HG_TV_BASE141):
         card = self._tv_card(item)
         if card:
             card['vod_pic'] = _hg117_module().app_cover(card['vod_pic'])
+            try:
+                season = _hgtv_season(card.get('vod_name'))
+                if season > 1:
+                    tag = '第%s季' % _hgtv_cn(season)
+                    card['vod_remarks'] = tag + (' · ' + card['vod_remarks'] if card['vod_remarks'] else '')
+            except Exception:
+                pass
             if label:
                 card['vod_remarks'] = label + (' · ' + card['vod_remarks'] if card['vod_remarks'] else '')
         return card
@@ -13611,7 +13677,7 @@ class Spider(_HG_TV_BASE141):
             groups.append('#'.join(str(ep['name']).replace('$', '').replace('#', '') + '$' +
                                    info['id'] + '|' + ep['id'] + '|' + mode for ep in info['episodes']))
         return {'list': [{'vod_id': info['id'], 'vod_name': info['name'], 'vod_pic': info.get('pic', ''),
-                          'vod_content': info.get('story', ''), 'vod_remarks': '全 %d 集' % len(info['episodes']),
+                          'vod_content': info.get('story', ''), 'vod_remarks': '红果 · ' + _hgtv_season_label(info.get('name')) + ' · 全 %d 集' % len(info['episodes']),
                           'vod_play_from': '$$$'.join(name for name, _ in modes),
                           'vod_play_url': '$$$'.join(groups)}]}
 
