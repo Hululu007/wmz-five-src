@@ -9512,10 +9512,82 @@ def danmaku_xml_from(rows):
         item.text = row['text']
     return danmaku_ET.tostring(root, encoding='utf-8', xml_declaration=True)
 
+_HG7DM = {'mod': None, 'done': False, 'miss': set(), 'cache': {}}
+_HG7DM_SRC = (
+    'https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/hg7n.py?v=4',
+    'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/hg7n.py?v=4',
+)
+
+
+def _hg7dm_module():
+    """借用已验证可用的红果评论口（另一路签名），只取弹幕，不碰播放。"""
+    if _HG7DM['mod'] is not None:
+        return _HG7DM['mod']
+    if _HG7DM['done']:
+        return None
+    _HG7DM['done'] = True
+    import urllib.request as _ur
+    src = ''
+    for u in _HG7DM_SRC:
+        try:
+            src = _ur.urlopen(_ur.Request(u, headers={'User-Agent': 'okhttp/3.12.0'}),
+                              timeout=15).read().decode('utf-8', 'replace')
+            if '_dm_get' in src and '_dm_to_xml' in src:
+                break
+            src = ''
+        except Exception:
+            src = ''
+    if not src:
+        return None
+    g = {'__name__': 'hg7_dm_inner', '__file__': ''}
+    try:
+        exec(compile(src, 'hg7n.py', 'exec'), g)
+        _HG7DM['mod'] = g
+        return g
+    except Exception:
+        return None
+
+
+def _hg7dm_xml(sid, vid):
+    key = str(sid) + ':' + str(vid)
+    if key in _HG7DM['miss']:
+        return b''
+    mod = _hg7dm_module()
+    if not mod:
+        return b''
+    try:
+        creds = mod['_hg_device_creds']()
+        did = str(creds.get(mod.get('_DID_KEY') or 'device_id') or '')
+        iid = str(creds.get('install_id') or '')
+        state = mod['_dm_get'](str(vid), str(sid), did, iid, wait=12)
+        items = (state or {}).get('items') or []
+        if not items:
+            _HG7DM['miss'].add(key)
+            return b''
+        data = mod['_dm_to_xml'](str(vid), items)
+        if b'<d p=' not in data:
+            _HG7DM['miss'].add(key)
+            return b''
+        return data
+    except Exception:
+        return b''
+
+
 def danmaku_load(engine, sid, vid):
     (sid, vid) = (engine.identity(sid), engine.identity(vid))
     key = 'danmaku-xml-v1:' + sid + ':' + vid
     with danmaku_LOCKS[hash(key) % len(danmaku_LOCKS)]:
+        hit = _HG7DM['cache'].get(key)
+        if hit and danmaku_time.time() - hit[0] < 1800:
+            if hit[1]:
+                return hit[1]
+        else:
+            early = _hg7dm_xml(sid, vid)
+            _HG7DM['cache'][key] = (danmaku_time.time(), early)
+            if len(_HG7DM['cache']) > 200:
+                _HG7DM['cache'].pop(next(iter(_HG7DM['cache'])), None)
+            if early:
+                return early
 
         def fetch():
             info = engine.series(sid)

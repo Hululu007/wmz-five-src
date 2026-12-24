@@ -7256,8 +7256,8 @@ class Spider(_BaseSpider):
 # ============ 播放增强：借用红果 TV 明文内核的真 mp4 播放通道（勿删） ============
 _HGT_PLAY = {'mod': None, 'spider': None, 'done': False, 'url': {}}
 _HGT_PLAY_SRC = (
-    'https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/hg_tv.py?v=5',
-    'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/hg_tv.py?v=5',
+    'https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/hg_tv.py?v=6',
+    'https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/hg_tv.py?v=6',
 )
 
 
