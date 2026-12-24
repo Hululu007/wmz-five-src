@@ -7381,12 +7381,33 @@ def _hgt_play(flag, vid):
 _old_player = Spider.playerContent
 
 
+def _hg_dm_attach(result, vid):
+    """挂红果官方弹幕（hg7 的评论口，实测可出 100+ 条），覆盖内核自带的空弹幕。"""
+    try:
+        if not isinstance(result, dict) or not str(vid).isdigit():
+            return result
+        sid = _dm_series_of(vid)
+        if not sid:
+            return result
+        port = _start_stream_server()
+        if not port:
+            return result
+        url = 'http://%s:%d/hg_dm?%s' % (
+            _lan_host(), port, urlencode({'vid': vid, 'sid': sid, 'fmt': 'xml'}))
+        result['danmaku'] = [{'name': '红果弹幕', 'url': url}]
+        result['danmu'] = url
+        result['danmaku_url'] = url
+    except Exception:
+        pass
+    return result
+
+
 def _player_with_tv_core(self, flag, id, vipFlags=None):
     try:
         q, vid = _split_episode_token(id)
         got = _hgt_play(flag or q, vid)
         if got:
-            return got
+            return _hg_dm_attach(got, vid)
     except Exception:
         pass
     return _old_player(self, flag, id, vipFlags)
