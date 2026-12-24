@@ -13490,9 +13490,8 @@ class Spider(_HG_TV_BASE141):
         if card:
             card['vod_pic'] = _hg117_module().app_cover(card['vod_pic'])
             try:
-                season = _hgtv_season(card.get('vod_name'))
-                if season > 1:
-                    tag = '第%s季' % _hgtv_cn(season)
+                tag = '第%s季' % _hgtv_cn(_hgtv_season(card.get('vod_name')))
+                if not str(card.get('vod_remarks') or '').startswith(tag):
                     card['vod_remarks'] = tag + (' · ' + card['vod_remarks'] if card['vod_remarks'] else '')
             except Exception:
                 pass
