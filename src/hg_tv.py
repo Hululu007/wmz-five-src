@@ -12931,7 +12931,9 @@ def _hgtv_num(text):
         return 10
     if '十' in text:
         a, _, b = text.partition('十')
-        return (_HGTV_CN.index(a) if a in _HGTV_CN else 1) * 10 + (_HGTV_CN.index(b) if b and b in _HGTV_CN else 0)
+        # 空串是任何字符串的子串，必须显式挡掉，否则「十一」会被算成第 1 季
+        return ((_HGTV_CN.index(a) if a and a in _HGTV_CN else 1) * 10
+                + (_HGTV_CN.index(b) if b and b in _HGTV_CN else 0))
     return _HGTV_CN.index(text) if text in _HGTV_CN else 0
 
 
@@ -12975,6 +12977,22 @@ def _hgtv_show_season(name):
     if _hgtv_has_season(raw):
         return raw
     return raw + ' ' + _hgtv_season_label(raw)
+
+
+_HGTV_BASE_PATTERNS = (
+    (re.compile(r'第\s*[一二三四五六七八九十\d]{1,3}\s*[季部]'), ''),
+    (re.compile(r'[（(]\s*[一二三四五六七八九十\d]{1,3}\s*[)）]'), ''),
+    (re.compile(r'(?:S|Season)\s*[0-9]{1,2}\s*$', re.I), ''),
+    (re.compile(r'\s+[2-9]\s*$'), ''),
+)
+
+
+def _hgtv_base_name(name):
+    """去掉季/部标记后的剧名主干，用来判断两条结果是不是同一部剧的不同季。"""
+    text = str(name or '')
+    for pattern, repl in _HGTV_BASE_PATTERNS:
+        text = pattern.sub(repl, text)
+    return re.sub(r'\s+', '', text).strip()
 
 
 def _hgtv_season_label(name):
@@ -13687,18 +13705,80 @@ class Spider(_HG_TV_BASE141):
             return {'list': []}
         engine, _ = self._ensure()
         info = engine.series(str(ids[0]))
-        modes = [('超清', 'highest'), ('流畅', 'compatible')]
-        if str(self.options.get('quality', 'highest')) == 'compatible':
-            modes.reverse()
-        groups = []
-        for _, mode in modes:
-            # 选集沿用实测稳的写法：集名就是纯序号 1、2、3，不拿 App 原名（原名带 $ # 会串集）
-            groups.append('#'.join('%d$%s|%s|%s' % (i + 1, info['id'], ep['id'], mode)
-                                   for i, ep in enumerate(info['episodes'])))
+        mode = 'compatible' if str(self.options.get('quality', 'highest')) == 'compatible' else 'highest'
+        seasons = self._hgtv_seasons(engine, info) if str(self.options.get('season_lines', '1')) != '0' else [info]
+        if len(seasons) > 1:
+            froms = ['全季连播']
+            urls = []
+            total = 0
+            joined = []
+            for season in seasons:
+                for ep in season['episodes']:
+                    total += 1
+                    joined.append('%d$%s|%s|%s' % (total, season['id'], ep['id'], mode))
+            urls.append('#'.join(joined))
+            for season in seasons:
+                froms.append('第%s季 超清' % _hgtv_cn(_hgtv_season(season.get('name'))))
+                urls.append('#'.join('%d$%s|%s|%s' % (i + 1, season['id'], ep['id'], mode)
+                                     for i, ep in enumerate(season['episodes'])))
+            remarks = '红果 · 全 %d 季 · 全季 %d 集' % (len(seasons), total)
+            play_from = '$$$'.join(froms)
+            play_url = '$$$'.join(urls)
+        else:
+            # 单季：沿用实测稳的写法，集名就是纯序号 1、2、3，不拿 App 原名（原名带 $ # 会串集）
+            remarks = '红果 · ' + _hgtv_season_label(info.get('name')) + ' · 全 %d 集' % len(info['episodes'])
+            play_from = '超清'
+            play_url = '#'.join('%d$%s|%s|%s' % (i + 1, info['id'], ep['id'], mode)
+                                for i, ep in enumerate(info['episodes']))
         return {'list': [{'vod_id': info['id'], 'vod_name': _hgtv_show_season(info.get('name')), 'vod_pic': info.get('pic', ''),
-                          'vod_content': info.get('story', ''), 'vod_remarks': '红果 · ' + _hgtv_season_label(info.get('name')) + ' · 全 %d 集' % len(info['episodes']),
-                          'vod_play_from': '$$$'.join(name for name, _ in modes),
-                          'vod_play_url': '$$$'.join(groups)}]}
+                          'vod_content': info.get('story', ''), 'vod_remarks': remarks,
+                          'vod_play_from': play_from,
+                          'vod_play_url': play_url}]}
+
+    def _hgtv_seasons(self, engine, info):
+        """按季拆线路：同名主干的其他季一起拉回来，全季连播放第一条。"""
+        base = _hgtv_base_name(info.get('name'))
+        found = {str(info['id']): info}
+        cached = getattr(self, '_hgtv_season_cache', None)
+        if cached is None:
+            cached = self._hgtv_season_cache = {}
+        import time
+        now = time.monotonic()
+        if len(cached) > 64:
+            for old_key in [k for k, v in list(cached.items()) if now - v[0] > 900]:
+                cached.pop(old_key, None)
+        key = str(info['id'])
+        if key in cached and now - cached[key][0] < 900:
+            return cached[key][1]
+        candidates = []
+        if base and len(base) >= 2:
+            try:
+                result = self._tv_page141('search', {'type': 'all', 'query': base}, 1)
+                for item in result.get('items') or []:
+                    sid = str(item.get('id') or '')
+                    if not sid or sid == key or sid in found:
+                        continue
+                    if _hgtv_base_name(item.get('name')) != base:
+                        continue
+                    candidates.append(sid)
+                    if len(candidates) >= 24:
+                        break
+            except Exception:
+                candidates = []
+        if candidates:
+            from concurrent.futures import ThreadPoolExecutor
+            def load(sid):
+                try:
+                    return engine.series(sid)
+                except Exception:
+                    return None
+            with ThreadPoolExecutor(max_workers=6) as workers:
+                for one in workers.map(load, candidates):
+                    if one and one.get('episodes'):
+                        found[str(one['id'])] = one
+        ordered = sorted(found.values(), key=lambda d: (_hgtv_season(d.get('name')), len(str(d.get('name'))), str(d.get('id'))))
+        cached[key] = (now, ordered)
+        return ordered
 
 
     def playerContent(self, flag, id, vipFlags):
