@@ -13668,13 +13668,14 @@ class Spider(_HG_TV_BASE141):
             return {'list': []}
         engine, _ = self._ensure()
         info = engine.series(str(ids[0]))
-        modes = [('高清优先', 'highest'), ('兼容模式', 'compatible')]
+        modes = [('超清', 'highest'), ('流畅', 'compatible')]
         if str(self.options.get('quality', 'highest')) == 'compatible':
             modes.reverse()
         groups = []
         for _, mode in modes:
-            groups.append('#'.join(str(ep['name']).replace('$', '').replace('#', '') + '$' +
-                                   info['id'] + '|' + ep['id'] + '|' + mode for ep in info['episodes']))
+            # 选集沿用实测稳的写法：集名就是纯序号 1、2、3，不拿 App 原名（原名带 $ # 会串集）
+            groups.append('#'.join('%d$%s|%s|%s' % (i + 1, info['id'], ep['id'], mode)
+                                   for i, ep in enumerate(info['episodes'])))
         return {'list': [{'vod_id': info['id'], 'vod_name': info['name'], 'vod_pic': info.get('pic', ''),
                           'vod_content': info.get('story', ''), 'vod_remarks': '红果 · ' + _hgtv_season_label(info.get('name')) + ' · 全 %d 集' % len(info['episodes']),
                           'vod_play_from': '$$$'.join(name for name, _ in modes),
