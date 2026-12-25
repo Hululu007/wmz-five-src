@@ -28,6 +28,13 @@ UA = ('Mozilla/5.0 (Linux; Android 13; V2049A Build/TP1A.220624.014; wv) '
 REF = 'https://m.douban.com/'
 API = 'https://m.douban.com/rexxar/api/v2'
 
+# 内置片源（ext 没配也生效）：第一个是主源不加前缀，后面加「源名·」前缀
+_RAW = 'https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/'
+DEFAULT_RES = [
+    _RAW + 'four_in_one.py?v=1482&k=tqP',
+    _RAW + 'mino_tv.py?v=3',
+]
+
 # 分类：type_id -> (集合 key, 是否电影)
 CATS = [
     ('mv_hot', '实时热门电影', 'movie_real_time_hotest', 1),
@@ -437,6 +444,9 @@ class Spider(_Base):
                     pass
             elif e.startswith('http'):
                 urls.append(e)
+        if not urls:
+            # 壳没把 ext 传进来时也用内置片源，保证详情一定有线路
+            urls = list(DEFAULT_RES)
         out, seen = [], set()
         for u in urls:
             if u not in seen:
