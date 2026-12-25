@@ -322,13 +322,20 @@ class Spider(_Base):
             res = None
         if res and title:
             cands, key = [], _norm_name(title)
-            for w in (title, key):
+            for w in (key, title):
                 if not w:
                     continue
-                try:
-                    lst = (res.searchContent(w, False, '1') or {}).get('list') or []
-                except Exception:
-                    lst = []
+                ck = 'RESQ:%s|%s' % (id(res), w)
+                now = __import__('time').time()
+                hitq = _cache.get(ck)
+                if hitq and now - hitq[0] < 600:
+                    lst = hitq[1]
+                else:
+                    try:
+                        lst = (res.searchContent(w, False, '1') or {}).get('list') or []
+                    except Exception:
+                        lst = []
+                    _cache[ck] = (now, lst)
                 if lst:
                     cands = lst
                     break
@@ -338,10 +345,17 @@ class Spider(_Base):
                 if rr > best:
                     best, pick = rr, c
             if pick and best >= 0.55:
-                try:
-                    rd = (res.detailContent([pick.get('vod_id')]) or {}).get('list') or []
-                except Exception:
-                    rd = []
+                ckd = 'RESD:%s|%s' % (id(res), pick.get('vod_id'))
+                nowd = __import__('time').time()
+                hitd = _cache.get(ckd)
+                if hitd and nowd - hitd[0] < 600:
+                    rd = hitd[1]
+                else:
+                    try:
+                        rd = (res.detailContent([pick.get('vod_id')]) or {}).get('list') or []
+                    except Exception:
+                        rd = []
+                    _cache[ckd] = (nowd, rd)
                 if rd:
                     play_from = rd[0].get('vod_play_from') or ''
                     play_url = rd[0].get('vod_play_url') or ''
