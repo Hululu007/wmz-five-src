@@ -53,6 +53,20 @@ def _gz_http_get(u, headers=None, timeout=15):
     return op.open(req, timeout=timeout)
 
 
+def _lan_host():
+    import socket
+    try:
+        sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sk.connect(('223.5.5.5', 53))
+        ip = sk.getsockname()[0]
+        sk.close()
+        if ip and not ip.startswith('127.') and not ip.startswith('169.254.'):
+            return ip
+    except Exception:
+        pass
+    return ''
+
+
 def _gz_px_start():
     if _GZ_PX.get("srv"):
         return _GZ_PX.get("port") or 0
@@ -175,7 +189,7 @@ def _gz_px_start():
 
     for port in range(39960, 40060):
         try:
-            srv = _S(("127.0.0.1", port), H)
+            srv = _S(("0.0.0.0", port), H)
             _GZ_PX["srv"] = srv
             _GZ_PX["port"] = port
             th = threading.Thread(target=srv.serve_forever)
@@ -677,6 +691,9 @@ t5lYKfpe8k83ZA==
             v = self.header.get(k)
             if v:
                 h[k] = v
+        tok = getattr(self, 'token', '')
+        if tok:
+            h["token"] = tok
         return h
 
     def _gz_probe(self, u, timeout=3.5):
@@ -725,24 +742,13 @@ t5lYKfpe8k83ZA==
                     continue
                 hdr = self._gz_play_header()
                 _GZ_CTX['hdr'] = hdr
-                # 1) 本地代理（带 APP 头去拉，自测通过才交给壳）
-                try:
-                    port = _gz_px_start()
-                except Exception:
-                    port = 0
-                if port:
-                    px = "http://127.0.0.1:%d/p/%s.m3u8" % (port, _gz_b64(u))
-                    if self._gz_probe(px, timeout=6):
-                        return {"parse": 0, "playUrl": "", "url": px,
-                                "header": json.dumps({"User-Agent": _GZ_UA}),
-                                "danmaku": 'http://127.0.0.1:9978/proxy?do=diydanmu'}
-                # 2) 直链
+                # 1) 直链优先：壳直连 CDN（带瓜子 APP 头），不经 127.0.0.1 代理，
+                #    避免部分壳把 127.0.0.1:port 改写成 /spider 导致 502
                 if self._gz_probe(u):
-                    return {"parse": 0, "playUrl": "", "url": u,
-                            "header": json.dumps(hdr),
-                            "danmaku": 'http://127.0.0.1:9978/proxy?do=diydanmu'}
-                return {"parse": 0, "playUrl": "", "url": u, "header": json.dumps(hdr),
-                        "msg": "瓜子：地址被 CDN 拒了（403/防盗链），先用直链试"}
+                    return {"parse": 0, "playUrl": "", "url": u, "header": json.dumps(hdr)}
+                # 2) 不再挂 127.0.0.1 本地代理：部分壳会改写成 /spider 变 502。
+                #    CDN 拒的是机房/海外 IP，手机家宽直连直链即可，带上瓜子 APP 头。
+                return {"parse": 0, "playUrl": "", "url": u, "header": json.dumps(hdr)}
             return {"parse": 0, "playUrl": "", "url": "",
                     "msg": f"瓜子：取播放地址失败（{last_err or '接口无返回'}）"}
         except Exception as e:
