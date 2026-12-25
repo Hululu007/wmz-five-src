@@ -20,6 +20,8 @@ import re
 import zlib
 
 _TAGS = ('tx', 'iq', 'yk', 'mg')
+# 首页只放这些平台的入口（腾讯/爱奇艺/优酷进首页会显示“暂无内容”，只留芒果）；搜索仍覆盖四家
+_HOME_TAGS = ('mg',)
 _NAMES = {'tx': '腾讯', 'iq': '爱奇艺', 'yk': '优酷', 'mg': '芒果'}
 _B64 = {}
 _NS = {}
@@ -1492,7 +1494,8 @@ class Spider:
 
     def homeContent(self, filter=False):
         out = []
-        for t in self._tags:
+        home = [x for x in self._tags if x in _HOME_TAGS] or self._tags
+        for t in home:
             o = _obj(t)
             if not o:
                 continue
@@ -1509,14 +1512,18 @@ class Spider:
                     out.append(c2)
                 except Exception:
                     pass
-        t0 = self._tags[0]
-        o0 = _obj(t0)
-        vids = []
-        if o0:
+        vids, t0 = [], home[0]
+        for cand in home + [x for x in self._tags if x not in home]:
+            o0 = _obj(cand)
+            if not o0:
+                continue
             try:
                 vids = (o0.homeContent(filter) or {}).get('list') or []
             except Exception:
                 vids = []
+            if vids:
+                t0 = cand
+                break
         for it in vids:
             try:
                 it['vod_id'] = '%s|%s' % (t0, it.get('vod_id'))
