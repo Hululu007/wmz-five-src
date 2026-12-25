@@ -1,0 +1,436 @@
+# -*- coding: utf-8 -*-
+"""豆瓣·官方（rexxar 公开接口）——榜单 / 搜索 / 条目资料，不含片源。
+
+接口（只用豆瓣官方 m.douban.com rexxar，不登录、不代理）：
+  榜单  https://m.douban.com/rexxar/api/v2/subject_collection/<key>/items?start=&count=
+  搜索  https://m.douban.com/rexxar/api/v2/search?q=&type=
+  详情  https://m.douban.com/rexxar/api/v2/<movie|tv>/<id>
+
+分类/搜索出卡，详情给评分、导演、主演、类型、地区、年份、片长和简介。
+本源自带播放线路为空：它是资料/榜单入口，播放交给稀饭、四平台等资源站。
+"""
+import json
+import re
+import sys
+import urllib.parse
+import urllib.request
+
+try:
+    from base.spider import Spider as _Base
+except Exception:
+    class _Base(object):
+        def init(self, extend=''):
+            pass
+
+NAME = '豆瓣·官方'
+UA = ('Mozilla/5.0 (Linux; Android 13; V2049A Build/TP1A.220624.014; wv) '
+      'AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36')
+REF = 'https://m.douban.com/'
+API = 'https://m.douban.com/rexxar/api/v2'
+
+# 分类：type_id -> (集合 key, 是否电影)
+CATS = [
+    ('mv_hot', '实时热门电影', 'movie_real_time_hotest', 1),
+    ('mv_now', '正在热映', 'movie_showing', 1),
+    ('mv_soon', '即将上映', 'movie_soon', 1),
+    ('mv_top250', 'TOP250', 'movie_top250', 1),
+    ('tv_hot', '热门剧集', 'tv_hot', 0),
+    ('tv_cn', '华语口碑剧集榜', 'tv_chinese_best_weekly', 0),
+    ('tv_global', '全球口碑剧集榜', 'tv_global_best_weekly', 0),
+    ('tv_show', '热门综艺', 'tv_variety_show', 0),
+]
+CAT_MAP = {c[0]: c for c in CATS}
+
+_cache = {}
+
+
+_last = [0.0]
+
+
+def _get(url, ttl=300, tries=3):
+    # 带缓存 + 请求间隔 + 403/429/5xx 退避重试（豆瓣对高频请求限流）
+    now = __import__('time').time()
+    hit = _cache.get(url)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    data = None
+    for i in range(max(1, tries)):
+        gap = 0.35 - (__import__('time').time() - _last[0])
+        if gap > 0:
+            __import__('time').sleep(gap)
+        req = urllib.request.Request(url, headers={
+            'User-Agent': UA, 'Referer': REF, 'Accept': 'application/json'})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                raw = resp.read().decode('utf-8', 'replace')
+            data = json.loads(raw or '{}')
+            _last[0] = __import__('time').time()
+            break
+        except Exception as e:
+            _last[0] = __import__('time').time()
+            code = getattr(e, 'code', 0)
+            if code in (403, 429, 500, 502, 503) and i < tries - 1:
+                __import__('time').sleep(1.2 * (i + 1))
+                continue
+            raise
+    if data is None:
+        raise RuntimeError('empty response')
+    _cache[url] = (__import__('time').time(), data)
+    if len(_cache) > 120:
+        for k in list(_cache)[:40]:
+            _cache.pop(k, None)
+    return data
+
+
+def _num(v):
+    try:
+        return float(v)
+    except Exception:
+        return 0.0
+
+
+def _clean(t):
+    return re.sub(r'[\x00-\x1f\x7f]', '', str(t or '')).strip()
+
+
+def _pick_pic(v):
+    # 豆瓣图片字段形态：字符串 / {url:..} / {large:..,normal:..}
+    for _ in range(3):
+        if isinstance(v, str):
+            return v
+        if isinstance(v, dict):
+            nxt = ''
+            for k in ('url', 'large', 'normal', 'medium', 'raw', 'small'):
+                if v.get(k):
+                    nxt = v.get(k)
+                    break
+            if not nxt:
+                return ''
+            v = nxt
+            continue
+        return ''
+    return ''
+
+
+def _cover(item):
+    if not isinstance(item, dict):
+        return ''
+    for key in ('cover', 'cover_url', 'pic', 'cover_img', 'img', 'image'):
+        got = _pick_pic(item.get(key))
+        if got:
+            return got if got.startswith('http') else ('https:' + got if got.startswith('//') else '')
+    return ''
+
+
+
+def _norm_name(t):
+    t = _clean(t)
+    t = re.sub(r'[（(\[【].*?[）)\]】]', '', t)
+    t = re.sub(r'\s*第[一二三四五六七八九十百零\d]+季.*$', '', t)
+    t = re.sub(r'\s*(年番|新番|番外篇?)\s*\d*$', '', t)
+    t = re.sub(r'[\s·:：\-—_]+', '', t)
+    return t
+
+
+def _ratio(a, b):
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    if a in b or b in a:
+        return 0.9
+    sa, sb = set(a), set(b)
+    return len(sa & sb) / float(len(sa | sb) or 1)
+
+
+def _card(item):
+    """榜单/搜索结果 -> TVBox 卡片。"""
+    target = item.get('target') if isinstance(item.get('target'), dict) else None
+    it = target or item
+    sid = str(it.get('id') or '')
+    title = _clean(it.get('title'))
+    if not sid.isdigit() or not title:
+        return None
+    kind = str(it.get('type') or 'movie')
+    if kind not in ('movie', 'tv'):
+        kind = 'movie'
+    bits = []
+    rating = it.get('rating') or {}
+    score = _num(rating.get('value'))
+    if score:
+        bits.append('%.1f分' % score)
+    info = _clean(it.get('info')) or _clean(it.get('card_subtitle'))
+    if info:
+        parts = [x.strip() for x in info.split('/') if x.strip()]
+        if len(parts) >= 2:
+            bits.append('/'.join(parts[:3]))
+        else:
+            bits.append(info[:40])
+    return {
+        'vod_id': '%s:%s' % (kind, sid),
+        'vod_name': title,
+        'vod_pic': _cover(it),
+        'vod_remarks': ' · '.join(bits)[:60],
+    }
+
+
+class Spider(_Base):
+    def __init__(self):
+        self.extend = ''
+
+    def getName(self):
+        return NAME
+
+    def init(self, extend=''):
+        self.extend = extend or ''
+
+    def homeContent(self, filter):
+        classes = [{'type_id': c[0], 'type_name': c[1]} for c in CATS]
+        classes.append({'type_id': 'mv_search', 'type_name': '搜索说明'})
+        out = {'class': classes}
+        # 只读 homeContent 的壳也要有首页内容：抓两页热门拼一份
+        cards = []
+        try:
+            cards.extend(self._collection('movie_real_time_hotest', 0, 10))
+            cards.extend(self._collection('tv_hot', 0, 10))
+        except Exception:
+            cards = []
+        if cards:
+            out['list'] = cards
+        return out
+
+    def homeVideoContent(self):
+        try:
+            cards = self._collection('movie_real_time_hotest', 0, 12)
+            cards += self._collection('tv_hot', 0, 12)
+        except Exception:
+            cards = []
+        return {'list': cards}
+
+    def _collection(self, key, start, count):
+        url = '%s/subject_collection/%s/items?start=%d&count=%d' % (API, key, start, count)
+        data = _get(url)
+        cards = []
+        for item in (data.get('subject_collection_items') or []):
+            card = _card(item)
+            if card:
+                cards.append(card)
+        return cards
+
+    def categoryContent(self, tid, pg, filter, extend=None):
+        page = max(1, int(pg or 1))
+        cat = CAT_MAP.get(str(tid))
+        if not cat:
+            return {'list': [], 'page': page, 'pagecount': page, 'limit': 18, 'total': 0}
+        start = (page - 1) * 18
+        try:
+            data = _get('%s/subject_collection/%s/items?start=%d&count=18' % (API, cat[2], start))
+        except Exception:
+            return {'list': [], 'page': page, 'pagecount': page, 'limit': 18, 'total': 0}
+        cards = [c for c in (_card(x) for x in (data.get('subject_collection_items') or [])) if c]
+        total = int(data.get('total') or 0)
+        pages = max(1, (total + 17) // 18) if total else page + (1 if len(cards) >= 18 else 0)
+        return {'list': cards, 'page': page, 'pagecount': pages, 'limit': 18, 'total': total}
+
+    def searchContent(self, key, quick=False, pg='1'):
+        word = _clean(key)
+        if not word:
+            return {'list': []}
+        page = max(1, int(pg or 1))
+        start = (page - 1) * 20
+        url = '%s/search/subjects?q=%s&type=movie&start=%d&count=20' % (
+            API, urllib.parse.quote(word), start)
+        try:
+            data = _get(url, ttl=120)
+        except Exception:
+            return {'list': [], 'page': page, 'pagecount': page, 'limit': 0, 'total': 0}
+        box = data.get('subjects') or {}
+        cards = []
+        for row in (box.get('items') or []):
+            target = row.get('target') if isinstance(row.get('target'), dict) else row
+            sid = str(target.get('id') or '')
+            title = _clean(target.get('title'))
+            if not sid.isdigit() or not title:
+                continue
+            kind = str(target.get('type') or 'movie')
+            if kind not in ('movie', 'tv'):
+                kind = 'movie'
+            bits = []
+            score = _num((target.get('rating') or {}).get('value'))
+            if score:
+                bits.append('%.1f分' % score)
+            sub = _clean(target.get('card_subtitle'))
+            if sub:
+                bits.append(sub[:36])
+            cards.append({'vod_id': '%s:%s' % (kind, sid), 'vod_name': title,
+                          'vod_pic': _cover(target),
+                          'vod_remarks': ' · '.join(bits)[:60]})
+        total = int(box.get('total') or 0)
+        pages = max(1, (total + 19) // 20) if total else page + (1 if len(cards) >= 20 else 0)
+        return {'list': cards, 'page': page, 'pagecount': pages, 'limit': 20, 'total': total}
+
+    def detailContent(self, ids):
+        raw = ids[0] if isinstance(ids, (list, tuple)) and ids else ids
+        m = re.match(r'(movie|tv):(\d+)$', str(raw or ''))
+        if not m:
+            return {'list': []}
+        kind, sid = m.group(1), m.group(2)
+        d = None
+        for k in (kind, 'tv' if kind == 'movie' else 'movie'):
+            try:
+                d = _get('%s/%s/%s' % (API, k, sid), ttl=1800)
+                if d and d.get('title'):
+                    kind = k
+                    break
+                d = None
+            except Exception:
+                d = None
+        if not d:
+            return {'list': []}
+        title = _clean(d.get('title'))
+        rating = _num((d.get('rating') or {}).get('value'))
+        genres = '/'.join([_clean(x) for x in (d.get('genres') or []) if _clean(x)])
+        directors = '/'.join([_clean(x.get('name')) for x in (d.get('directors') or [])][:3])
+        actors = '/'.join([_clean(x.get('name')) for x in (d.get('actors') or [])][:8])
+        countries = '/'.join([_clean(x) for x in (d.get('countries') or []) if _clean(x)])
+        year = _clean(d.get('year'))
+        durations = d.get('durations') or []
+        pubdates = d.get('pubdate') or []
+        intro = _clean(d.get('intro'))
+        lines = []
+        if rating:
+            lines.append('豆瓣评分：%.1f（%s 人评价）' % (rating, (d.get('rating') or {}).get('count') or 0))
+        if directors:
+            lines.append('导演：' + directors)
+        if actors:
+            lines.append('主演：' + actors)
+        if genres:
+            lines.append('类型：' + genres)
+        if countries or year:
+            lines.append('地区/年份：%s %s' % (countries, year))
+        if durations:
+            lines.append('片长：' + '/'.join([_clean(x) for x in durations][:2]))
+        if pubdates:
+            lines.append('上映：' + '/'.join([_clean(x) for x in pubdates][:2]))
+        if intro:
+            lines.append('')
+            lines.append(intro[:1200])
+        res, play_from, play_url, res_note = None, '', '', ''
+        try:
+            res = self._res()
+        except Exception:
+            res = None
+        if res and title:
+            cands, key = [], _norm_name(title)
+            for w in (title, key):
+                if not w:
+                    continue
+                try:
+                    lst = (res.searchContent(w, False, '1') or {}).get('list') or []
+                except Exception:
+                    lst = []
+                if lst:
+                    cands = lst
+                    break
+            best, pick = 0.0, None
+            for c in cands[:12]:
+                rr = _ratio(key, _norm_name(c.get('vod_name')))
+                if rr > best:
+                    best, pick = rr, c
+            if pick and best >= 0.55:
+                try:
+                    rd = (res.detailContent([pick.get('vod_id')]) or {}).get('list') or []
+                except Exception:
+                    rd = []
+                if rd:
+                    play_from = rd[0].get('vod_play_from') or ''
+                    play_url = rd[0].get('vod_play_url') or ''
+                    res_note = '片源对接：%s 的同名条目《%s》' % (
+                        getattr(res, 'getName', lambda: '资源站')(), _clean(rd[0].get('vod_name')))
+        lines.append('')
+        if play_from and play_url:
+            lines.append('（%s；豆瓣这边只出资料，播放走该片源。）' % res_note)
+        else:
+            lines.append('（本条目为豆瓣官方资料，不含片源；播放请在稀饭聚合、四平台合体等资源站搜同名。）')
+        return {'list': [{
+            'vod_id': '%s:%s' % (kind, sid),
+            'vod_name': title or ('豆瓣条目 %s' % sid),
+            'vod_pic': _cover(d),
+            'vod_year': year,
+            'vod_area': countries,
+            'vod_actor': actors,
+            'vod_director': directors,
+            'vod_content': '\n'.join(lines),
+            'vod_remarks': ('%.1f分' % rating) if rating else '豆瓣',
+            'vod_play_from': play_from,
+            'vod_play_url': play_url,
+        }]}
+
+    def _res(self):
+        # ext 里给一个资源站 py 地址（或 {"res": "..."}），用于同名片源对接；留空则纯资料源
+        ext = self.extend
+        url = ''
+        if isinstance(ext, dict):
+            for k in ('res', 'resources', 'source', 'src', 'extra'):
+                if ext.get(k):
+                    url = str(ext.get(k))
+                    break
+            if not url:
+                ext = ext.get('ext') or ''
+        if isinstance(ext, str):
+            e = ext.strip()
+            if e.startswith('{'):
+                try:
+                    j = json.loads(e)
+                except Exception:
+                    j = {}
+                for k in ('res', 'resources', 'source', 'src', 'extra'):
+                    if isinstance(j.get(k), str) and j.get(k):
+                        url = j[k]
+                        break
+            elif e.startswith('http'):
+                url = e
+        if not url:
+            return None
+        ck = 'RES:' + url
+        now = __import__('time').time()
+        hit = _cache.get(ck)
+        if hit and now - hit[0] < 3600 and hit[1]:
+            return hit[1]
+        req = urllib.request.Request(url, headers={'User-Agent': UA})
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            raw = resp.read().decode('utf-8', 'replace')
+        g = {'__name__': 'db_res'}
+        exec(compile(raw, 'db_res.py', 'exec'), g)
+        cls = g.get('Spider') or g.get('spider')
+        sp = cls()
+        try:
+            sp.init('')
+        except Exception:
+            pass
+        _cache[ck] = (now, sp)
+        return sp
+
+    def playerContent(self, flag, id, vipFlags=None):
+        try:
+            res = self._res()
+        except Exception:
+            res = None
+        if res is not None:
+            try:
+                return res.playerContent(flag, id, vipFlags)
+            except TypeError:
+                try:
+                    return res.playerContent(flag, id)
+                except Exception:
+                    pass
+            except Exception:
+                pass
+        # 没有片源：明确返回空地址，不让壳去猜解析
+        return {'parse': 0, 'jx': 0, 'url': '', 'header': {}}
+
+    def isVideoFormat(self, url):
+        return False
+
+    def manualVideoCheck(self):
+        return False
