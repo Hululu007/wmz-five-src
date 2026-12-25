@@ -19,10 +19,10 @@ import json
 import re
 import zlib
 
-_TAGS = ('tx', 'iq', 'yk', 'mg', 'jm')
+_TAGS = ('tx', 'iq', 'yk', 'mg', 'jm', 'gz')
 # 首页只放这些平台的入口（腾讯/爱奇艺/优酷进首页会显示“暂无内容”，只留芒果）；搜索仍覆盖四家
 _HOME_TAGS = ('mg',)
-_NAMES = {'tx': '腾讯', 'iq': '爱奇艺', 'yk': '优酷', 'mg': '芒果', 'jm': '剧迷'}
+_NAMES = {'tx': '腾讯', 'iq': '爱奇艺', 'yk': '优酷', 'mg': '芒果', 'jm': '剧迷', 'gz': '瓜子'}
 _B64 = {}
 _NS = {}
 _OBJ = {}
@@ -31,7 +31,7 @@ _SRC_EVENTS = {}
 _OBJ_EVENTS = {}
 
 
-_SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv', 'mn': 'mino4k', 'jm': 'jumi'}
+_SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv', 'mn': 'mino4k', 'jm': 'jumi', 'gz': 'gzapp'}
 _SRC_Q = 'v=1470&k=tqP'
 _POOL = {}
 _SRC_BASE = ('https://gh-proxy.org/https://raw.githubusercontent.com/'
@@ -1307,6 +1307,11 @@ def _obj(tag):
     """按平台懒加载：各自独立命名空间，互不污染"""
     if tag in _OBJ:
         if _OBJ.get(tag) is None:
+            # 另一个线程正在加载：等它，别重复加载（否则会重复注册设备）
+            ev0 = _OBJ_EVENTS.get(tag)
+            if ev0 is not None and not ev0.is_set():
+                ev0.wait(30)
+                return _OBJ.get(tag)
             # 上一次加载失败（网络/超时）不能永久判死，冷却 8 秒后允许重试
             if time.time() - _OBJ_FAIL.get(tag, 0) < 8:
                 return None
@@ -1363,7 +1368,7 @@ def _obj_load(tag):
         return None
 
 
-_TAG_CODE = {'tx': '1', 'iq': '2', 'yk': '3', 'mg': '4', 'jm': '5'}
+_TAG_CODE = {'tx': '1', 'iq': '2', 'yk': '3', 'mg': '4', 'jm': '5', 'gz': '6'}
 _ID_SEPS = ('|', '@@', '@', '~~', '~', ':', '-')
 
 
