@@ -130,6 +130,23 @@ def _cover(item):
 
 
 
+def _call_timeout(fn, seconds):
+    # 单源取线路加时间上限，慢源直接放弃，别把详情页拖死
+    box = {}
+
+    def _run():
+        try:
+            box['v'] = fn()
+        except Exception as e:
+            box['e'] = e
+
+    th = __import__('threading').Thread(target=_run)
+    th.daemon = True
+    th.start()
+    th.join(seconds)
+    return box.get('v')
+
+
 def _norm_name(t):
     t = _clean(t)
     t = re.sub(r'[（(\[【].*?[）)\]】]', '', t)
@@ -323,65 +340,78 @@ class Spider(_Base):
             lines.append('')
             lines.append(intro[:1200])
         play_from, play_url, res_note = '', '', ''
-        pairs, merged, notes = [], [], []
+        merged, notes = [], []
+        key = _norm_name(title)
+
+        def _lines_of(src, tag):
+            out = []
+
+            def _work():
+                cands = []
+                for w in (key, title):
+                    if not w:
+                        continue
+                    ck = 'RESQ:%s|%s' % (id(src), w)
+                    now = __import__('time').time()
+                    hitq = _cache.get(ck)
+                    if hitq and now - hitq[0] < 600:
+                        lst = hitq[1]
+                    else:
+                        try:
+                            lst = (src.searchContent(w, False, '1') or {}).get('list') or []
+                        except Exception:
+                            lst = []
+                        _cache[ck] = (now, lst)
+                    if lst:
+                        cands = lst
+                        break
+                best, pick = 0.0, None
+                for c in cands[:12]:
+                    rr = _ratio(key, _norm_name(c.get('vod_name')))
+                    if rr > best:
+                        best, pick = rr, c
+                if not pick or best < 0.55:
+                    return
+                ckd = 'RESD:%s|%s' % (id(src), pick.get('vod_id'))
+                nowd = __import__('time').time()
+                hitd = _cache.get(ckd)
+                if hitd and nowd - hitd[0] < 600:
+                    rd = hitd[1]
+                else:
+                    try:
+                        rd = (src.detailContent([pick.get('vod_id')]) or {}).get('list') or []
+                    except Exception:
+                        rd = []
+                    _cache[ckd] = (nowd, rd)
+                if not rd:
+                    return
+                froms = str(rd[0].get('vod_play_from') or '').split('$$$')
+                urls = str(rd[0].get('vod_play_url') or '').split('$$$')
+                for i, nm in enumerate(froms):
+                    nm = _clean(nm)
+                    eu = urls[i] if i < len(urls) else ''
+                    if not nm or not eu:
+                        continue
+                    out.append((((tag + '·') if tag else '') + nm, eu))
+                if out:
+                    out.append(('__note__', '%s《%s》' % (tag or _clean(getattr(src, 'getName', lambda: '资源站')()), _clean(rd[0].get('vod_name')))))
+
+            _call_timeout(_work, 26)
+            return out
+
+        pairs = []
         try:
             pairs = self._sources()
         except Exception:
             pairs = []
-        key = _norm_name(title)
-        for tag, src in pairs:
-            if not title:
-                break
-            cands = []
-            for w in (key, title):
-                if not w:
-                    continue
-                ck = 'RESQ:%s|%s' % (id(src), w)
-                now = __import__('time').time()
-                hitq = _cache.get(ck)
-                if hitq and now - hitq[0] < 600:
-                    lst = hitq[1]
-                else:
-                    try:
-                        lst = (src.searchContent(w, False, '1') or {}).get('list') or []
-                    except Exception:
-                        lst = []
-                    _cache[ck] = (now, lst)
-                if lst:
-                    cands = lst
-                    break
-            best, pick = 0.0, None
-            for c in cands[:12]:
-                rr = _ratio(key, _norm_name(c.get('vod_name')))
-                if rr > best:
-                    best, pick = rr, c
-            if not pick or best < 0.55:
-                continue
-            ckd = 'RESD:%s|%s' % (id(src), pick.get('vod_id'))
-            nowd = __import__('time').time()
-            hitd = _cache.get(ckd)
-            if hitd and nowd - hitd[0] < 600:
-                rd = hitd[1]
-            else:
-                try:
-                    rd = (src.detailContent([pick.get('vod_id')]) or {}).get('list') or []
-                except Exception:
-                    rd = []
-                _cache[ckd] = (nowd, rd)
-            if not rd:
-                continue
-            froms = [x for x in str(rd[0].get('vod_play_from') or '').split('$$$')]
-            urls = str(rd[0].get('vod_play_url') or '').split('$$$')
-            cnt = 0
-            for i, nm in enumerate(froms):
-                nm = _clean(nm)
-                eu = urls[i] if i < len(urls) else ''
-                if not nm or not eu:
-                    continue
-                merged.append((((tag + '·') if tag else '') + nm, eu))
-                cnt += 1
-            if cnt:
-                notes.append('%s《%s》' % (tag or _clean(getattr(src, 'getName', lambda: '资源站')()), _clean(rd[0].get('vod_name'))))
+        if title:
+            for tag, src in pairs:
+                got = _lines_of(src, tag)
+                for nm, eu in got:
+                    if nm == '__note__':
+                        notes.append(eu)
+                    else:
+                        merged.append((nm, eu))
         if merged:
             merged.sort(key=lambda x: 0 if '推荐' in x[0] else 1)
             play_from = '$$$'.join([x[0] for x in merged])
