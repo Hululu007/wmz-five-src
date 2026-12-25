@@ -37,6 +37,8 @@ DEFAULT_RES = [
 
 # 分类：type_id -> (集合 key, 是否电影)
 CATS = [
+    ('mv_year', '电影·按年份', 'recommend', 1),
+    ('tv_year', '剧集·按年份', 'recommend', 0),
     ('mv_hot', '实时热门电影', 'movie_real_time_hotest', 1),
     ('mv_now', '正在热映', 'movie_showing', 1),
     ('mv_soon', '即将上映', 'movie_soon', 1),
@@ -147,6 +149,35 @@ def _call_timeout(fn, seconds):
     return box.get('v')
 
 
+VENDORS = [
+    ('tencent', '腾讯视频'), ('qq', '腾讯视频'), ('iqiyi', '爱奇艺'), ('youku', '优酷'),
+    ('mgtv', '芒果TV'), ('migu', '咪咕视频'), ('bilibili', '哔哩哔哩'), ('netflix', 'Netflix'),
+    ('sohu', '搜狐视频'), ('pptv', 'PP视频'), ('wasu', '华数TV'), ('le', '乐视视频'),
+]
+PLAT_NAMES = ['腾讯视频', '爱奇艺', '优酷', '咪咕视频', '哔哩哔哩']
+YEARS = ['2026', '2025', '2024', '2023', '2022', '2021', '2020', '2019']
+
+
+def _year_of(item):
+    y = str(item.get('year') or '').strip()
+    if y[:4].isdigit():
+        return y[:4]
+    m = re.search(r'(19|20)\d{2}', str(item.get('card_subtitle') or ''))
+    return m.group(0) if m else ''
+
+
+def _plats_of(item):
+    out = []
+    for u in (item.get('vendor_icons') or []):
+        base = str(u).rsplit('/', 1)[-1].lower()
+        for k, name in VENDORS:
+            if k in base:
+                if name not in out:
+                    out.append(name)
+                break
+    return out
+
+
 def _norm_name(t):
     t = _clean(t)
     t = re.sub(r'[（(\[【].*?[）)\]】]', '', t)
@@ -177,6 +208,8 @@ def _card(item):
         return None
     kind = str(it.get('type') or 'movie')
     if kind not in ('movie', 'tv'):
+        if it.get('type'):
+            return None          # doulist/广告/片单之类的卡片，不要
         kind = 'movie'
     bits = []
     rating = it.get('rating') or {}
@@ -212,6 +245,17 @@ class Spider(_Base):
         classes = [{'type_id': c[0], 'type_name': c[1]} for c in CATS]
         classes.append({'type_id': 'mv_search', 'type_name': '搜索说明'})
         out = {'class': classes}
+        # 分类筛选：年份 + 播出平台
+        year_vals = ([{'n': '全部', 'v': ''}] + [{'n': y + '年', 'v': y} for y in YEARS]
+                     + [{'n': '2010年代', 'v': '2010s'}, {'n': '2009及更早', 'v': 'old'}])
+        plat_vals = [{'n': '全部', 'v': ''}] + [{'n': n, 'v': n} for n in PLAT_NAMES]
+        filts = {}
+        for cid, _, _, _ in CATS:
+            filts[cid] = [
+                {'key': 'year', 'name': '年份', 'value': year_vals},
+                {'key': 'plat', 'name': '平台', 'value': plat_vals},
+            ]
+        out['filters'] = filts
         # 只读 homeContent 的壳也要有首页内容：抓两页热门拼一份
         cards = []
         try:
@@ -241,20 +285,131 @@ class Spider(_Base):
                 cards.append(card)
         return cards
 
+    def _recommend(self, movie, tags, start, count):
+        url = '%s/%s/recommend?refresh=0&start=%d&count=%d&selected_categories=%%7B%%7D&uncollect=false' % (
+            API, 'movie' if movie else 'tv', start, count)
+        if tags:
+            url += '&tags=' + urllib.parse.quote(tags)
+        return _get(url, ttl=900)
+
     def categoryContent(self, tid, pg, filter, extend=None):
         page = max(1, int(pg or 1))
-        cat = CAT_MAP.get(str(tid))
+        tid = str(tid)
+        cat = CAT_MAP.get(tid)
         if not cat:
             return {'list': [], 'page': page, 'pagecount': page, 'limit': 18, 'total': 0}
-        start = (page - 1) * 18
+        ext = extend if isinstance(extend, dict) else {}
+        year = str(ext.get('year') or '').strip()
+        plat = str(ext.get('plat') or '').strip()
+        if cat[2] == 'recommend':
+            return self._by_year(page, bool(cat[3]), year, plat)
+        items = self._items_all(cat[2])
+        if year:
+            if year == 'old':
+                items = [x for x in items if _year_of(x) and _year_of(x) <= '2018']
+            else:
+                items = [x for x in items if _year_of(x) == year]
+        if plat:
+            items = [x for x in items if plat in _plats_of(x)]
+        total = len(items)
+        size = 18
+        chunk = items[(page - 1) * size: page * size]
+        cards = [c for c in (_card(x) for x in chunk) if c]
+        pages = max(1, (total + size - 1) // size)
+        return {'list': cards, 'page': page, 'pagecount': pages, 'limit': size, 'total': total}
+
+    def _by_year(self, page, movie, year, plat):
+        # 分类「按年份」：豆瓣推荐接口按 tags 拉该年份条目，可再按平台过滤
+        size = 18
+        tags = ''
+        if year == 'old':
+            tags = '更早'
+        elif year == '2010s':
+            tags = '2010年代'
+        elif year:
+            tags = year
+        else:
+            tags = __import__('time').strftime('%Y')
+        skip = (page - 1) * size
+        if not plat:
+            try:
+                d = self._recommend(movie, tags, skip, size)
+            except Exception:
+                return {'list': [], 'page': page, 'pagecount': page, 'limit': size, 'total': 0}
+            cards = [c for c in (_card(x) for x in (d.get('items') or [])) if c]
+            total = int(d.get('total') or 0)
+            pages = max(1, (total + size - 1) // size) if total else page + (1 if len(cards) >= size else 0)
+            return {'list': cards, 'page': page, 'pagecount': pages, 'limit': size, 'total': total}
+        picked, scan = [], 0
+        while scan < 160 and len(picked) < skip + size:
+            try:
+                d = self._recommend(movie, tags, scan, 50)
+            except Exception:
+                break
+            got = d.get('items') or []
+            if not got:
+                break
+            for x in got:
+                if plat in _plats_of(x):
+                    picked.append(x)
+            scan += len(got)
+        chunk = picked[skip: skip + size]
+        cards = [c for c in (_card(x) for x in chunk) if c]
+        total = len(picked) if len(picked) < skip + size else (scan if scan < 160 else -1)
+        pages = (total + size - 1) // size if total and total > 0 else page + (1 if len(cards) >= size else 0)
+        return {'list': cards, 'page': page, 'pagecount': max(1, pages), 'limit': size, 'total': total}
+
+    def _items_all(self, key):
+        # 集合最多 250 条：先拿首页，其余页并发补齐（按年份/平台筛选要全量）
+        ck = 'ITEMS:' + key
+        now = __import__('time').time()
+        hit = _cache.get(ck)
+        if hit and now - hit[0] < 900:
+            return hit[1]
+        url = '%s/subject_collection/%s/items?start=%%d&count=50' % (API, key)
         try:
-            data = _get('%s/subject_collection/%s/items?start=%d&count=18' % (API, cat[2], start))
+            first = _get(url % 0, ttl=1200)
         except Exception:
-            return {'list': [], 'page': page, 'pagecount': page, 'limit': 18, 'total': 0}
-        cards = [c for c in (_card(x) for x in (data.get('subject_collection_items') or [])) if c]
-        total = int(data.get('total') or 0)
-        pages = max(1, (total + 17) // 18) if total else page + (1 if len(cards) >= 18 else 0)
-        return {'list': cards, 'page': page, 'pagecount': pages, 'limit': 18, 'total': total}
+            return []
+        out = list(first.get('subject_collection_items') or [])
+        total = int(first.get('total') or 0)
+        limit = min(total or 250, 250)
+        starts = list(range(len(out), limit, 50))
+
+        def _fetch(st):
+            try:
+                d = _get(url % st, ttl=1200)
+                return d.get('subject_collection_items') or []
+            except Exception:
+                return []
+
+        if starts:
+            try:
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=5) as ex:
+                    for chunk in ex.map(_fetch, starts):
+                        out.extend(chunk)
+            except Exception:
+                for st in starts:
+                    out.extend(_fetch(st))
+            # 页内抖动会少条目，按已拿数量补齐
+            for _ in range(3):
+                if len(out) >= limit:
+                    break
+                more = _fetch(len(out))
+                if not more:
+                    break
+                out.extend(more)
+        seen, uniq = set(), []
+        for x in out:
+            sid = str(x.get('id') or '')
+            if sid and sid in seen:
+                continue
+            if sid:
+                seen.add(sid)
+            uniq.append(x)
+        _cache[ck] = (now, uniq)
+        return uniq
 
     def searchContent(self, key, quick=False, pg='1'):
         word = _clean(key)
