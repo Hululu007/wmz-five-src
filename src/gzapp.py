@@ -192,7 +192,14 @@ class Spider(Spider):
         self.name = "瓜子"
         self.hosts = [
             'https://apinew.uozvr.com',
+            'https://sdapi.wjwyms.com',
             'https://api.w32z7vtd.com',
+            'https://apinew.qksov.com',
+            'https://apinew.qwepe.com',
+            'https://gzapi.45366fut.com',
+            'https://gzapi.n55zw7th.com',
+            'https://gzapi.tt9butrf.com',
+            'https://gzapi.unggfd5u.com',
             'https://api.6a7nnf7.com',
             'https://api.umygrx3.com',
             'https://api.rmedphk.com'
