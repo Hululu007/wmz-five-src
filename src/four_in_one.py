@@ -19,10 +19,10 @@ import json
 import re
 import zlib
 
-_TAGS = ('tx', 'iq', 'yk', 'mg')
+_TAGS = ('tx', 'iq', 'yk', 'mg', 'jm')
 # 首页只放这些平台的入口（腾讯/爱奇艺/优酷进首页会显示“暂无内容”，只留芒果）；搜索仍覆盖四家
 _HOME_TAGS = ('mg',)
-_NAMES = {'tx': '腾讯', 'iq': '爱奇艺', 'yk': '优酷', 'mg': '芒果'}
+_NAMES = {'tx': '腾讯', 'iq': '爱奇艺', 'yk': '优酷', 'mg': '芒果', 'jm': '剧迷'}
 _B64 = {}
 _NS = {}
 _OBJ = {}
@@ -31,7 +31,7 @@ _SRC_EVENTS = {}
 _OBJ_EVENTS = {}
 
 
-_SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv', 'mn': 'mino4k'}
+_SRC_FILES = {'tx': 'tencent', 'iq': 'iqiyi', 'yk': 'youku', 'mg': 'mgtv', 'mn': 'mino4k', 'jm': 'jumi'}
 _SRC_Q = 'v=1470&k=tqP'
 _POOL = {}
 _SRC_BASE = ('https://gh-proxy.org/https://raw.githubusercontent.com/'
@@ -1363,7 +1363,7 @@ def _obj_load(tag):
         return None
 
 
-_TAG_CODE = {'tx': '1', 'iq': '2', 'yk': '3', 'mg': '4'}
+_TAG_CODE = {'tx': '1', 'iq': '2', 'yk': '3', 'mg': '4', 'jm': '5'}
 _ID_SEPS = ('|', '@@', '@', '~~', '~', ':', '-')
 
 
@@ -1848,6 +1848,8 @@ class Spider:
 
     def detailContent(self, ids):
         raw = ids[0] if isinstance(ids, (list, tuple)) and ids else ids
+        if '%' in str(raw):
+            raw = urllib.parse.unquote(str(raw))   # 有的壳会把 & = 编码进 id
         tag, rest = _split(raw)
         _hit = _detail_cache_get(raw)
         if _hit is not None:
@@ -1984,6 +1986,8 @@ class Spider:
         return r
 
     def playerContent(self, flag, id, vipFlags=None):
+        if '%' in str(id):
+            id = urllib.parse.unquote(str(id))
         tag, rest = _split(id)
         if not tag:
             return {'parse': 0, 'url': '', 'header': {}}
