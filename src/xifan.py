@@ -5852,6 +5852,33 @@ class XiaojiSpider(object):
                 continue
             lines.append((names.get(f) or f, f, eps))
 
+        # 线路清理：集数被截断的少数派线（同一部剧 36 集 vs 46 集）剔掉；
+        # 同一个子家族（前两段，如「四源4K·天堂」）只留集数最多的一条，避免面板一屏全是同源
+        try:
+            if len(lines) >= 3:
+                from collections import Counter as _Ctr
+                _cnt = _Ctr(len(eps) for _, _, eps in lines)
+                _top, _hits = max(_cnt.items(), key=lambda kv: (kv[1], kv[0]))
+                if _top >= 10 and _hits >= 2:
+                    _keep = [x for x in lines if abs(len(x[2]) - _top) * 5 <= _top]
+                    if _keep:
+                        lines = _keep
+                def _fam(nm):
+                    _t = str(nm or '').replace('(', '·').replace('（', '·').replace(')', '')
+                    _ps = [x for x in _t.split('·') if x.strip()]
+                    return '·'.join(_ps[:2]) or str(nm)
+                _best, _order = {}, []
+                for _nm, _f, _eps in lines:
+                    _k = _fam(_nm)
+                    if _k not in _best:
+                        _best[_k] = (_nm, _f, _eps)
+                        _order.append(_k)
+                    elif len(_eps) > len(_best[_k][2]):
+                        _best[_k] = (_nm, _f, _eps)
+                lines = [_best[k] for k in _order]
+        except Exception as _e:
+            print('[xjk] tidy', _e)
+
         # 线路排序：已验证可播的线路优先，已知 403 的线路（shenhua7）压到末尾并标注
         def _rank(f):
             return 1 if f == "qsvip" else 0
@@ -27677,6 +27704,47 @@ class Spider(_BaseSpider):
             return lines
     # --- KISH_LINE_TRIM END ---
 
+    def _fold_lines(self, lines):
+        """线路去重：集数被截断的少数派线（同剧 36 集 vs 46 集）剔掉；
+        同一个子家族（名里前两段相同，如「四源4K·天堂」）只留集数最多的一条，
+        免得面板一屏全是同源；只删重复，不改任何一条自己的播放地址。"""
+        try:
+            if len(lines) < 3:
+                return lines
+            from collections import Counter as _Ctr
+            _cnt = _Ctr(len(x[1] or []) for x in lines)
+            _top, _hits = max(_cnt.items(), key=lambda kv: (kv[1], kv[0]))
+            if _top >= 10 and _hits >= 2:
+                _keep = [x for x in lines if abs(len(x[1] or []) - _top) * 5 <= _top]
+                if len(_keep) >= 2:
+                    lines = _keep
+
+            def _fam(name):
+                t = str(name or '').replace('(', '·').replace('（', '·').replace(')', '')
+                ps = [x.strip() for x in t.split('·') if x.strip()]
+                return '·'.join(ps[:2]) or str(name)
+
+            best, order = {}, []
+            for one in lines:
+                k = _fam(one[0])
+                if k not in best:
+                    best[k] = one
+                    order.append(k)
+                elif len(one[1] or []) > len(best[k][1] or []):
+                    best[k] = one
+            lines = [best[k] for k in order]
+            # 同一播放源（前几集的 token 完全一致）只留一条，名字不同也算重复
+            seen, out = set(), []
+            for name, eps in lines:
+                sig = '|'.join(str(e[1]) for e in (eps or [])[:3])
+                if sig and sig in seen:
+                    continue
+                seen.add(sig)
+                out.append((name, eps))
+            return out
+        except Exception:
+            return lines
+
     def _pack(self, vod, lines):
         """按源优先级排序 + 去重 + 唯一化线路名 + 写回 vod_play_from/url。"""
         try:
@@ -27684,6 +27752,7 @@ class Spider(_BaseSpider):
         except Exception:
             pass
         lines = self._trim_lines(lines)
+        lines = self._fold_lines(lines)
         froms, urls, used, seen_sig = [], [], {}, set()
         for name, eps in lines:
             if not eps:
