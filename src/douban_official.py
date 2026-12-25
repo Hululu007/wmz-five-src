@@ -315,24 +315,28 @@ class Spider(_Base):
         if intro:
             lines.append('')
             lines.append(intro[:1200])
-        res, play_from, play_url, res_note = None, '', '', ''
+        play_from, play_url, res_note = '', '', ''
+        pairs, merged, notes = [], [], []
         try:
-            res = self._res()
+            pairs = self._sources()
         except Exception:
-            res = None
-        if res and title:
-            cands, key = [], _norm_name(title)
+            pairs = []
+        key = _norm_name(title)
+        for tag, src in pairs:
+            if not title:
+                break
+            cands = []
             for w in (key, title):
                 if not w:
                     continue
-                ck = 'RESQ:%s|%s' % (id(res), w)
+                ck = 'RESQ:%s|%s' % (id(src), w)
                 now = __import__('time').time()
                 hitq = _cache.get(ck)
                 if hitq and now - hitq[0] < 600:
                     lst = hitq[1]
                 else:
                     try:
-                        lst = (res.searchContent(w, False, '1') or {}).get('list') or []
+                        lst = (src.searchContent(w, False, '1') or {}).get('list') or []
                     except Exception:
                         lst = []
                     _cache[ck] = (now, lst)
@@ -344,23 +348,38 @@ class Spider(_Base):
                 rr = _ratio(key, _norm_name(c.get('vod_name')))
                 if rr > best:
                     best, pick = rr, c
-            if pick and best >= 0.55:
-                ckd = 'RESD:%s|%s' % (id(res), pick.get('vod_id'))
-                nowd = __import__('time').time()
-                hitd = _cache.get(ckd)
-                if hitd and nowd - hitd[0] < 600:
-                    rd = hitd[1]
-                else:
-                    try:
-                        rd = (res.detailContent([pick.get('vod_id')]) or {}).get('list') or []
-                    except Exception:
-                        rd = []
-                    _cache[ckd] = (nowd, rd)
-                if rd:
-                    play_from = rd[0].get('vod_play_from') or ''
-                    play_url = rd[0].get('vod_play_url') or ''
-                    res_note = '片源对接：%s 的同名条目《%s》' % (
-                        getattr(res, 'getName', lambda: '资源站')(), _clean(rd[0].get('vod_name')))
+            if not pick or best < 0.55:
+                continue
+            ckd = 'RESD:%s|%s' % (id(src), pick.get('vod_id'))
+            nowd = __import__('time').time()
+            hitd = _cache.get(ckd)
+            if hitd and nowd - hitd[0] < 600:
+                rd = hitd[1]
+            else:
+                try:
+                    rd = (src.detailContent([pick.get('vod_id')]) or {}).get('list') or []
+                except Exception:
+                    rd = []
+                _cache[ckd] = (nowd, rd)
+            if not rd:
+                continue
+            froms = [x for x in str(rd[0].get('vod_play_from') or '').split('$$$')]
+            urls = str(rd[0].get('vod_play_url') or '').split('$$$')
+            cnt = 0
+            for i, nm in enumerate(froms):
+                nm = _clean(nm)
+                eu = urls[i] if i < len(urls) else ''
+                if not nm or not eu:
+                    continue
+                merged.append((((tag + '·') if tag else '') + nm, eu))
+                cnt += 1
+            if cnt:
+                notes.append('%s《%s》' % (tag or _clean(getattr(src, 'getName', lambda: '资源站')()), _clean(rd[0].get('vod_name'))))
+        if merged:
+            merged.sort(key=lambda x: 0 if '推荐' in x[0] else 1)
+            play_from = '$$$'.join([x[0] for x in merged])
+            play_url = '$$$'.join([x[1] for x in merged])
+            res_note = '片源：' + '、'.join(notes)
         lines.append('')
         if play_from and play_url:
             lines.append('（%s；豆瓣这边只出资料，播放走该片源。）' % res_note)
@@ -380,36 +399,75 @@ class Spider(_Base):
             'vod_play_url': play_url,
         }]}
 
-    def _res(self):
-        # ext 里给一个资源站 py 地址（或 {"res": "..."}），用于同名片源对接；留空则纯资料源
+    def _res_urls(self):
+        # ext 里给资源站 py 地址，可单个、可用列表挂多个（第一个为主源，其余线路加前缀区分）
+        urls = []
+
+        def _take(v):
+            if isinstance(v, str) and v.strip():
+                urls.append(v.strip())
+            elif isinstance(v, (list, tuple)):
+                for x in v:
+                    if isinstance(x, str) and x.strip():
+                        urls.append(x.strip())
+
+        def _scan(d):
+            if not isinstance(d, dict):
+                return
+            for k in ('res', 'resources', 'source', 'src', 'extra', 'mino', 'res2', 'sources'):
+                if d.get(k):
+                    _take(d.get(k))
+
         ext = self.extend
-        url = ''
         if isinstance(ext, dict):
-            for k in ('res', 'resources', 'source', 'src', 'extra'):
-                if ext.get(k):
-                    url = str(ext.get(k))
-                    break
-            if not url:
+            _scan(ext)
+            if not urls:
                 ext = ext.get('ext') or ''
-        if isinstance(ext, str):
+        if not urls and isinstance(ext, str):
             e = ext.strip()
             if e.startswith('{'):
                 try:
-                    j = json.loads(e)
+                    _scan(json.loads(e))
                 except Exception:
-                    j = {}
-                for k in ('res', 'resources', 'source', 'src', 'extra'):
-                    if isinstance(j.get(k), str) and j.get(k):
-                        url = j[k]
-                        break
+                    pass
+            elif e.startswith('['):
+                try:
+                    _take(json.loads(e))
+                except Exception:
+                    pass
             elif e.startswith('http'):
-                url = e
-        if not url:
-            return None
+                urls.append(e)
+        out, seen = [], set()
+        for u in urls:
+            if u not in seen:
+                seen.add(u)
+                out.append(u)
+        return out
+
+    def _sources(self):
+        # 返回 [(前缀, 源实例)]：第一个源不加前缀（主源），后面用短名做前缀防重名
+        out = []
+        for i, u in enumerate(self._res_urls()):
+            try:
+                sp = self._load_res(u)
+            except Exception:
+                continue
+            if sp is None:
+                continue
+            tag = ''
+            if i > 0:
+                nm = _clean(getattr(sp, 'getName', lambda: '')())
+                tag = re.sub(r'[^0-9A-Za-z\u4e00-\u9fa5]', '', nm)[:6] or ('S%d' % i)
+                if tag in [t for t, _ in out]:
+                    tag = '%s%d' % (tag, i)
+            out.append((tag, sp))
+        return out
+
+    def _load_res(self, url):
         ck = 'RES:' + url
         now = __import__('time').time()
         hit = _cache.get(ck)
-        if hit and now - hit[0] < 3600 and hit[1]:
+        if hit and now - hit[0] < 21600 and hit[1]:
             return hit[1]
         req = urllib.request.Request(url, headers={'User-Agent': UA})
         with urllib.request.urlopen(req, timeout=25) as resp:
@@ -425,17 +483,28 @@ class Spider(_Base):
         _cache[ck] = (now, sp)
         return sp
 
+    def _res(self):
+        srcs = self._sources()
+        return srcs[0][1] if srcs else None
+
     def playerContent(self, flag, id, vipFlags=None):
+        res, flag2 = None, flag
         try:
-            res = self._res()
+            srcs = self._sources()
         except Exception:
-            res = None
+            srcs = []
+        for tag, sp in srcs:
+            if tag and str(flag or '').startswith(tag + '·'):
+                res, flag2 = sp, str(flag)[len(tag) + 1:]
+                break
+        if res is None and srcs:
+            res = srcs[0][1]
         if res is not None:
             try:
-                return res.playerContent(flag, id, vipFlags)
+                return res.playerContent(flag2, id, vipFlags)
             except TypeError:
                 try:
-                    return res.playerContent(flag, id)
+                    return res.playerContent(flag2, id)
                 except Exception:
                     pass
             except Exception:
