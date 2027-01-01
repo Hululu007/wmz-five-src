@@ -221,6 +221,117 @@ def _remark(rating, eps=''):
     return ' · '.join(bits) if bits else '豆瓣'
 
 
+
+ABS = 'https://movie.douban.com/j/subject_abstract?subject_id='
+_abs_cache = {}
+
+
+def _abs_ep(sid, title=''):
+    """按豆瓣 id 查 subject_abstract，取总集数 -> 共N集（电影 is_tv=False 直接空）。"""
+    sid = str(sid or '')
+    if sid in _abs_cache:
+        return _abs_cache[sid]
+    out = ''
+    try:
+        req = urllib.request.Request(ABS + sid, headers={
+            'User-Agent': UA, 'Referer': 'https://movie.douban.com/subject/%s/' % sid,
+            'Accept': 'application/json'})
+        for _try in range(2):
+            __import__('time').sleep(0.08)
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    d = json.loads(resp.read().decode('utf-8', 'replace') or '{}')
+                break
+            except Exception as e2:
+                if _try == 0 and getattr(e2, 'code', 0) in (403, 429):
+                    __import__('time').sleep(1.2)
+                    continue
+                raise
+        subj = d.get('subject') or {}
+        n = str(subj.get('episodes_count') or '').strip()
+        is_tv = subj.get('is_tv')
+        if is_tv and n.isdigit() and int(n) > 0:
+            out = '共%s集' % int(n)
+    except Exception:
+        out = ''
+    if not out and title:
+        out = _sug_ep(title, sid)
+    _abs_cache[sid] = out
+    if len(_abs_cache) > 600:
+        for k in list(_abs_cache)[:200]:
+            _abs_cache.pop(k, None)
+    return out
+
+
+SUG = 'https://movie.douban.com/j/subject_suggest?q='
+_ep_cache = {}
+
+
+def _sug_ep(title, sid):
+    """按标题查豆瓣 suggest，id 对得上才取总集数 -> 共N集。"""
+    title = (title or '').strip()
+    sid = str(sid or '')
+    if not title or not sid.isdigit():
+        return ''
+    key = sid + '|' + title
+    if key in _ep_cache:
+        return _ep_cache[key]
+    out = ''
+    try:
+        url = SUG + urllib.parse.quote(title)
+        req = urllib.request.Request(url, headers={
+            'User-Agent': UA, 'Referer': 'https://movie.douban.com/',
+            'Accept': 'application/json'})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            rows = json.loads(resp.read().decode('utf-8', 'replace') or '[]')
+        if isinstance(rows, list):
+            for r in rows:
+                if not isinstance(r, dict) or str(r.get('id') or '') != sid:
+                    continue
+                ep = str(r.get('episode') or '').strip()
+                if ep.isdigit() and int(ep) > 0:
+                    out = '共%s集' % int(ep)
+                break
+    except Exception:
+        out = ''
+    _ep_cache[key] = out
+    if len(_ep_cache) > 600:
+        for k in list(_ep_cache)[:200]:
+            _ep_cache.pop(k, None)
+    return out
+
+
+def _fill_eps(items):
+    """给没带 episodes_info 的剧集条目补总集数（并发 8，只打 tv）。"""
+    need = []
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        t = it.get('target') if isinstance(it.get('target'), dict) else it
+        if str(t.get('type') or '') == 'movie':
+            continue          # 明确是电影就不查；搜索接口不带 type，一律补
+        if _clean(t.get('episodes_info')):
+            continue
+        if not str(t.get('id') or '').isdigit() or not t.get('title'):
+            continue
+        need.append(t)
+    if not need:
+        return
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            res = list(ex.map(
+                lambda x: (x, _abs_ep(x.get('id'), _clean(x.get('title')))), need))
+        for t, ep in res:
+            if ep:
+                t['_ep_fill'] = ep
+    except Exception:
+        for t in need:
+            ep = _abs_ep(t.get('id'), _clean(t.get('title')))
+            if ep:
+                t['_ep_fill'] = ep
+
+
 def _card(item):
     """榜单/搜索结果 -> TVBox 卡片。"""
     target = item.get('target') if isinstance(item.get('target'), dict) else None
@@ -239,9 +350,9 @@ def _card(item):
     score = _num(rating.get('value'))
     if score:
         bits.append('%.1f分' % score)
-    _epi = _clean(it.get('episodes_info'))
+    _epi = _clean(it.get('episodes_info')) or _clean(it.get('_ep_fill'))
     if _epi:
-        bits.append(_epi)          # 豆瓣自带的集数：更新至10集 / 全40集
+        bits.append(_epi)          # 集数：更新至10集 / 全40集 / 共12集
     info = _clean(it.get('info')) or _clean(it.get('card_subtitle'))
     if info:
         parts = [x.strip() for x in info.split('/') if x.strip()]
@@ -304,8 +415,10 @@ class Spider(_Base):
     def _collection(self, key, start, count):
         url = '%s/subject_collection/%s/items?start=%d&count=%d' % (API, key, start, count)
         data = _get(url)
+        rows = data.get('subject_collection_items') or []
+        _fill_eps(rows)
         cards = []
-        for item in (data.get('subject_collection_items') or []):
+        for item in rows:
             card = _card(item)
             if card:
                 cards.append(card)
@@ -340,6 +453,7 @@ class Spider(_Base):
         total = len(items)
         size = 18
         chunk = items[(page - 1) * size: page * size]
+        _fill_eps(chunk)
         cards = [c for c in (_card(x) for x in chunk) if c]
         pages = max(1, (total + size - 1) // size)
         return {'list': cards, 'page': page, 'pagecount': pages, 'limit': size, 'total': total}
@@ -362,7 +476,9 @@ class Spider(_Base):
                 d = self._recommend(movie, tags, skip, size)
             except Exception:
                 return {'list': [], 'page': page, 'pagecount': page, 'limit': size, 'total': 0}
-            cards = [c for c in (_card(x) for x in (d.get('items') or [])) if c]
+            rows = d.get('items') or []
+            _fill_eps(rows)
+            cards = [c for c in (_card(x) for x in rows) if c]
             total = int(d.get('total') or 0)
             pages = max(1, (total + size - 1) // size) if total else page + (1 if len(cards) >= size else 0)
             return {'list': cards, 'page': page, 'pagecount': pages, 'limit': size, 'total': total}
@@ -380,6 +496,7 @@ class Spider(_Base):
                     picked.append(x)
             scan += len(got)
         chunk = picked[skip: skip + size]
+        _fill_eps(chunk)
         cards = [c for c in (_card(x) for x in chunk) if c]
         total = len(picked) if len(picked) < skip + size else (scan if scan < 160 else -1)
         pages = (total + size - 1) // size if total and total > 0 else page + (1 if len(cards) >= size else 0)
@@ -450,8 +567,10 @@ class Spider(_Base):
         except Exception:
             return {'list': [], 'page': page, 'pagecount': page, 'limit': 0, 'total': 0}
         box = data.get('subjects') or {}
+        rows = box.get('items') or []
+        _fill_eps(rows)
         cards = []
-        for row in (box.get('items') or []):
+        for row in rows:
             target = row.get('target') if isinstance(row.get('target'), dict) else row
             sid = str(target.get('id') or '')
             title = _clean(target.get('title'))
@@ -464,7 +583,7 @@ class Spider(_Base):
             score = _num((target.get('rating') or {}).get('value'))
             if score:
                 bits.append('%.1f分' % score)
-            _epi = _clean(target.get('episodes_info'))
+            _epi = _clean(target.get('episodes_info')) or _clean(target.get('_ep_fill'))
             if _epi:
                 bits.append(_epi)      # 搜索结果也标上集数
             sub = _clean(target.get('card_subtitle'))
