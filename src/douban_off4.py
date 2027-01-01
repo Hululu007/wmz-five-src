@@ -217,6 +217,70 @@ def _ratio(a, b):
     return len(sa & sb) / float(len(sa | sb) or 1)
 
 
+
+def _plat_lines_fast(src, title, year, budget=11.0):
+    """四平台并行取线，先到先出：budget 内回来的平台立即出线，慢的直接跳过。"""
+    g = getattr(src, '_db_g', None)
+    if not isinstance(g, dict):
+        return None
+    _obj, _score = g.get('_obj'), g.get('_name_score')
+    _names, _seg = g.get('_NAMES'), g.get('_tag_seg')
+    if not (_obj and _score and _names and _seg):
+        return None
+    got = []
+
+    def _one(t):
+        try:
+            o = _obj(t)
+            if not o:
+                return
+            r = o.searchContent(title, True) or {}
+            best, bs = None, 0.0
+            for v in (r.get('list') or [])[:12]:
+                sc = _score(title, v.get('vod_name') or '')
+                if sc > bs:
+                    best, bs = v, sc
+            if not best or bs < 0.45:
+                return
+            d = o.detailContent([best.get('vod_id')]) or {}
+            it = (d.get('list') or [{}])[0]
+            pf = [x.strip() for x in str(it.get('vod_play_from') or '').split('$$$') if x.strip()]
+            pu = str(it.get('vod_play_url') or '').split('$$$')
+            lines = []
+            for i in range(min(len(pf), len(pu))):
+                if not pu[i].strip():
+                    continue
+                segs = [x for x in pu[i].split('#') if x.strip()]
+                if not segs:
+                    continue
+                lines.append(('%s·%s' % (_names.get(t, t), pf[i]),
+                              '#'.join(_seg(x, t) for x in segs)))
+            if lines:
+                got.append((t, lines))
+        except Exception:
+            pass
+
+    ths = []
+    for t in ('tx', 'iq', 'yk', 'mg'):
+        th = __import__('threading').Thread(target=_one, args=(t,))
+        th.daemon = True
+        th.start()
+        ths.append(th)
+    end = __import__('time').time() + budget
+    for th in ths:
+        left = end - __import__('time').time()
+        if left <= 0:
+            break
+        th.join(left)
+    out = []
+    for t in ('tx', 'iq', 'yk', 'mg'):
+        for tt, lines in got:
+            if tt == t:
+                out.extend(lines)
+                break
+    return out
+
+
 def _ep_count(d):
     """详情里取集数：episodes_count 优先，其次 episodes_info / 总集数"""
     try:
@@ -668,6 +732,10 @@ class Spider(_Base):
         if not d:
             return {'list': []}
         title = _clean(d.get('title'))
+        ckd = 'DBDET:%s:%s' % (kind, sid)
+        hitd = _cache.get(ckd)
+        if hitd and __import__('time').time() - hitd[0] < 900:
+            return hitd[1]
         rating = _num((d.get('rating') or {}).get('value'))
         genres = '/'.join([_clean(x) for x in (d.get('genres') or []) if _clean(x)])
         directors = '/'.join([_clean(x.get('name')) for x in (d.get('directors') or [])][:3])
@@ -703,16 +771,29 @@ class Spider(_Base):
             out = []
 
             if hasattr(src, '_plat_lines'):   # 四平台合体：按剧名取腾讯/爱奇艺/优酷/芒果线路
-                def _workp():
-                    try:
-                        got = src._plat_lines(title, year or '') or []
-                    except Exception:
-                        got = []
-                    for nm, seg in got:
-                        nm = _clean(nm)
-                        if nm and seg:
-                            out.append((((tag + '·') if tag else '') + nm, seg))
-                _call_timeout(_workp, 34)
+                ck = 'PLAT:%s|%s' % (title, year or '')
+                hitp = _cache.get(ck)
+                nowp = __import__('time').time()
+                if hitp and nowp - hitp[0] < 1800:
+                    got = hitp[1]
+                else:
+                    got = []
+
+                    def _workp():
+                        try:
+                            full = _plat_lines_fast(src, title, year or '', 10.0)
+                            if full is None:
+                                full = src._plat_lines(title, year or '') or []
+                        except Exception:
+                            full = []
+                        got.extend(full)
+                        if full:      # 空结果不缓存，下次重试
+                            _cache[ck] = (__import__('time').time(), list(full))
+                    _call_timeout(_workp, 14)     # 14 秒内已经到手的先出，其余的留给下次
+                for nm, seg in got:
+                    nm = _clean(nm)
+                    if nm and seg:
+                        out.append((((tag + '·') if tag else '') + nm, seg))
                 return out
 
             def _work():
@@ -774,8 +855,21 @@ class Spider(_Base):
         except Exception:
             pairs = []
         if title:
-            for tag, src in pairs:
-                got = _lines_of(src, tag)
+            def _one_pair(pair):
+                tag, src = pair
+                try:
+                    return tag, _lines_of(src, tag)
+                except Exception:
+                    return tag, []
+
+            got_all = []
+            try:
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=3) as ex:
+                    got_all = list(ex.map(_one_pair, pairs))
+            except Exception:
+                got_all = [_one_pair(x) for x in pairs]
+            for _t, got in got_all:
                 for nm, eu in got:
                     if nm == '__note__':
                         notes.append(eu)
@@ -800,7 +894,7 @@ class Spider(_Base):
             lines.append('（%s；豆瓣这边只出资料，播放走该片源。）' % res_note)
         else:
             lines.append('（本条目为豆瓣官方资料，不含片源；播放请在稀饭聚合、四平台合体等资源站搜同名。）')
-        return {'list': [{
+        _ret = {'list': [{
             'vod_id': '%s:%s' % (kind, sid),
             'vod_name': title or ('豆瓣条目 %s' % sid),
             'vod_pic': _cover(d),
@@ -813,6 +907,8 @@ class Spider(_Base):
             'vod_play_from': play_from,
             'vod_play_url': play_url,
         }]}
+        _cache[ckd] = (__import__('time').time(), _ret)
+        return _ret
 
     def _res_urls(self):
         # ext 里给资源站 py 地址，可单个、可用列表挂多个（第一个为主源，其余线路加前缀区分）
@@ -896,6 +992,10 @@ class Spider(_Base):
         sp = cls()
         try:
             sp.init('')
+        except Exception:
+            pass
+        try:
+            sp._db_g = g          # 留着模块全局，方便直接调它的平台子源
         except Exception:
             pass
         _cache[ck] = (now, sp)
