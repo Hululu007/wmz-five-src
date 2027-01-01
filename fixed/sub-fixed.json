@@ -184,6 +184,15 @@
       "filterable": 0
     },
     {
+      "key": "kanman",
+      "name": "📚看漫画",
+      "type": 3,
+      "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/fixed/kanman_v1.py?v=1",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0
+    },
+    {
       "key": "qds",
       "name": "📖去读书",
       "type": 3,
@@ -200,15 +209,6 @@
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0
-    },
-    {
-      "key": "kanman",
-      "name": "📚看漫画",
-      "type": 3,
-      "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/fixed/kanman_v1.py",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
     }
   ],
   "lives": [
