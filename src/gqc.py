@@ -389,8 +389,9 @@ class Spider(object):
             mark = ('%s·全%d集' % (mark, ep_max)) if mark else ('全%d集' % ep_max)
         elif plays:
             mark = (mark + '·高清') if mark else '高清'
-        froms = '|'.join(p[0] for p in plays)
-        urlstr = '|'.join('&'.join(p[1]) for p in plays)
+        # TVBox 标准：多线路 $$$，集间 #，集名与地址 $
+        froms = '$$$'.join(p[0] for p in plays)
+        urlstr = '$$$'.join('#'.join(p[1]) for p in plays)
         vod = {
             'vod_id': u,
             'vod_name': name,
