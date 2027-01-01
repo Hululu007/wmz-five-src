@@ -43,6 +43,20 @@ CATS = [
     ('zhanzheng', '战争片'),
 ]
 
+# 一级分类（电影的类型维度收进筛选，不再并列）
+MAIN_CATS = [
+    ('dianying', '🎬电影'),
+    ('lianxuju', '📺电视剧'),
+    ('zongyi', '🎭综艺'),
+    ('dongman', '🎨动漫'),
+    ('duanju', '🎬短剧'),
+    ('news', '🆕最新100部'),
+]
+
+MOVIE_CATS = [(k, n) for k, n in CATS if k in ('dongzuo', 'xiju', 'juqing', 'aiqing', 'kehuan', 'kongbu', 'zhanzheng')]
+
+MOVIE_SUBS = [{'n': '全部', 'v': ''}] + [{'n': n.replace('片', ''), 'v': k} for k, n in MOVIE_CATS]
+
 CARD_RE = re.compile(
     r'<a class="fed-list-pics[^"]*"[^>]*?href="(/neirong/(\d+)\.html)"[^>]*?data-(?:background|original)="([^"]+)"', re.S)
 
@@ -52,6 +66,16 @@ class Spider(object):
         self.extend = extend or ''
         self.cache = {}
         self.timeout = 15
+        self.sess = requests.Session()
+        try:
+            self.sess.trust_env = False
+            self.sess.verify = False
+            from requests.adapters import HTTPAdapter
+            ad = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+            self.sess.mount('https://', ad)
+            self.sess.mount('http://', ad)
+        except Exception:
+            pass
 
     def getName(self):
         return '共青春'
@@ -62,7 +86,7 @@ class Spider(object):
     # ---------------- 基础 ----------------
     def _text(self, url, ref=None):
         hd = {'User-Agent': UA, 'Referer': ref or (HOST + '/')}
-        r = requests.get(url, headers=hd, timeout=self.timeout, verify=False)
+        r = self.sess.get(url, headers=hd, timeout=self.timeout)
         t = r.content.decode('utf-8', 'ignore')
         if t.count('\ufffd') > 5:
             try:
@@ -122,10 +146,14 @@ class Spider(object):
 
     # ---------------- 首页 ----------------
     def homeContent(self, filter):
-        classes = [{'type': 'home', 'name': '首页推荐'}]
-        for tid, name in CATS:
+        classes = [{'type': 'home', 'name': '🔥首页推荐'}]
+        for tid, name in MAIN_CATS:
             classes.append({'type': tid, 'name': name})
-        return {'class': classes}
+        filters = {'dianying': [{'key': 'cate', 'name': '类型', 'value': MOVIE_SUBS}]}
+        out = {'class': classes}
+        if filter:
+            out['filters'] = filters
+        return out
 
     def homeVideoContent(self):
         def load():
@@ -143,14 +171,22 @@ class Spider(object):
             return {'list': data if pg == 1 else [], 'page': pg, 'pagecount': 1, 'limit': 60, 'total': len(data)}
         if pg > 1:
             return {'list': [], 'page': pg, 'pagecount': 1, 'limit': 60, 'total': 0}
-        slug = tid if any(tid == k for k, _ in CATS) else 'dianying'
+        url = '%s/fenlei/%s.html' % (HOST, tid if any(tid == k for k, _ in CATS) else 'dianying')
+        if tid == 'dianying' and extend:
+            sub = (extend.get('cate') or '').strip()
+            if sub and any(sub == k for k, _ in MOVIE_CATS):
+                url = '%s/fenlei/%s.html' % (HOST, sub)
+        if tid == 'news':
+            url = HOST + '/label/news.html'
+        elif tid == 'rank':
+            url = HOST + '/label/rank.html'
 
         def load():
             try:
-                return self._parse(self._text('%s/fenlei/%s.html' % (HOST, slug)), 120)
+                return self._parse(self._text(url), 150)
             except Exception:
                 return []
-        data = self._cached('cat_' + slug, load)
+        data = self._cached('cat_' + url, load)
         return {'list': data, 'page': 1, 'pagecount': 1, 'limit': 60, 'total': len(data)}
 
     # ---------------- 搜索（分类索引兜底） ----------------
@@ -236,6 +272,61 @@ class Spider(object):
             result.append((name, urls))
         return result
 
+    # 线路探活 + 精简：只留能播的（最多 4 条），全挂才给 2 条备用
+    def _rank(self, plays, limit=4):
+        if not plays:
+            return plays
+        # 集数最全的先探，保证留下来的线路集数完整
+        sel = sorted(plays, key=lambda x: -len(x[1]))[:5]
+
+        def probe(item):
+            name, urls = item
+            try:
+                p = self.playerContent('', urls[0].split('$', 1)[1], [])
+                u = p.get('url') or ''
+                if not u:
+                    return (item, 0)
+                if '.m3u8' not in u and '.mp4' not in u:
+                    return (item, 2)   # 官方网页线（优酷/爱奇艺等），壳里播不了
+                r = self.sess.get(u, headers={'User-Agent': UA, 'Referer': HOST + '/'},
+                                  timeout=1.8, stream=True)
+                head = r.raw.read(6)
+                r.close()
+                return (item, 1 if r.status_code == 200 and head.startswith(b'#EXTM3') else 0)
+            except Exception:
+                return (item, 0)
+
+        import concurrent.futures as cf
+        ck = 'probe_' + '|'.join(sel[i][1][0] for i in range(len(sel)))
+        hit = self.cache.get(ck)
+        if hit and time.time() - hit[0] < 1500:
+            rs = hit[1]
+        else:
+            try:
+                with cf.ThreadPoolExecutor(5) as ex:
+                    rs = list(ex.map(probe, sel))
+            except Exception:
+                rs = [(p, 1) for p in sel]
+            self.cache[ck] = (time.time(), rs)
+        good = [r[0] for r in rs if r[1] == 1]
+        bad = [r[0] for r in rs if r[1] == 0]   # 2 = 官方网页线，直接丢掉
+        picked = [(x, 1) for x in good[:limit]]
+        if not picked:
+            picked = [(x, 0) for x in bad[:2]]
+        picked = sorted(picked, key=lambda kv: -len(kv[0][1]))
+        out = []
+        used = {}
+        for (name, urls), ok in picked:
+            name = name.replace('·', ' ').strip() or '线路'
+            if name in used:
+                used[name] += 1
+                name = '%s%d' % (name, used[name])
+            else:
+                used[name] = 1
+            tail = ('·%d集' % len(urls)) + ('✔' if ok else '✖')
+            out.append((name + tail, urls))
+        return out
+
     def detailContent(self, ids):
         u = ids[0] if isinstance(ids, list) else ids
         if not u.startswith('http'):
@@ -276,6 +367,15 @@ class Spider(object):
             m = re.search(r'href="(/bofang/\d+-\d+-\d+\.html)"', h)
             if m:
                 plays = [('正片', ['正片$' + HOST + m.group(1)])]
+        ep_max = 0
+        for _, urls in plays:
+            ep_max = max(ep_max, len(urls))
+        plays = self._rank(plays)
+        mark = area or ''
+        if ep_max > 1:
+            mark = ('%s·全%d集' % (mark, ep_max)) if mark else ('全%d集' % ep_max)
+        elif plays:
+            mark = (mark + '·高清') if mark else '高清'
         froms = '|'.join(p[0] for p in plays)
         urlstr = '|'.join('&'.join(p[1]) for p in plays)
         vod = {
@@ -285,7 +385,7 @@ class Spider(object):
             'vod_content': desc,
             'vod_area': area,
             'vod_year': year,
-            'vod_remarks': area,
+            'vod_remarks': mark,
             'vod_play_from': froms,
             'vod_play_url': urlstr,
         }
@@ -311,9 +411,9 @@ class Spider(object):
                 m = re.search(r'__ecPlayUrls\s*=\s*(\[[^\]]*\])', h)
                 if m:
                     cand = re.findall(r'"(https?://[^"]+?\.m3u8[^"]*)"', m.group(1)) or \
-                        re.findall(r'"(https?://[^"]+)"', m.group(1))
+                        re.findall(r'"(https?://[^"]+?\.mp4[^"]*)"', m.group(1))
                 if not cand:
-                    m = re.search(r'data-play="(https?://[^"]+)"', h)
+                    m = re.search(r'data-play="(https?://[^"]+?\.(?:m3u8|mp4)[^"]*)"', h)
                     if m:
                         cand = [m.group(1)]
             except Exception:
