@@ -238,16 +238,6 @@
       "quickSearch": 1,
       "filterable": 0,
       "ext": ""
-    },
-    {
-      "key": "gqc",
-      "name": "🎬共青春",
-      "type": 3,
-      "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/fixed/gqc_v1.py?v=6",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1,
-      "ext": ""
     }
   ],
   "lives": [
