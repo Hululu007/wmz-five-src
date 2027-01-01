@@ -121,6 +121,7 @@ _TAG_WORDS = {
     "4k", "8k", "hdr", "hdr10", "hdr10+", "sdr", "dv", "dolby", "杜比",
     "1080p", "2160p", "720p", "480p", "4k60", "60帧", "120帧", "高帧率",
     "高码", "高码率", "高码版", "高码重制", "臻彩", "原盘", "蓝光", "重制", "修复",
+    "高清", "超清", "极清", "uhd", "hd", "sdr", "hq",
     "内嵌", "内嵌简中", "简繁中字", "简中", "繁中", "中字", "中英", "双语",
     "国语", "粤语", "英语", "韩语", "日语", "无删减", "未删减", "完整版", "删减版",
     "h265", "h264", "hevc", "avc", "mkv", "mp4", "web", "webdl", "web-dl",
@@ -200,19 +201,141 @@ def _select_name(t):
     s = re.sub(r"[【\[]([^】\]]{0,40})[】\]]", _pick, s)
     s = re.sub(r"[（(]\s*(?:19|20)\d{2}\s*[)）]", " ", s)
     s = re.sub(r"(?:更至|更新至|已更至|更到|更最新)[^0-9]{0,3}\d*\s*[集话話期]?", " ", s)
+    s = re.sub(r"更\s*\d{1,4}\s*[集话話期]", " ", s)
     s = re.sub(r"(?i)\b(?:4K|8K|1080P|2160P|HDR|SDR|60帧|臻彩|高码|原盘|蓝光)\b", " ", s)
     s = re.sub(r"(?:内嵌简中|简繁中字|简中|繁中|中字|国语|粤语)", " ", s)
     s = re.sub(r"[|｜/／]\s*(?:国产|动画|动作|剧情|喜剧|悬疑|科幻|爱情|恐怖|纪录|冒险|古装|武侠)(?:\s*[|｜/／]\s*(?:国产|动画|动作|剧情|喜剧|悬疑|科幻|爱情|恐怖|纪录|冒险|古装|武侠))*", " ", s)
     s = re.sub(r"\s{2,}", " ", s).strip(" -·|｜/／:：")
     s = _strip_tags(s)
     s = re.sub(r"\s{2,}", " ", s).strip(" -·|｜/／:：【】[]\u3000「」《》")
-    return s
+    # 「心诉 王阳 孙千」这类：后面几个 token 全是 2-3 字人名时，只留剧名
+    toks = s.split()
+    if len(toks) >= 3 and all(re.fullmatch(r"[\u4e00-\u9fa5]{2,3}", x) for x in toks[1:]):
+        s = toks[0]
+    # 「心诉 王阳/孙千」这类
+    m = re.match(r"^([\u4e00-\u9fa5A-Za-z0-9·：: ]{2,24}?)\s+[\u4e00-\u9fa5]{2,4}\s*/\s*[\u4e00-\u9fa5]{2,4}$", s)
+    if m:
+        s = m.group(1).strip()
+    # 前缀「港剧：」原来在拆【】之前清，包在【】里就漏了，这里再补一次
+    s = re.sub(r"^(?:国剧|美剧|韩剧|日剧|港剧|台剧|泰剧|英剧|国产剧|欧美剧|海外剧|"
+               r"动漫|动画|短剧|纪录片|电影|电视剧|综艺)\s*[:：]\s*", "", s)
+    return s.strip(" -·|｜/／:：")
 
 
 def _is_junk(nm):
     """片名带预告/花絮这类词、又没写集号的，不算正片集数"""
     s = str(nm or '')
     return bool(_JUNK_RE.search(s)) and not _EPNUM_RE.search(s)
+
+# ---------------- 网盘分享没海报，用豆瓣条目补 ----------------
+_DB_API = "https://frodo.douban.com/rexxar/api/v2"
+_DB_KEY = "0ac44ae016490db2204ce0a042db2916"
+_DB_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+          "Chrome/53.0.2785.143 Safari/537.36 MicroMessenger/7.0.9.501 NetType/WIFI "
+          "MiniProgramEnv/Windows WindowsWechat")
+_DB_REF = "https://servicewechat.com/wx2f9b06c1de1ccfca/84/page-frame.html"
+_DB_UA2 = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+           "Chrome/120.0.0.0 Safari/537.36")
+_PIC_CACHE = {}
+_PIC_LOCK = threading.Lock()
+
+
+def _db_pic(title):
+    """按剧名取海报：先走 movie.douban.com 的 subject_suggest（免 key、快），
+    失败再用 rexxar 接口。取到缓存 12 小时，取不到只记 5 分钟。"""
+    t = str(title or "").strip()
+    if not t:
+        return ""
+    now = time.time()
+    with _PIC_LOCK:
+        hit = _PIC_CACHE.get(t)
+    if hit and now - hit[0] < (43200 if hit[1] else 300):
+        return hit[1]
+    pic = ""
+
+    # 主源：subject_suggest
+    try:
+        time.sleep(0.12)          # 轻微节流，别把豆瓣打限流
+        r = requests.get("https://movie.douban.com/j/subject_suggest?q=" + quote(t),
+                         timeout=8, headers={"User-Agent": _DB_UA2,
+                                             "Referer": "https://movie.douban.com/"})
+        if r.status_code == 200:
+            arr = r.json() or []
+            best, best_sc = "", -1.0
+            for it in arr if isinstance(arr, list) else []:
+                img = str(it.get("img") or "").replace("\\/", "/")
+                if not img:
+                    continue
+                nm = str(it.get("title") or "")
+                sc = 2.0 if nm == t else (1.5 if (t in nm or nm in t) else 0.0)
+                sc -= abs(len(nm) - len(t)) * 0.02
+                if sc > best_sc:
+                    best, best_sc = img, sc
+            pic = best
+    except Exception:
+        pic = ""
+
+    # 备源：rexxar
+    if not pic:
+        for _try in range(2):
+            try:
+                url = "%s/search/weixin?q=%s&start=0&count=6&apikey=%s" % (
+                    _DB_API, quote(t), _DB_KEY)
+                r = requests.get(url, timeout=8, headers={
+                    "User-Agent": _DB_UA, "Referer": _DB_REF,
+                    "Accept": "application/json, text/plain, */*"})
+                j = r.json() if r.status_code == 200 else {}
+                for it in (j.get("items") or []):
+                    if it.get("layout") != "subject":
+                        continue
+                    tg = it.get("target") or {}
+                    cov = tg.get("cover")
+                    if isinstance(cov, dict):
+                        pic = cov.get("url") or ""
+                    if not pic:
+                        pic = tg.get("cover_url") or ""
+                    if not pic:
+                        p = tg.get("pic")
+                        if isinstance(p, dict):
+                            pic = p.get("large") or p.get("normal") or ""
+                    if pic:
+                        break
+            except Exception:
+                pic = ""
+            if pic:
+                break
+            time.sleep(0.3)
+
+    with _PIC_LOCK:
+        _PIC_CACHE[t] = (now, pic)
+    return pic
+
+
+def _fill_pics(vods, workers=3):
+    """给缺海报的搜索结果补豆瓣封面：同剧名只查一次，避免同名重复请求被限流"""
+    groups = {}
+    for v in vods:
+        if str(v.get("vod_pic") or "").strip():
+            continue
+        nm = _select_name(v.get("vod_name") or "") or (v.get("vod_name") or "")
+        if not nm:
+            continue
+        groups.setdefault(nm, []).append(v)
+    if not groups:
+        return
+
+    def _one(nm):
+        p = _db_pic(nm)
+        if p:
+            for v in groups.get(nm, []):
+                v["vod_pic"] = p
+
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            list(ex.map(_one, list(groups)[:12]))
+    except Exception:
+        return
+
 
 def make_session(ua=MOBILE_UA):
     s = requests.Session()
@@ -1523,6 +1646,8 @@ class Spider(Spider):
                 _sel = _select_name(_nm)
                 if _sel:
                     self._name_cache[_raw + "#short"] = _sel
+                    v["vod_name"] = _sel      # 列表也显示干净剧名，不再是一长串标签
+        _fill_pics(vods)                       # 网盘分享没有海报，用豆瓣条目补上
         return {"list": vods}
 
     _qp_cache = {}

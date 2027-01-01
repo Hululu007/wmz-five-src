@@ -248,13 +248,9 @@ class Spider(_Base):
         # 分类筛选：年份 + 播出平台
         year_vals = ([{'n': '全部', 'v': ''}] + [{'n': y + '年', 'v': y} for y in YEARS]
                      + [{'n': '2010年代', 'v': '2010s'}, {'n': '2009及更早', 'v': 'old'}])
-        plat_vals = [{'n': '全部', 'v': ''}] + [{'n': n, 'v': n} for n in PLAT_NAMES]
         filts = {}
         for cid, _, _, _ in CATS:
-            filts[cid] = [
-                {'key': 'year', 'name': '年份', 'value': year_vals},
-                {'key': 'plat', 'name': '平台', 'value': plat_vals},
-            ]
+            filts[cid] = [{'key': 'year', 'name': '年份', 'value': year_vals}]
         out['filters'] = filts
         # 只读 homeContent 的壳也要有首页内容：抓两页热门拼一份
         cards = []

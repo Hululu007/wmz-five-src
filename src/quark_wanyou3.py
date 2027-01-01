@@ -56,13 +56,10 @@ PAN_RES = [
 SITE = {'id': '玩偶',
         'name': '玩偶',
         'type': 'wogg',
-        'site': ['https://woggpan.888484.xyz',
-                 'https://www.wogg.live',
-                 'http://edgeong.wogg.333232.xyz',
-                 'https://www.wogg.net',
-                 'https://wogg.xxooo.cf',
-                 'https://woggpan.xxooo.cf',
-                 'http://woggpan.888484.xyz']}
+        # 只保留实测可用的 https 主域名（2026-12-27 实测）：
+        #   https 主域名 200/655KB 可用；其余 5 个备用域名 DNS 已死或 567；
+        #   http 变体被 Cloudflare 403（CF 只认 https），不能当 base。
+        'site': ['https://woggpan.888484.xyz']}
 
 
 _JUNK_RE = re.compile(r'预告|花絮|特辑|片花|彩蛋|幕后|制作特辑|专访|先导|番外|探班|发布会|杀青|开机|定档|预告片|混剪|解说', re.I)
@@ -159,7 +156,9 @@ def _ensure_url(site):
                     r.close()
                 except Exception:
                     pass
-                if r.status_code < 500:
+                # 403/567 是 Cloudflare 盾，不能当 base 用（以前 <500 就算活，
+                # 会把 http 变体选成主域名，整站请求全 403，表现就是“打不开”）
+                if 200 <= r.status_code < 400:
                     site["url"] = u
                     site["_url_ok"] = True
                     return
@@ -167,7 +166,7 @@ def _ensure_url(site):
                 continue
     site["_url_ok"] = True
     site["url"] = site.get("url") or (urls[0] if urls else "")
-    site["_dead_until"] = time.time() + 60
+    site["_dead_until"] = time.time() + 30
 def http_get(session, url, timeout=8, headers=None, binary=False):
     r = session.get(url, timeout=timeout, headers=headers or {})
     r.encoding = 'utf-8'
