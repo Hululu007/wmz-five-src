@@ -238,16 +238,6 @@
       "quickSearch": 1,
       "filterable": 0,
       "ext": ""
-    },
-    {
-      "key": "cctv",
-      "name": "📺央视网",
-      "type": 3,
-      "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/fixed/cctv_v1.py",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0,
-      "ext": ""
     }
   ],
   "lives": [
