@@ -273,11 +273,11 @@ class Spider(object):
         return result
 
     # 线路探活 + 精简：只留能播的（最多 4 条），全挂才给 2 条备用
-    def _rank(self, plays, limit=4):
+    # 线路：全部保留（官方线优先排前），只做实测标注，不删任何一条
+    def _rank(self, plays, limit=9):
         if not plays:
             return plays
-        # 集数最全的先探，保证留下来的线路集数完整
-        sel = sorted(plays, key=lambda x: -len(x[1]))[:5]
+        sel = plays[:limit]
 
         def probe(item):
             name, urls = item
@@ -285,46 +285,46 @@ class Spider(object):
                 p = self.playerContent('', urls[0].split('$', 1)[1], [])
                 u = p.get('url') or ''
                 if not u:
-                    return (item, 0)
+                    return 0
                 if '.m3u8' not in u and '.mp4' not in u:
-                    return (item, 2)   # 官方网页线（优酷/爱奇艺等），壳里播不了
+                    return 2   # 官方网页线（优酷/爱奇艺等），壳里靠解析
                 r = self.sess.get(u, headers={'User-Agent': UA, 'Referer': HOST + '/'},
                                   timeout=1.8, stream=True)
                 head = r.raw.read(6)
                 r.close()
-                return (item, 1 if r.status_code == 200 and head.startswith(b'#EXTM3') else 0)
+                return 1 if (r.status_code == 200 and head.startswith(b'#EXTM3')) else 0
             except Exception:
-                return (item, 0)
+                return 0
 
         import concurrent.futures as cf
         ck = 'probe_' + '|'.join(sel[i][1][0] for i in range(len(sel)))
         hit = self.cache.get(ck)
         if hit and time.time() - hit[0] < 1500:
-            rs = hit[1]
+            codes = hit[1]
         else:
             try:
-                with cf.ThreadPoolExecutor(5) as ex:
-                    rs = list(ex.map(probe, sel))
+                with cf.ThreadPoolExecutor(9) as ex:
+                    codes = list(ex.map(probe, sel))
             except Exception:
-                rs = [(p, 1) for p in sel]
-            self.cache[ck] = (time.time(), rs)
-        good = [r[0] for r in rs if r[1] == 1]
-        bad = [r[0] for r in rs if r[1] == 0]   # 2 = 官方网页线，直接丢掉
-        picked = [(x, 1) for x in good[:limit]]
-        if not picked:
-            picked = [(x, 0) for x in bad[:2]]
-        picked = sorted(picked, key=lambda kv: -len(kv[0][1]))
+                codes = [1] * len(sel)
+            self.cache[ck] = (time.time(), codes)
+
+        SYM = {1: '✔', 0: '✖', 2: '官方'}
+        rows = []
+        for i, (name, urls) in enumerate(sel):
+            nm = (name or '线路').replace('·', ' ').strip()
+            official = 0 if re.search(r'(弹|腾视|优视|B站|芒果|优酷|爱奇艺|企鹅)', nm) else 1
+            rows.append((official, -len(urls), nm, urls, SYM.get(codes[i], '')))
+        rows.sort(key=lambda r: (r[0], r[1]))
         out = []
         used = {}
-        for (name, urls), ok in picked:
-            name = name.replace('·', ' ').strip() or '线路'
-            if name in used:
-                used[name] += 1
-                name = '%s%d' % (name, used[name])
+        for _, _, nm, urls, sym in rows:
+            if nm in used:
+                used[nm] += 1
+                nm = '%s%d' % (nm, used[nm])
             else:
-                used[name] = 1
-            tail = ('·%d集' % len(urls)) + ('✔' if ok else '✖')
-            out.append((name + tail, urls))
+                used[nm] = 1
+            out.append(('%s·%d集%s' % (nm, len(urls), sym), urls))
         return out
 
     def detailContent(self, ids):
@@ -405,24 +405,26 @@ class Spider(object):
     def playerContent(self, flag, id, vipFlags):
         url = ''
         cand = []
+        raw = []
         if str(id).startswith('http'):
             try:
                 h = self._text(id, HOST + '/')
                 m = re.search(r'__ecPlayUrls\s*=\s*(\[[^\]]*\])', h)
                 if m:
-                    cand = re.findall(r'"(https?://[^"]+?\.m3u8[^"]*)"', m.group(1)) or \
-                        re.findall(r'"(https?://[^"]+?\.mp4[^"]*)"', m.group(1))
+                    raw = re.findall(r'"(https?://[^"]+)"', m.group(1))
+                    cand = [x for x in raw if '.m3u8' in x or '.mp4' in x]
                 if not cand:
-                    m = re.search(r'data-play="(https?://[^"]+?\.(?:m3u8|mp4)[^"]*)"', h)
-                    if m:
-                        cand = [m.group(1)]
+                    m2 = re.search(r'data-play="(https?://[^"]+?\.(?:m3u8|mp4)[^"]*)"', h)
+                    if m2:
+                        cand = [m2.group(1)]
             except Exception:
                 cand = []
+        header = {'User-Agent': UA, 'Referer': HOST + '/'}
         cand = ['https:' + c if c.startswith('//') else c for c in cand if c]
-        url = cand[0] if cand else ''
-        return {
-            'parse': 0,
-            'playUrl': '',
-            'url': url,
-            'header': {'User-Agent': UA, 'Referer': HOST + '/'},
-        }
+        if cand:
+            return {'parse': 0, 'playUrl': '', 'url': cand[0], 'header': header}
+        # 官方平台线（腾讯/爱奇艺/优酷/B站/芒果）：站点只给官网页，交给壳用解析
+        raw = ['https:' + c if c.startswith('//') else c for c in raw if c]
+        if raw:
+            return {'parse': 1, 'playUrl': '', 'url': raw[0], 'header': header}
+        return {'parse': 0, 'playUrl': '', 'url': '', 'header': header}
