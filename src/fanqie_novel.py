@@ -104,6 +104,16 @@ class Spider(BaseSpider):
         out = re.sub(r'\n{3,}', '\n\n', out)
         return out.strip()
 
+    def _pic(self, bid):
+        """封面：bqdo 站图书封面，路径规则 /bookimg/{id//1000}/{id}.jpg"""
+        try:
+            n = int(bid)
+        except Exception:
+            return ""
+        if n <= 0:
+            return ""
+        return "https://www.bqdo.cc/bookimg/%d/%d.jpg" % (n // 1000, n)
+
     def _item(self, b):
         bid = b.get('id')
         name = b.get('title') or ''
@@ -116,7 +126,7 @@ class Spider(BaseSpider):
         return {
             "vod_id": str(bid),
             "vod_name": name,
-            "vod_pic": "",
+            "vod_pic": self._pic(bid),
             "vod_remarks": rem,
         }
 
@@ -165,6 +175,7 @@ class Spider(BaseSpider):
         if not name and chapters:
             name = chapters[0]
         vod["vod_name"] = name or ("书籍" + bid)
+        vod["vod_pic"] = self._pic(bid)
         vod["vod_actor"] = info.get('author') or ''
         vod["type_name"] = info.get('sortname') or ''
         vod["vod_content"] = self._clean_intro(info.get('intro')) or "暂无简介"
