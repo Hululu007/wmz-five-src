@@ -31,9 +31,10 @@ class Spider(BaseSpider):
         return "番茄小说"
 
     def init(self, extend=""):
-        self.host = "https://apibi.cc"
-        self.api = self.host + "/api/"
+        # 同一套书库的多入口域名，主域名异常时自动轮换
+        self.hosts = ["https://apibi.cc", "https://m.bqg727.cc", "https://www.bqg825.cc"]
         self.cache = {}
+        self._last_err = ""
         self.headers = {
             "User-Agent": "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 "
                           "(KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
@@ -58,19 +59,33 @@ class Spider(BaseSpider):
         ct = AES.new(key, AES.MODE_CBC, iv).encrypt(pad(data, 16))
         return urllib.parse.quote(base64.b64encode(ct).decode(), safe='')
 
-    def _get(self, path, obj=None, params=None, timeout=10):
-        url = self.api + path
+    def _get(self, path, obj=None, params=None, timeout=12, tries=1, need=None):
+        tail = ""
         if obj is not None:
-            url += "?token=" + self._token(obj)
+            tail = "?token=" + self._token(obj)
         elif params:
-            url += "?" + urllib.parse.urlencode(params)
-        try:
-            r = requests.get(url, headers=self.headers, timeout=timeout, verify=False)
-            if r.status_code != 200 or not r.text.strip():
-                return None
-            return r.json()
-        except Exception:
-            return None
+            tail = "?" + urllib.parse.urlencode(params)
+        self._last_err = ""
+        for host in self.hosts:
+            for _ in range(tries):
+                try:
+                    r = requests.get(host + "/api/" + path + tail, headers=self.headers,
+                                     timeout=timeout, verify=False)
+                    if r.status_code == 200 and r.content:
+                        try:
+                            jj = json.loads(r.content.decode('utf-8', 'ignore'))
+                            if need and not (jj.get(need) or '').strip():
+                                self._last_err = "empty-%s" % need
+                                continue
+                            return jj
+                        except Exception:
+                            self._last_err = "json-parse"
+                    else:
+                        self._last_err = "http-%d" % r.status_code
+                except Exception as e:
+                    self._last_err = type(e).__name__
+                time.sleep(0.2)
+        return None
 
     # ================= 工具 =================
     @staticmethod
@@ -206,12 +221,21 @@ class Spider(BaseSpider):
             bid = int(parts[0]) if str(parts[0]).isdigit() else parts[0]
             cid = int(parts[1])
             title = parts[2] if len(parts) > 2 else ""
-            j = self._get("chapter", {"id": bid, "chapterid": cid}, timeout=15) or {}
-            txt = self._clean_text(j.get('txt') or '')
+            key = "CH:%s:%s" % (bid, cid)
+            payload = self.cache.get(key)
+            if not payload:
+                j = self._get("chapter", {"id": bid, "chapterid": cid}, timeout=20, tries=1, need="txt") or {}
+                txt = self._clean_text(j.get('txt') or j.get('content') or '')
+                if txt:
+                    tn = str(j.get('chaptername') or '').strip() or str(title or '').strip() or ("第%d章" % cid)
+                    payload = {'title': tn, 'content': txt}
+                    self.cache[key] = payload
+            if payload:
+                return {"parse": 0, "playUrl": "",
+                        "url": "novel://" + json.dumps(payload, ensure_ascii=False), "header": ""}
             if not title:
-                title = j.get('chaptername') or ("第%d章" % cid)
-            if not txt:
-                txt = "本章正文获取失败，请返回目录重新进入。"
+                title = "第%d章" % cid
+            txt = "正文接口返回空（%s），请退出去重进目录再试。" % (self._last_err or "无响应")
             payload = {'title': title, 'content': txt}
             return {"parse": 0, "playUrl": "", "url": "novel://" + json.dumps(payload, ensure_ascii=False),
                     "header": ""}
