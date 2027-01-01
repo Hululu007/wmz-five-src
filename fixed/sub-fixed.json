@@ -196,7 +196,7 @@
       "key": "uukan",
       "name": "📖UU看书",
       "type": 3,
-      "api": "https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@main/fixed/uukan_v1.py",
+      "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/fixed/uukan_v1.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0
