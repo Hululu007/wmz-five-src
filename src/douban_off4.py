@@ -31,7 +31,7 @@ API = 'https://m.douban.com/rexxar/api/v2'
 # 内置片源（ext 没配也生效）：第一个是主源不加前缀，后面加「源名·」前缀
 _RAW = 'https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/'
 DEFAULT_RES = [
-    _RAW + 'four_in_one.py?v=1482&k=tqP',
+    _RAW + 'four_in_one5.py?v=1490',          # xmb79 的四平台合体：腾讯/爱奇艺/优酷/芒果线路
     _RAW + 'mino_tv.py?v=3',
 ]
 
@@ -701,6 +701,19 @@ class Spider(_Base):
 
         def _lines_of(src, tag):
             out = []
+
+            if hasattr(src, '_plat_lines'):   # 四平台合体：按剧名取腾讯/爱奇艺/优酷/芒果线路
+                def _workp():
+                    try:
+                        got = src._plat_lines(title, year or '') or []
+                    except Exception:
+                        got = []
+                    for nm, seg in got:
+                        nm = _clean(nm)
+                        if nm and seg:
+                            out.append((((tag + '·') if tag else '') + nm, seg))
+                _call_timeout(_workp, 34)
+                return out
 
             def _work():
                 cands = []
