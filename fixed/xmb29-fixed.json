@@ -191,15 +191,6 @@
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0
-    },
-    {
-      "key": "fqxs",
-      "name": "🍅番茄小说",
-      "type": 3,
-      "api": "https://cdn.jsdelivr.net/gh/gaijinxiang/wmz-five-src@main/fixed/fanqie_novel_v3.py",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
     }
   ],
   "lives": [
