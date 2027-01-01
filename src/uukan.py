@@ -260,8 +260,19 @@ class Spider(BaseSpider):
     # ================= 搜索 =================
     def searchContent(self, key, quick, pg="1"):
         import urllib.parse
-        h = self._html("/search/%s.html" % urllib.parse.quote(str(key)))
-        return {'list': self._parse_list(h), 'page': 1}
+        try:
+            pg = int(pg or 1)
+        except Exception:
+            pg = 1
+        q = urllib.parse.quote(str(key))
+        if pg <= 1:
+            path = "/search/%s.html" % q
+        else:
+            path = "/search/%s/%d.html" % (q, pg)
+        h = self._html(path)
+        lst = self._parse_list(h)
+        nxt = ("/search/%s/%d.html" % (q, pg + 1)) in h
+        return {'list': lst, 'page': pg, 'pagecount': pg + 1 if nxt else pg}
 
     # ================= 正文 =================
     def _clean_body(self, raw):
