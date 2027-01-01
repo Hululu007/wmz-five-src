@@ -782,6 +782,15 @@ class Spider(_Base):
                     else:
                         merged.append((nm, eu))
         if merged:
+            # 每个平台只留第一条（优先带【推荐】的），线路面板不堆一堆
+            first_of = {}
+            for nm, eu in merged:
+                plat = nm.split('·')[0]
+                hitp = first_of.get(plat)
+                if hitp is None or ('推荐' in nm and '推荐' not in hitp[0]):
+                    if hitp is None or '推荐' in nm:
+                        first_of[plat] = (nm, eu)
+            merged = list(first_of.values())
             merged.sort(key=lambda x: 0 if '推荐' in x[0] else 1)
             play_from = '$$$'.join([x[0] for x in merged])
             play_url = '$$$'.join([x[1] for x in merged])
