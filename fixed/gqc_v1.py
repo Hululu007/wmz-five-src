@@ -8,6 +8,7 @@
 #   搜索：站内 ajax 接口被 WAF 拦（403），改为抓各分类页建本地索引做标题匹配
 import sys
 import re
+import json
 import time
 
 import requests
@@ -45,12 +46,12 @@ CATS = [
 
 # 一级分类（电影的类型维度收进筛选，不再并列）
 MAIN_CATS = [
-    ('dianying', '🎬电影'),
-    ('lianxuju', '📺电视剧'),
-    ('zongyi', '🎭综艺'),
-    ('dongman', '🎨动漫'),
-    ('duanju', '🎬短剧'),
-    ('news', '🆕最新100部'),
+    ('dianying', '电影'),
+    ('lianxuju', '电视剧'),
+    ('zongyi', '综艺'),
+    ('dongman', '动漫'),
+    ('duanju', '短剧'),
+    ('news', '最新100部'),
 ]
 
 MOVIE_CATS = [(k, n) for k, n in CATS if k in ('dongzuo', 'xiju', 'juqing', 'aiqing', 'kehuan', 'kongbu', 'zhanzheng')]
@@ -146,7 +147,7 @@ class Spider(object):
 
     # ---------------- 首页 ----------------
     def homeContent(self, filter):
-        classes = [{'type': 'home', 'name': '🔥首页推荐'}]
+        classes = [{'type': 'home', 'name': '首页推荐'}]
         for tid, name in MAIN_CATS:
             classes.append({'type': tid, 'name': name})
         filters = {'dianying': [{'key': 'cate', 'name': '类型', 'value': MOVIE_SUBS}]}
@@ -166,12 +167,21 @@ class Spider(object):
     # ---------------- 分类 ----------------
     def categoryContent(self, tid, pg, filter, extend):
         pg = int(pg or 1)
+        if isinstance(extend, str):
+            try:
+                extend = json.loads(extend) if extend.strip() else {}
+            except Exception:
+                extend = {}
+        if not isinstance(extend, dict):
+            extend = {}
+        tid = str(tid or '').strip()
         if tid == 'home':
             data = self.homeVideoContent().get('list', [])
             return {'list': data if pg == 1 else [], 'page': pg, 'pagecount': 1, 'limit': 60, 'total': len(data)}
         if pg > 1:
             return {'list': [], 'page': pg, 'pagecount': 1, 'limit': 60, 'total': 0}
-        url = '%s/fenlei/%s.html' % (HOST, tid if any(tid == k for k, _ in CATS) else 'dianying')
+        known = dict(CATS).keys()
+        url = '%s/fenlei/%s.html' % (HOST, tid if tid in known else 'dianying')
         if tid == 'dianying' and extend:
             sub = (extend.get('cate') or '').strip()
             if sub and any(sub == k for k, _ in MOVIE_CATS):
