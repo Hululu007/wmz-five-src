@@ -26,6 +26,9 @@ except Exception:
             pass
 
 HOST = 'https://www.ncat31.com'
+# 站内 /vod1/ 图片真实挂在这两个资源域（主站路径会 403）
+RES = 'https://vres.crw279.com'
+RES_ALT = 'https://103.39.111.180:51050'
 UA = 'Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'
 
 CATS = [
@@ -43,6 +46,19 @@ def _txt(s):
     s = re.sub(r'<[^>]+>', '', str(s or ''))
     s = _html.unescape(s)
     return re.sub(r'\s+', ' ', s).strip()
+
+
+def _pic_url(u):
+    u = str(u or '').strip()
+    if not u:
+        return ''
+    if u.startswith('//'):
+        return 'https:' + u
+    if u.startswith('http'):
+        return u
+    if u.startswith('/'):
+        return RES + u
+    return RES + '/' + u
 
 
 def _clean_name(s):
@@ -132,13 +148,12 @@ class Spider(object):
                 if 'logo_placeholder' in u or 'logo_horizontal' in u or 'images/p/' in u:
                     continue
                 if '/vod' in u or 'cover' in u:
-                    pic = u if u.startswith('http') else urljoin(HOST, u)
+                    pic = _pic_url(u)
                     break
             if not pic:
                 pm = re.search(r'data-original="([^"]+)"', body)
                 if pm and 'logo_placeholder' not in pm.group(1):
-                    u = pm.group(1)
-                    pic = u if u.startswith('http') else urljoin(HOST, u)
+                    pic = _pic_url(pm.group(1))
             name = ''
             # 分类卡片：多个 .v-item-title，隐藏的是广告，取可见的那个
             for tm in re.finditer(r'<div class="v-item-title"([^>]*)>(.*?)</div>', body, re.S):
@@ -266,9 +281,7 @@ class Spider(object):
         pic = ''
         pm = re.search(r'class="detail-pic".*?data-original="([^"]+)"', txt, re.S)
         if pm:
-            pic = pm.group(1)
-            if not pic.startswith('http'):
-                pic = urljoin(HOST, pic)
+            pic = _pic_url(pm.group(1))
         tags = [_txt(x) for x in re.findall(r'class="detail-tags-item"[^>]*>(.*?)</a>', txt, re.S)]
         tags = [x for x in tags if x]
         AREAS = ('中国大陆', '大陆', '香港', '台湾', '美国', '英国', '日本', '韩国', '泰国',
