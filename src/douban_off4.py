@@ -37,6 +37,7 @@ DEFAULT_RES = [
 
 # 分类：type_id -> (集合 key, 是否电影)
 CATS = [
+    ('tv_airing', '正在更新·最新集', 'airing', 0),
     ('mv_year', '电影·按年份/平台', 'recommend', 1),
     ('tv_year', '剧集·按年份/平台', 'recommend', 0),
     ('mv_hot', '实时热门电影', 'movie_real_time_hotest', 1),
@@ -49,6 +50,24 @@ CATS = [
     ('tv_show', '热门综艺', 'tv_variety_show', 0),
 ]
 CAT_MAP = {c[0]: c for c in CATS}
+
+
+UPD_KEYS = ('tv_hot', 'tv_domestic', 'tv_animation')
+
+
+def _is_upd(it):
+    return '更新' in str(it.get('episodes_info') or '')
+
+
+def _ep_num(it):
+    m = re.search(r'(\d+)', str(it.get('episodes_info') or ''))
+    return int(m.group(1)) if m else 0
+
+
+def _upd_first(items):
+    """更新中的条目排前面（稳定排序，同组内保持豆瓣原序）。"""
+    return sorted(items, key=lambda x: 0 if _is_upd(x) else 1)
+
 
 _cache = {}
 
@@ -396,8 +415,9 @@ class Spider(_Base):
         # 只读 homeContent 的壳也要有首页内容：抓两页热门拼一份
         cards = []
         try:
+            cards.extend(self._collection('tv_hot', 0, 20, upd_first=True))
+            cards.extend(self._collection('tv_domestic', 0, 20, upd_first=True)[:10])
             cards.extend(self._collection('movie_real_time_hotest', 0, 10))
-            cards.extend(self._collection('tv_hot', 0, 10))
         except Exception:
             cards = []
         if cards:
@@ -406,17 +426,20 @@ class Spider(_Base):
 
     def homeVideoContent(self):
         try:
-            cards = self._collection('movie_real_time_hotest', 0, 12)
-            cards += self._collection('tv_hot', 0, 12)
+            cards = self._collection('tv_hot', 0, 20, upd_first=True)
+            cards += self._collection('tv_domestic', 0, 20, upd_first=True)[:10]
+            cards += self._collection('movie_real_time_hotest', 0, 12)
         except Exception:
             cards = []
         return {'list': cards}
 
-    def _collection(self, key, start, count):
+    def _collection(self, key, start, count, upd_first=False):
         url = '%s/subject_collection/%s/items?start=%d&count=%d' % (API, key, start, count)
         data = _get(url)
         rows = data.get('subject_collection_items') or []
         _fill_eps(rows)
+        if upd_first:
+            rows = _upd_first(rows)
         cards = []
         for item in rows:
             card = _card(item)
@@ -440,6 +463,17 @@ class Spider(_Base):
         ext = extend if isinstance(extend, dict) else {}
         year = str(ext.get('year') or '').strip()
         plat = str(ext.get('plat') or '').strip()
+        if cat[2] == 'airing':
+            items = self._airing_items()
+            if plat:
+                items = [x for x in items if plat in _plats_of(x)]
+            total = len(items)
+            size = 20
+            chunk = items[(page - 1) * size: page * size]
+            cards = [c for c in (_card(x) for x in chunk) if c]
+            pages = max(1, (total + size - 1) // size)
+            return {'list': cards, 'page': page, 'pagecount': pages,
+                    'limit': size, 'total': total}
         if cat[2] == 'recommend':
             return self._by_year(page, bool(cat[3]), year, plat)
         items = self._items_all(cat[2])
@@ -457,6 +491,25 @@ class Spider(_Base):
         cards = [c for c in (_card(x) for x in chunk) if c]
         pages = max(1, (total + size - 1) // size)
         return {'list': cards, 'page': page, 'pagecount': pages, 'limit': size, 'total': total}
+
+    def _airing_items(self):
+        # 正在更新：热门剧集+国产剧+动漫三个集合合成，只留「更新至N集」，集数多的排前
+        ck = 'AIRTNG'
+        now = __import__('time').time()
+        hit = _cache.get(ck)
+        if hit and now - hit[0] < 900:
+            return hit[1]
+        out, seen = [], set()
+        for k in UPD_KEYS:
+            for it in self._items_all(k):
+                sid = str(it.get('id') or '')
+                if not sid or sid in seen or not _is_upd(it):
+                    continue
+                seen.add(sid)
+                out.append(it)
+        out.sort(key=lambda x: (-_ep_num(x), str(x.get('title') or '')))
+        _cache[ck] = (now, out)
+        return out
 
     def _by_year(self, page, movie, year, plat):
         # 分类「按年份」：豆瓣推荐接口按 tags 拉该年份条目，可再按平台过滤
