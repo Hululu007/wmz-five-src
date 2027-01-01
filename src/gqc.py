@@ -147,9 +147,12 @@ class Spider(object):
 
     # ---------------- 首页 ----------------
     def homeContent(self, filter):
-        classes = [{'type': 'home', 'name': '首页推荐'}]
+        def cls(tid, name):
+            # Koreplay 这类壳只认 type_id/type_name；TVBox 认 type/name，两套都给
+            return {'type_id': tid, 'type_name': name, 'type': tid, 'name': name}
+        classes = [cls('home', '首页推荐')]
         for tid, name in MAIN_CATS:
-            classes.append({'type': tid, 'name': name})
+            classes.append(cls(tid, name))
         filters = {'dianying': [{'key': 'cate', 'name': '类型', 'value': MOVIE_SUBS}]}
         out = {'class': classes}
         if filter:
