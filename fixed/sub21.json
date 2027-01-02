@@ -2,7 +2,7 @@
   "spider": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/xmb.py",
   "wallpaper": "https://t.alcy.cc/fj",
   "logo": "https://img.meituan.net/poiugc/018d4112d5aaf3d0982bb6bbc2bf71b2292451.gif",
-  "warningText": "23站：库库光影+剧透社夸克免登录",
+  "warningText": "22站：剧透社夸克免登录",
   "sites": [
     {
       "key": "db",
@@ -226,15 +226,6 @@
       "name": "🎭剧透社·夸克",
       "type": 3,
       "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/jts.py?v=jt5",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
-    {
-      "key": "kkgy",
-      "name": "🎬库库光影·夸克",
-      "type": 3,
-      "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/kkgy.py?v=kk5",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0
