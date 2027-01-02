@@ -963,20 +963,62 @@ def _kk_sess():
     return s
 
 
+def _kk_ctx(mode='default'):
+    ctx = _kk_ssl.SSLContext(_kk_ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = _kk_ssl.CERT_NONE
+    try:
+        if mode == 'tls12':
+            ctx.minimum_version = _kk_ssl.TLSVersion.TLSv1_2
+            ctx.maximum_version = _kk_ssl.TLSVersion.TLSv1_2
+    except Exception:
+        pass
+    try:
+        ctx.set_ciphers('ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:'
+                        'ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:'
+                        'ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384')
+    except Exception:
+        pass
+    try:
+        ctx.set_alpn_protocols(['http/1.1'])
+    except Exception:
+        pass
+    return ctx
+
+
 def _kk_headers(host):
-    h = ('GET %s HTTP/1.0\r\n'
+    # 注意：该站 envoy 对 HTTP/1.0 直接断连（0 字节），必须 1.1
+    h = ('GET %s HTTP/1.1\r\n'
          'Host: %s\r\n'
          'User-Agent: %s\r\n'
-         'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\n'
+         'Accept: text/html,application/xhtml+xml,*/*;q=0.8\r\n'
          'Accept-Language: zh-CN,zh;q=0.9\r\n'
          'Accept-Encoding: identity\r\n'
-         'Referer: %s/\r\n'
-         'Cache-Control: no-cache\r\n'
          'Connection: close\r\n')
     return h
 
 
-def _kk_socket_get(url, timeout=12, ua=None):
+def _kk_dechunk(b):
+    out = []
+    i = 0
+    n = len(b)
+    while i < n:
+        j = b.find(b'\r\n', i)
+        if j < 0:
+            break
+        try:
+            sz = int(b[i:j].split(b';')[0].strip() or b'0', 16)
+        except Exception:
+            break
+        if sz == 0:
+            break
+        seg = b[j + 2:j + 2 + sz]
+        out.append(seg)
+        i = j + 2 + sz + 2
+    return b''.join(out)
+
+
+def _kk_socket_get(url, timeout=12, ua=None, mode='default', min_len=200):
     """纯 socket 手写 HTTP/1.0，不依赖 requests / http.client，壳里最不容易被劫持"""
     u = _lsp_urlsplit(url)
     host = u.hostname or ''
@@ -985,11 +1027,11 @@ def _kk_socket_get(url, timeout=12, ua=None):
     path = (u.path or '/') + (('?' + u.query) if u.query else '')
     addrs = []
     try:
-        for r in socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM):
+        for r in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM):
             if r[4] not in addrs:
                 addrs.append(r[4])
     except Exception:
-        _KK_ERR['sk'] = 'dns:' + str(_KK_ERR.get('sk') or 'gamma')[:6]
+        _KK_ERR['sk'] = 'DNS失败'
     for ip in _KK_IPS:
         a = (ip, port)
         if a not in addrs:
@@ -1000,8 +1042,8 @@ def _kk_socket_get(url, timeout=12, ua=None):
         try:
             sk = socket.create_connection(ad, timeout)
             if sec:
-                sk = _kk_ssl._create_unverified_context().wrap_socket(sk, server_hostname=host)
-            req = (_kk_headers(host) % (path, host, (ua or KK_UA), KK_HOST)
+                sk = _kk_ctx(mode).wrap_socket(sk, server_hostname=host)
+            req = (_kk_headers(host) % (path, host, (ua or KK_UA))
                    + (('Cookie: ' + '; '.join('%s=%s' % (k, v) for k, v in _KK_JAR.items()) + '\r\n') if _KK_JAR else '')
                    + '\r\n')
             sk.sendall(req.encode('utf-8'))
@@ -1027,6 +1069,15 @@ def _kk_socket_get(url, timeout=12, ua=None):
         except Exception:
             pass
         head, _, body = buf.partition(b'\r\n\r\n')
+        hl = head.lower()
+        if b'chunked' in hl:
+            body = _kk_dechunk(body)
+        if b'content-encoding: gzip' in hl:
+            try:
+                import zlib as _z
+                body = _z.decompress(body, 16 + _z.MAX_WBITS)
+            except Exception:
+                pass
         try:
             code = int(head.split(b'\r\n')[0].split(b' ')[1])
         except Exception:
@@ -1038,7 +1089,7 @@ def _kk_socket_get(url, timeout=12, ua=None):
                     k, v = kv.split(b'=', 1)
                     _KK_JAR[k.decode('utf-8', 'ignore')] = v.decode('utf-8', 'ignore')
         txt = body.decode('utf-8', 'ignore')
-        if code == 200 and len(txt) > 200:
+        if code == 200 and len(txt) >= min_len:
             return txt
         if len(txt) > len(_KK_L06):
             globals()['_KK_L06'] = txt
@@ -1048,7 +1099,7 @@ def _kk_socket_get(url, timeout=12, ua=None):
     return ''
 
 
-def _kk_hc_get(url, timeout=12):
+def _kk_hc_get(url, timeout=12, min_len=200):
     u = _lsp_urlsplit(url)
     host = u.hostname or ''
     sec = (u.scheme or 'https') == 'https'
@@ -1059,11 +1110,6 @@ def _kk_hc_get(url, timeout=12):
             c = _kk_http.HTTPSConnection(host, port, context=_kk_ssl._create_unverified_context(), timeout=timeout)
         else:
             c = _kk_http.HTTPConnection(host, port, timeout=timeout)
-        try:
-            c._http_vsn = 10
-            c._http_vsn_str = 'HTTP/1.0'
-        except Exception:
-            pass
         h = {'Host': host, 'User-Agent': KK_UA,
              'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
              'Accept-Language': 'zh-CN,zh;q=0.9', 'Accept-Encoding': 'identity',
@@ -1081,7 +1127,7 @@ def _kk_hc_get(url, timeout=12):
                 _KK_JAR[k] = v
         c.close()
         txt = body.decode('utf-8', 'ignore')
-        if code == 200 and len(txt) > 200:
+        if code == 200 and len(txt) >= min_len:
             return txt
         _KK_ERR['hc'] = 'code%d/len%d' % (code, len(txt))
         if len(txt) > len(_KK_L06):
@@ -1092,11 +1138,11 @@ def _kk_hc_get(url, timeout=12):
         return ''
 
 
-def _kk_rq_get(url, timeout=12):
+def _kk_rq_get(url, timeout=12, min_len=200):
     try:
         s = _kk_sess()
         t = s.get(url, timeout=timeout, verify=False).text or ''
-        if len(t) > 200:
+        if len(t) >= min_len:
             return t
         _KK_ERR['rq'] = 'code/len%d' % len(t)
         return ''
@@ -1105,18 +1151,19 @@ def _kk_rq_get(url, timeout=12):
         return ''
 
 
-def _kk_try_locked(url, timeout=12):
-    for ua in _KK_UAS:
-        try:
-            t = _kk_socket_get(url, timeout, ua)
-        except Exception as e:
-            _KK_ERR['sk'] = type(e).__name__[:14]
-            t = ''
-        if t:
-            return t
+def _kk_try_locked(url, timeout=10, min_len=200):
+    for mode in ('default', 'tls12'):
+        for ua in _KK_UAS:
+            try:
+                t = _kk_socket_get(url, timeout, ua, mode, min_len)
+            except Exception as e:
+                _KK_ERR['sk'] = type(e).__name__[:14]
+                t = ''
+            if t:
+                return t
     for fn in (_kk_hc_get, _kk_rq_get):
         try:
-            t = fn(url, timeout)
+            t = fn(url, timeout, min_len)
         except Exception as e:
             _KK_ERR['hc' if fn is _kk_hc_get else 'rq'] = type(e).__name__[:14]
             t = ''
@@ -1126,12 +1173,40 @@ def _kk_try_locked(url, timeout=12):
 
 
 _KK_LOCK = threading.Lock()
+_KK_GATED = [0.0]
 
 
-def _kk_try(url, timeout=12):
+def _kk_gate_once(timeout=12):
+    """站方按 IP 记闸门：没过闸时直接撞内页会被 TLS 层断开（表现为 SSLEOF/0字节）。
+    所以每次会话先走首页拿 TOKEN、算 nonce、verify 一次，之后内页才放行。"""
+    now = time.time()
+    if _KK_GATED[0] and now - _KK_GATED[0] < 900:
+        return
+    txt = _kk_try_locked(KK_HOST + '/', timeout)
+    m = re.search(r'var TOKEN = "([^"]+)"', txt or '')
+    if not m:
+        if txt:
+            _KK_GATED[0] = now
+        return
+    try:
+        diff = int(re.search(r'DIFF = (\d+)', txt).group(1))
+    except Exception:
+        diff = 3
+    tok = m.group(1)
+    n = 0
+    lim = 1 << 23
+    while n < lim:
+        if hashlib.sha256((tok + ':' + str(n)).encode('utf-8')).hexdigest()[:diff] == '0' * diff:
+            break
+        n += 1
+    _kk_try_locked(KK_HOST + '/__gate/verify?c=%s&n=%s' % (quote(tok), n), timeout, 1)
+    _KK_GATED[0] = time.time()
+
+
+def _kk_try(url, timeout=10, min_len=200):
     # 壳里首页 + 多个分类会并发进来，并发撞闸门会被 WAF 直接断连，必须串行
     with _KK_LOCK:
-        return _kk_try_locked(url, timeout)
+        return _kk_try_locked(url, timeout, min_len)
 
 
 def kk_get(path, timeout=12):
@@ -1142,6 +1217,7 @@ def kk_get(path, timeout=12):
 
 def _kk_get_locked(path, timeout=12):
     url = path if path.startswith('http') else KK_HOST + path
+    _kk_gate_once(timeout)
     txt = ''
     tok = ''
     for attempt in range(4):
@@ -1153,6 +1229,26 @@ def _kk_get_locked(path, timeout=12):
         if re.search(r'location\.href|__gate|captcha|challenge|verify', txt or '', re.I) and attempt < 3:
             continue
         break
+    if not txt or len(txt) < 600:
+        # 闸门过期/未过闸被断连：重过闸再来一次
+        _KK_GATED[0] = 0.0
+        _kk_gate_once(timeout)
+        txt = _kk_try_locked(url, timeout)
+        m2 = re.search(r'var TOKEN = "([^"]+)"', txt or '')
+        if m2:
+            tok = m2.group(1)
+            try:
+                diff = int(re.search(r'DIFF = (\d+)', txt).group(1))
+            except Exception:
+                diff = 3
+            n = 0
+            while n < (1 << 23):
+                if hashlib.sha256((tok + ':' + str(n)).encode('utf-8')).hexdigest()[:diff] == '0' * diff:
+                    break
+                n += 1
+            _kk_try_locked(KK_HOST + '/__gate/verify?c=%s&n=%s' % (quote(tok), n), timeout, 1)
+            _KK_GATED[0] = time.time()
+            txt = _kk_try_locked(url, timeout)
     if not tok:
         return txt
     try:
@@ -1222,8 +1318,13 @@ def kk_parse_rows(html):
 
 
 def _kk_diag(html, m=None):
-    """列表为空时给出诊断条目（正常不会出现），逐条暴露 socket/httpc/requests 的错误"""
+    """列表为空时给出诊断条目（正常不会出现）"""
     out = []
+    _all = (_KK_ERR.get('sk') or '') + (_KK_ERR.get('hc') or '') + (_KK_ERR.get('rq') or '')
+    if not html and ('SSL' in _all or 'EOF' in _all or 'reset' in _all.lower() or 'discon' in _all.lower()):
+        return [{"vod_id": "diag/net", "vod_name": "[网络被拦] 本站需开代理",
+                 "vod_pic": "", "vod_year": "",
+                 "vod_remarks": "把 Koreplay 加进 VPN 再进"},]
     if html and m:
         out.append("[诊断] 解析异常")
     elif html:
@@ -1405,11 +1506,27 @@ class Spider(Spider):
 
         lines = []
         used = set()
-        for si, (sc, sid, st) in enumerate(cands):
+
+        def _load(c):
+            sid = c[1]
             try:
-                files = self.quark.list_videos(sid, budget=time.time() + 25)
+                return sid, self.quark.list_videos(sid, budget=time.time() + 15)
             except Exception:
-                files = []
+                return sid, []
+
+        _tol = time.time() + 20
+        files_map = {}
+        if cands:
+            with ThreadPoolExecutor(max_workers=min(4, len(cands))) as ex:
+                futs = [ex.submit(_load, c) for c in cands]
+                for f in futs:
+                    try:
+                        sid, fs = f.result(timeout=max(1, _tol - time.time()))
+                        files_map[sid] = fs
+                    except Exception:
+                        pass
+        for si, (sc, sid, st) in enumerate(cands):
+            files = files_map.get(sid) or []
             bl = self._build_lines(sid, files, name) if files else []
             for label, eps in bl:
                 lab = label
