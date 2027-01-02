@@ -1012,6 +1012,97 @@ def _j10_get(path, host_url=None, timeout=8, ua=None, jar=None):
         return 0, '', []
 
 
+DOUBAN_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+             '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
+
+
+def _db_get(url, referer='https://movie.douban.com/'):
+    try:
+        r = requests.get(url, headers={'User-Agent': DOUBAN_UA, 'Referer': referer,
+                                      'Accept': 'application/json, text/plain, */*'},
+                         timeout=7, verify=False,
+                         proxies={'http': None, 'https': None})
+        return r.json()
+    except Exception:
+        return None
+
+
+def jts_cover(name, year=''):
+    """按剧名补封面：豆瓣 suggest → 豆瓣 search_subjects → WMDB。命中后本地缓存"""
+    nm = (name or '').strip()
+    if not nm:
+        return ''
+    key = 'dbp_' + hashlib.md5((nm + '|' + str(year or '')).encode('utf-8')).hexdigest()
+    hit = _cache_get(key, 86400 * 20)
+    if isinstance(hit, str) and hit:
+        return hit
+    miss = _cache_get('dbm_' + key[4:], 3600 * 3)
+    if isinstance(miss, str) and miss == 'x':
+        return ''
+    q = re.sub(r'[（(][^()（）]*[)）]', '', nm)
+    q = re.sub(r'第[一二三四五六七八九十\d]+季', '', q)
+    q = re.sub(r'[\s·]+', ' ', q).strip() or nm
+    img = ''
+    # 1) 豆瓣 suggest（先整名，再试去副标题的短名）
+    arr = _db_get('https://movie.douban.com/j/subject_suggest?q=' + quote(q))
+    short = re.sub(r'\d+$', '', q).strip()
+    if not short or short == q:
+        short = re.split(r'[\s　]', q)[0]
+    if (not arr or not isinstance(arr, list) or not [x for x in arr if x.get('img')]) and short and short != q:
+        arr2 = _db_get('https://movie.douban.com/j/subject_suggest?q=' + quote(short))
+        if isinstance(arr2, list) and arr2:
+            arr = arr2
+    if isinstance(arr, list):
+        best = None
+        for it in arr:
+            t = (it.get('title') or '').strip()
+            if not t or not it.get('img'):
+                continue
+            if t == q or t == nm:
+                best = it
+                break
+            if best is None:
+                best = it
+        img = (best or {}).get('img') or ''
+    # 2) 豆瓣 search_subjects（tv / movie）
+    if not img:
+        for typ in ('tv', 'movie'):
+            d = _db_get('https://movie.douban.com/j/search_subjects?type=%s&tag=%s&page_limit=10&page_start=0'
+                        % (typ, quote(q)))
+            subs = (d or {}).get('subjects') if isinstance(d, dict) else None
+            if not subs:
+                continue
+            pick = None
+            for it in subs:
+                t = (it.get('title') or '').strip()
+                if not t:
+                    continue
+                if t == q or t == nm:
+                    pick = it
+                    break
+                if pick is None and (q in t or t in q):
+                    pick = it
+            if pick and pick.get('cover'):
+                img = pick['cover']
+                break
+    # 3) WMDB 兜底
+    if not img:
+        d = _db_get('https://api.wmdb.tv/api/v1/movie/search?q=%s&limit=3' % quote(q),
+                    referer='https://wmdb.tv/')
+        for it in ((d or {}).get('data') or []) if isinstance(d, dict) else []:
+            p = it.get('poster') or ''
+            if p:
+                img = p
+                break
+    img = (img or '').replace('/s_ratio_poster/', '/l_ratio_poster/').replace(
+        '/m_ratio_poster/', '/l_ratio_poster/')
+    if img:
+        _cache_put(key, img)
+    else:
+        _cache_put('dbm_' + key[4:], 'x')
+    return img
+
+
 def jts_clean_title(raw):
     """【国剧】美顺与长生.更12 → (剧名, 备注, 年份, 别名, 分类)"""
     t = _strip(raw)
@@ -1135,7 +1226,36 @@ class Spider(Spider):
                 "vod_remarks": remark or kind,
                 "_alias": alias,
             })
+        if out:
+            self._fill_pics(out)
         return out
+
+    def _fill_pics(self, rows, limit=15, workers=6):
+        """并发补豆瓣封面，最多等 8s，没补到的留空下次再补"""
+        todo = [r for r in rows if not r.get("vod_pic")][:limit]
+        if not todo:
+            return
+
+        def work(it):
+            try:
+                it["vod_pic"] = jts_cover(it.get("vod_name") or "", it.get("vod_year") or "")
+            except Exception:
+                pass
+
+        ths = []
+        for it in todo:
+            th = threading.Thread(target=work, args=(it,))
+            th.daemon = True
+            th.start()
+            ths.append(th)
+            if len(ths) % workers == 0:
+                ths[-1].join(3)
+        end = time.time() + 8
+        for th in ths:
+            left = end - time.time()
+            if left <= 0:
+                break
+            th.join(left)
 
     def _pagecount(self, html, pg):
         m = JTS_PAGE_RE.search(html or '')
@@ -1212,6 +1332,7 @@ class Spider(Spider):
         h1 = re.search(r'<h1>(.*?)</h1>', html, re.S)
         raw_title = _strip(re.sub(r'<[^>]+>', '', h1.group(1))) if h1 else ''
         name, remark, year, alias, kind = jts_clean_title(raw_title)
+        cover = jts_cover(name, str(year or ''))
         dt = re.search(r'<span class="time">\s*([\d.\-/]+)\s*</span>', html)
         date = dt.group(1) if dt else ''
 
@@ -1273,7 +1394,8 @@ class Spider(Spider):
         vod = {
             "vod_id": vid,
             "vod_name": name,
-            "vod_pic": "",
+            "vod_pic": cover or "",
+            "vod_pic_slide": cover or "",
             "vod_year": str(year or ''),
             "vod_area": "",
             "vod_type": kind or "",
