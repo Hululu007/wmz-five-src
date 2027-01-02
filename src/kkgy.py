@@ -917,6 +917,7 @@ class LocalStreamProxy:
 
 import hashlib
 import http.client as _kk_http
+import socket
 import ssl as _kk_ssl
 
 KK_HOST = 'https://kkgy.cc'
@@ -933,7 +934,17 @@ KK_QUARK_RE = re.compile(r'pan\.quark\.cn/s/([0-9a-zA-Z]+)')
 
 _KK_ST = {'s': None}
 _KK_JAR = {}
-_KK_ERR = ['']
+_KK_ERR = {'sk': '', 'hc': '', 'rq': ''}
+_KK_IPS = ('106.14.206.45',)   # DNS 挂掉时按 IP 直连（Host/SNI 仍用域名）
+_KK_L06 = ''
+# 该站 WAF 按 UA 拦：requests/okhttp 这类直接 403 或断连，必须披浏览器皮；
+# 再多备两套 UA，被拦时轮换重试。
+_KK_UAS = ('Mozilla/5.0 (Linux; Android 13; SM-S9180) AppleWebKit/537.36 '
+           '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+           'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 '
+           '(KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+           '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
 
 
 def _kk_sess():
@@ -952,76 +963,189 @@ def _kk_sess():
     return s
 
 
-def _kk_fetch_requests(url, timeout=15):
-    try:
-        s = _kk_sess()
-        return s.get(url, timeout=timeout, verify=False).text or ''
-    except Exception as e:
-        _KK_ERR[0] = 'req:' + type(e).__name__
-        return ''
+def _kk_headers(host):
+    h = ('GET %s HTTP/1.0\r\n'
+         'Host: %s\r\n'
+         'User-Agent: %s\r\n'
+         'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\n'
+         'Accept-Language: zh-CN,zh;q=0.9\r\n'
+         'Accept-Encoding: identity\r\n'
+         'Referer: %s/\r\n'
+         'Cache-Control: no-cache\r\n'
+         'Connection: close\r\n')
+    return h
 
 
-def _kk_hc_get(url, timeout=15, http10=True):
+def _kk_socket_get(url, timeout=12, ua=None):
+    """纯 socket 手写 HTTP/1.0，不依赖 requests / http.client，壳里最不容易被劫持"""
     u = _lsp_urlsplit(url)
     host = u.hostname or ''
-    port = u.port or (443 if (u.scheme or 'https') == 'https' else 80)
+    sec = (u.scheme or 'https') == 'https'
+    port = u.port or (443 if sec else 80)
     path = (u.path or '/') + (('?' + u.query) if u.query else '')
-    if (u.scheme or 'https') == 'https':
-        c = _kk_http.HTTPSConnection(host, port, context=_kk_ssl._create_unverified_context(),
-                                     timeout=timeout)
-    else:
-        c = _kk_http.HTTPConnection(host, port, timeout=timeout)
-    if http10:
+    addrs = []
+    try:
+        for r in socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM):
+            if r[4] not in addrs:
+                addrs.append(r[4])
+    except Exception:
+        _KK_ERR['sk'] = 'dns:' + str(_KK_ERR.get('sk') or 'gamma')[:6]
+    for ip in _KK_IPS:
+        a = (ip, port)
+        if a not in addrs:
+            addrs.append(a)
+    last = ''
+    for ad in addrs:
+        sk = None
+        try:
+            sk = socket.create_connection(ad, timeout)
+            if sec:
+                sk = _kk_ssl._create_unverified_context().wrap_socket(sk, server_hostname=host)
+            req = (_kk_headers(host) % (path, host, (ua or KK_UA), KK_HOST)
+                   + (('Cookie: ' + '; '.join('%s=%s' % (k, v) for k, v in _KK_JAR.items()) + '\r\n') if _KK_JAR else '')
+                   + '\r\n')
+            sk.sendall(req.encode('utf-8'))
+            buf = b''
+            while True:
+                ch = sk.recv(65536)
+                if not ch:
+                    break
+                buf += ch
+                if len(buf) > 4000000:
+                    break
+        except Exception as e:
+            last = type(e).__name__
+            try:
+                if sk:
+                    sk.close()
+            except Exception:
+                pass
+            sk = None
+            continue
+        try:
+            sk.close()
+        except Exception:
+            pass
+        head, _, body = buf.partition(b'\r\n\r\n')
+        try:
+            code = int(head.split(b'\r\n')[0].split(b' ')[1])
+        except Exception:
+            code = 0
+        for line in head.split(b'\r\n'):
+            if line.lower().startswith(b'set-cookie:'):
+                kv = line[11:].strip().split(b';')[0]
+                if b'=' in kv:
+                    k, v = kv.split(b'=', 1)
+                    _KK_JAR[k.decode('utf-8', 'ignore')] = v.decode('utf-8', 'ignore')
+        txt = body.decode('utf-8', 'ignore')
+        if code == 200 and len(txt) > 200:
+            return txt
+        if len(txt) > len(_KK_L06):
+            globals()['_KK_L06'] = txt
+        _KK_ERR['sk'] = 'code%d' % code
+    if last:
+        _KK_ERR['sk'] = last[:14]
+    return ''
+
+
+def _kk_hc_get(url, timeout=12):
+    u = _lsp_urlsplit(url)
+    host = u.hostname or ''
+    sec = (u.scheme or 'https') == 'https'
+    port = u.port or (443 if sec else 80)
+    path = (u.path or '/') + (('?' + u.query) if u.query else '')
+    try:
+        if sec:
+            c = _kk_http.HTTPSConnection(host, port, context=_kk_ssl._create_unverified_context(), timeout=timeout)
+        else:
+            c = _kk_http.HTTPConnection(host, port, timeout=timeout)
         try:
             c._http_vsn = 10
             c._http_vsn_str = 'HTTP/1.0'
         except Exception:
             pass
-    h = {'Host': host, 'User-Agent': KK_UA,
-         'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
-         'Accept-Language': 'zh-CN,zh;q=0.9', 'Accept-Encoding': 'identity',
-         'Referer': KK_HOST + '/', 'Connection': 'close'}
-    if _KK_JAR:
-        h['Cookie'] = '; '.join('%s=%s' % (k, v) for k, v in _KK_JAR.items())
-    c.request('GET', path, headers=h)
-    r = c.getresponse()
-    body = r.read()
-    code = r.status
-    for x in (r.msg.get_all('Set-Cookie') or []):
-        kv = x.split(';')[0].strip()
-        if '=' in kv:
-            k, v = kv.split('=', 1)
-            _KK_JAR[k] = v
-    c.close()
-    return code, body.decode('utf-8', 'ignore')
-
-
-def _kk_try(url, timeout=15):
-    """HTTP/1.0 优先（该站对 1.1 有 403 挑战），失败换 1.1，再换 requests"""
-    best = None
-    for h10 in (True, False):
-        try:
-            code, txt = _kk_hc_get(url, timeout, h10)
-        except Exception as e:
-            _KK_ERR[0] = 'hc:' + type(e).__name__
-            continue
-        if code == 200 and txt and len(txt) > 200:
+        h = {'Host': host, 'User-Agent': KK_UA,
+             'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
+             'Accept-Language': 'zh-CN,zh;q=0.9', 'Accept-Encoding': 'identity',
+             'Referer': KK_HOST + '/', 'Connection': 'close'}
+        if _KK_JAR:
+            h['Cookie'] = '; '.join('%s=%s' % (k, v) for k, v in _KK_JAR.items())
+        c.request('GET', path, headers=h)
+        r = c.getresponse()
+        code = r.status
+        body = r.read()
+        for x in (r.msg.get_all('Set-Cookie') or []):
+            kv = x.split(';')[0].strip()
+            if '=' in kv:
+                k, v = kv.split('=', 1)
+                _KK_JAR[k] = v
+        c.close()
+        txt = body.decode('utf-8', 'ignore')
+        if code == 200 and len(txt) > 200:
             return txt
-        if best is None or len(txt or '') > len(best):
-            best = txt or ''
-    t = _kk_fetch_requests(url, timeout)
-    if t and len(t) > len(best or ''):
-        best = t
-    return best or ''
+        _KK_ERR['hc'] = 'code%d/len%d' % (code, len(txt))
+        if len(txt) > len(_KK_L06):
+            globals()['_KK_L06'] = txt
+        return ''
+    except Exception as e:
+        _KK_ERR['hc'] = type(e).__name__[:14]
+        return ''
 
 
-def kk_get(path, timeout=15):
+def _kk_rq_get(url, timeout=12):
+    try:
+        s = _kk_sess()
+        t = s.get(url, timeout=timeout, verify=False).text or ''
+        if len(t) > 200:
+            return t
+        _KK_ERR['rq'] = 'code/len%d' % len(t)
+        return ''
+    except Exception as e:
+        _KK_ERR['rq'] = type(e).__name__[:14]
+        return ''
+
+
+def _kk_try_locked(url, timeout=12):
+    for ua in _KK_UAS:
+        try:
+            t = _kk_socket_get(url, timeout, ua)
+        except Exception as e:
+            _KK_ERR['sk'] = type(e).__name__[:14]
+            t = ''
+        if t:
+            return t
+    for fn in (_kk_hc_get, _kk_rq_get):
+        try:
+            t = fn(url, timeout)
+        except Exception as e:
+            _KK_ERR['hc' if fn is _kk_hc_get else 'rq'] = type(e).__name__[:14]
+            t = ''
+        if t:
+            return t
+    return _KK_L06
+
+
+_KK_LOCK = threading.Lock()
+
+
+def _kk_try(url, timeout=12):
+    # 壳里首页 + 多个分类会并发进来，并发撞闸门会被 WAF 直接断连，必须串行
+    with _KK_LOCK:
+        return _kk_try_locked(url, timeout)
+
+
+def kk_get(path, timeout=12):
     """PoW 闸门自动过：解析 TOKEN，算 sha256 前 N 位为 0 的 nonce，提交后重取"""
+    with _KK_LOCK:
+        return _kk_get_locked(path, timeout)
+
+
+def _kk_get_locked(path, timeout=12):
     url = path if path.startswith('http') else KK_HOST + path
     txt = ''
     tok = ''
     for attempt in range(4):
-        txt = _kk_try(url, timeout)
+        txt = _kk_try_locked(url, timeout)
         m = re.search(r'var TOKEN = "([^"]+)"', txt or '')
         if m:
             tok = m.group(1)
@@ -1042,8 +1166,8 @@ def kk_get(path, timeout=15):
         if hashlib.sha256((tok + ':' + str(n)).encode('utf-8')).hexdigest()[:diff] == zero:
             break
         n += 1
-    _kk_try(KK_HOST + '/__gate/verify?c=%s&n=%s' % (quote(tok), n), timeout)
-    return _kk_try(url, timeout)
+    _kk_try_locked(KK_HOST + '/__gate/verify?c=%s&n=%s' % (quote(tok), n), timeout)
+    return _kk_try_locked(url, timeout)
 
 
 def kk_json(path, timeout=20):
@@ -1098,15 +1222,23 @@ def kk_parse_rows(html):
 
 
 def _kk_diag(html, m=None):
-    """列表为空时给出一条诊断，方便定位（正常情况不会出现）"""
+    """列表为空时给出诊断条目（正常不会出现），逐条暴露 socket/httpc/requests 的错误"""
+    out = []
     if html and m:
-        tip = '解析异常:页面正常但没抓到卡片'
+        out.append("[诊断] 解析异常")
     elif html:
-        tip = '页面异常:长度%d' % len(html)
-    else:
-        tip = '取页失败:' + (_KK_ERR[0] or 'unknown')
-    return {"vod_id": "diag/0", "vod_name": "[诊断] " + tip, "vod_pic": "",
-            "vod_year": "", "vod_remarks": "点开看说明"}
+        out.append("[诊断] 页面异常%dx" % len(html))
+    for k, tag in (('sk', 'S'), ('hc', 'H'), ('rq', 'R')):
+        e = (_KK_ERR.get(k) or '').strip()
+        if e:
+            out.append("[诊断%s] %s" % (tag, e))
+    if not out:
+        out.append("[诊断] 空响应")
+    vods = []
+    for i, tip in enumerate(out):
+        vods.append({"vod_id": "diag/%d" % i, "vod_name": tip, "vod_pic": "",
+                     "vod_year": "", "vod_remarks": "点开看说明"})
+    return vods
 
 
 def kk_pick(pans, limit=4):
@@ -1197,7 +1329,7 @@ class Spider(Spider):
         html = self._get('/father/list?dir=tv', ttl=900)
         vods = kk_parse_cards(html)[:30]
         if not vods:
-            vods = [_kk_diag(html, True if html else None)]
+            vods = _kk_diag(html, True if html else None)
         return {"list": vods}
 
     def categoryContent(self, tid, pg, filter, extend):
@@ -1215,7 +1347,7 @@ class Spider(Spider):
         m = KK_PAGE_RE.search(html or '')
         pc = int(m.group(2)) if m else (pg + 1 if html else pg)
         if not vods:
-            vods = [_kk_diag(html, m)]
+            vods = _kk_diag(html, m)
         return {"list": vods, "page": pg, "pagecount": pc, "limit": 48, "total": pc * 48}
 
     def searchContent(self, key, quick, pg="1"):
