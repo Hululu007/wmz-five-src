@@ -942,11 +942,46 @@ JTS_REMARK_RE = re.compile(
     r'更新至\s*\d+|4K版|4K|蓝光版|国语版|国粤双音轨|国语|粤语)\s*$')
 
 
-def _j10_get(path, host_url=None, timeout=12, ua=None):
-    """HTTP/1.0 GET；不带 Cookie"""
+_JTS_CK = {'jar': {}}
+_JTS_CK_FILE = os.path.join(CACHE_DIR, 'jts_ck.json')
+_JTS_KEEP = ('lg', 'PbootSystem', 'server_name_session')
+
+
+def _jts_ck_load():
+    try:
+        d = json.load(open(_JTS_CK_FILE, encoding='utf-8'))
+        jar = (d or {}).get('jar') or {}
+        if isinstance(jar, dict) and time.time() - float((d or {}).get('_ts', 0)) < 86400:
+            _JTS_CK['jar'] = dict((k, v) for k, v in jar.items() if k in _JTS_KEEP)
+    except Exception:
+        pass
+
+
+def _jts_ck_save():
+    try:
+        if not os.path.isdir(CACHE_DIR):
+            os.makedirs(CACHE_DIR)
+        json.dump({'jar': _JTS_CK['jar'], '_ts': time.time()},
+                  open(_JTS_CK_FILE, 'w', encoding='utf-8'))
+    except Exception:
+        pass
+
+
+def _j10_get(path, host_url=None, timeout=8, ua=None, jar=None):
+    """HTTP/1.0 GET；可带 Cookie；返回 (状态码, html, [(Set-Cookie 名, 值)])"""
     base = host_url or JTS_HOSTS[0]
     u = _lsp_urlsplit(base)
     host = u.hostname or '1.star2.cn'
+    if jar is None:
+        if not _JTS_CK['jar']:
+            _jts_ck_load()
+        jar = _JTS_CK['jar']
+    hdr = {'Host': host, 'User-Agent': ua or JTS_UA,
+           'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+           'Accept-Language': 'zh-CN,zh;q=0.9', 'Accept-Encoding': 'identity',
+           'Referer': 'https://1.star2.cn/', 'Connection': 'keep-alive'}
+    if jar:
+        hdr['Cookie'] = '; '.join('%s=%s' % (k, v) for k, v in jar.items())
     try:
         if (u.scheme or 'https') == 'https':
             c = _h10.HTTPSConnection(host, u.port or 443,
@@ -958,18 +993,23 @@ def _j10_get(path, host_url=None, timeout=12, ua=None):
             c._http_vsn_str = 'HTTP/1.0'
         except Exception:
             pass
-        c.request('GET', path, headers={
-            'Host': host, 'User-Agent': ua or JTS_UA,
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            'Accept-Language': 'zh-CN,zh;q=0.9', 'Accept-Encoding': 'identity',
-            'Referer': 'https://1.star2.cn/', 'Connection': 'keep-alive'})
+        c.request('GET', path, headers=hdr)
         r = c.getresponse()
         body = r.read()
         code = r.status
+        sc = []
+        try:
+            for x in (r.msg.get_all('Set-Cookie') or []):
+                kv = x.split(';')[0].strip()
+                if '=' in kv:
+                    k, v = kv.split('=', 1)
+                    sc.append((k, v))
+        except Exception:
+            pass
         c.close()
-        return code, body.decode('utf-8', 'ignore')
+        return code, body.decode('utf-8', 'ignore'), sc
     except Exception:
-        return 0, ''
+        return 0, '', []
 
 
 def jts_clean_title(raw):
@@ -1037,21 +1077,36 @@ class Spider(Spider):
         if isinstance(hp, str) and hp.startswith('http'):
             self.host = hp.rstrip('/')
 
-    # ---------------- 请求（缓存 + 温和重试）
-    def _get(self, path, timeout=8, ttl=600):
+    # ---------------- 请求（会话 Cookie + 挑战重试 + 缓存）
+    def _get(self, path, timeout=6, ttl=1200):
         ckey = 'jts_' + hashlib.md5(path.encode('utf-8')).hexdigest()
         if ttl:
             cached = _cache_get(ckey, ttl)
             if isinstance(cached, str) and len(cached) > 200:
                 return cached
-        for attempt in range(6):
-            code, html = _j10_get(path, self.host, timeout=timeout)
+        if not _JTS_CK['jar']:
+            _jts_ck_load()
+        jar = dict(_JTS_CK['jar'])
+        last = 0
+        for i in range(4):
+            code, html, sc = _j10_get(path, self.host, timeout=timeout, jar=jar)
+            last = code
             if code == 200 and len(html) > 200:
+                for k, v in sc:
+                    if k in _JTS_KEEP:
+                        _JTS_CK['jar'][k] = v
+                _jts_ck_save()
                 _cache_put(ckey, html)
                 return html
             if code == 404:
                 return ''
-            time.sleep(1.0)
+            if sc:
+                merge = dict((k, v) for k, v in _JTS_CK['jar'].items() if k in _JTS_KEEP)
+                for k, v in sc:
+                    merge[k] = v
+                jar = merge
+            if i:
+                time.sleep(0.3)
         stale = _cache_get(ckey, 86400 * 7)
         return stale if isinstance(stale, str) and len(stale) > 200 else ''
 
