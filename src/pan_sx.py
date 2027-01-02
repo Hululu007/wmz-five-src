@@ -86,11 +86,12 @@ class Spider(Spider):
                 name = base64.urlsafe_b64decode(str(vid).encode('ascii')).decode('utf-8')
             except Exception:
                 continue
+            o = None
             frs, urs = [], []
             try:
-                _o, frs, urs = ns.get('_xpg_detail')(name)
+                o, frs, urs = ns.get('_xpg_detail')(name)
             except Exception:
-                frs, urs = [], []
+                pass
 
             def _segs(i):
                 try:
@@ -98,28 +99,68 @@ class Spider(Spider):
                 except Exception:
                     return []
 
-            # 上游给每部片挂 4K 线和普通高清线两种，按真实线名分开，各出第一条，名不冒充
             k4 = [i for i, f in enumerate(frs or []) if ('4K' in str(f).upper() or '2160' in str(f).upper())]
             k4.sort(key=lambda i: (0 if '真蓝光' in str(frs[i]) else 1, i))
             hd = [i for i in range(len(frs or [])) if i not in k4]
-            picks = []
+            cand = []
             if k4:
-                picks.append(('双星·夸克4K', k4[0]))
+                cand.append(k4[0])
             if hd:
-                picks.append(('双星·夸克高清', hd[0]))
-            if not picks and frs:
-                picks.append(('双星·夸克', 0))
+                cand.append(hd[0])
+            if len(cand) < 2 and len(k4) > 1:
+                cand.append(k4[1])
+            if not cand and frs:
+                cand.append(0)
+
+            # 并发探每条候选线的真实分辨率（上游线名普遍虚标 4K）
+            res = {}
+            if o and cand:
+                def _one(i):
+                    try:
+                        ss = _segs(i)
+                        if not ss:
+                            return i, (0, 0)
+                        seg = ss[0].split('$', 1)[-1]
+                        rr = o.playerContent(frs[i], seg, None) or {}
+                        uu = str(rr.get('url') or '')
+                        if not uu.startswith('http'):
+                            return i, (0, 0)
+                        return i, _res_of(uu, rr.get('header'), 3.0, '%s|%d' % (name, i))
+                    except Exception:
+                        return i, (0, 0)
+                try:
+                    from concurrent.futures import ThreadPoolExecutor
+                    with ThreadPoolExecutor(max_workers=4) as ex:
+                        futs = [ex.submit(_one, i) for i in cand]
+                        for fu in futs:
+                            try:
+                                k, wh = fu.result(timeout=5.5)
+                                res[k] = wh
+                            except Exception:
+                                pass
+                except Exception:
+                    res = {}
+
+            lines = []
+            for i in cand:
+                ss = _segs(i)
+                if not ss:
+                    continue
+                w = (res.get(i) or (0, 0))[0]
+                g = _grade(w)
+                label = ('双星·夸克' + g) if g else '双星·夸克'
+                lines.append((w, i, label, ss))
+            lines.sort(key=lambda x: (-x[0], 0 if '真蓝光' in str(frs[x[1]]) else 1, x[1]))
+            lines = lines[:2]
+            if len(lines) == 2 and lines[0][2] == lines[1][2]:
+                lines[1] = (lines[1][0], lines[1][1], lines[1][2] + '·备', lines[1][3])
 
             fr_l, ur_l, first_n = [], [], 0
-            for label, i in picks:
-                segs = _segs(i)
-                if not segs:
-                    continue
-                eps = ['第%d集$S|%s|%d|%d' % (k, quote(name, safe=''), k, i)
-                       for k in range(1, len(segs) + 1)]
-                fr_l.append('%s %d集' % (label, len(segs)))
+            for w, i, label, ss in lines:
+                eps = ['第%d集$S|%s|%d|%d' % (k, quote(name, safe=''), k, i) for k in range(1, len(ss) + 1)]
+                fr_l.append('%s %d集' % (label, len(ss)))
                 ur_l.append('#'.join(eps))
-                first_n = max(first_n, len(segs))
+                first_n = max(first_n, len(ss))
             out.append({'vod_id': vid, 'vod_name': name, 'vod_pic': '',
                         'vod_remarks': '共%d集' % first_n if first_n else '',
                         'vod_play_from': '$$$'.join(fr_l) if fr_l else '提示',
@@ -178,6 +219,294 @@ class Spider(Spider):
             if best is not None:
                 return best
         return {'parse': 0, 'url': '', 'header': {}}
+
+
+
+def _rb_unescape(data):
+    out = bytearray()
+    i = 0
+    while i < len(data):
+        if i + 2 < len(data) and data[i] == 0 and data[i + 1] == 0 and data[i + 2] == 3:
+            out += b'\x00\x00'
+            i += 3
+        else:
+            out.append(data[i])
+            i += 1
+    return bytes(out)
+
+
+def _nals(data):
+    out = []
+    i = 0
+    n = len(data)
+    while i + 3 < n:
+        if data[i] == 0 and data[i + 1] == 0 and data[i + 2] == 1:
+            j = i + 3
+            k = j
+            while k + 2 < n and not (data[k] == 0 and data[k + 1] == 0 and data[k + 2] in (0, 1)):
+                k += 1
+            out.append((data[j] & 0x1f, _rb_unescape(data[j:k])))
+            i = k
+        else:
+            i += 1
+    return out
+
+
+class _BR(object):
+    def __init__(self, b):
+        self.b = b
+        self.i = 0
+        self.n = len(b) * 8
+
+    def u(self, k):
+        v = 0
+        for _ in range(k):
+            v = (v << 1) | self.bit()
+        return v
+
+    def bit(self):
+        if self.i >= self.n:
+            raise ValueError('eof')
+        v = (self.b[self.i >> 3] >> (7 - (self.i & 7))) & 1
+        self.i += 1
+        return v
+
+    def ue(self):
+        z = 0
+        while self.bit() == 0:
+            z += 1
+            if z > 31:
+                raise ValueError('ue')
+        return (1 << z) - 1 + (self.u(z) if z else 0)
+
+
+def _h264_wh(p):
+    br = _BR(p)
+    prof = br.u(8)
+    br.u(8)
+    br.u(8)
+    br.ue()
+    chroma = 1
+    if prof in (100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135):
+        chroma = br.ue()
+        if chroma == 3:
+            br.u(1)
+        br.ue()
+        br.ue()
+        br.u(1)
+        if br.u(1):
+            cnt = 8 if chroma != 3 else 12
+            for _ in range(cnt):
+                if br.u(1):
+                    last = 8
+                    nxt = 8
+                    for _ in range(16 if chroma != 3 else 64):
+                        if nxt != 0:
+                            nxt = (last + br.ue() + 256) % 256
+                        last = nxt or last
+    br.ue()
+    poc = br.ue()
+    if poc == 0:
+        br.ue()
+    elif poc == 1:
+        br.u(1)
+        br.ue()
+        br.ue()
+        for _ in range(br.ue()):
+            br.ue()
+    br.ue()
+    br.u(1)
+    w_mbs = br.ue() + 1
+    h_mu = br.ue() + 1
+    frame_only = br.u(1)
+    if not frame_only:
+        br.u(1)
+    br.u(1)
+    cl = cr = ct = cb = 0
+    if br.u(1):
+        cl = br.ue()
+        cr = br.ue()
+        ct = br.ue()
+        cb = br.ue()
+    subw = 2 if chroma in (1, 2) else 1
+    subh = 2 if chroma == 1 else 1
+    w = w_mbs * 16 - (cl + cr) * subw
+    h = (2 - frame_only) * h_mu * 16 - (ct + cb) * subh * (2 - frame_only)
+    if w <= 0 or h <= 0:
+        return (0, 0)
+    return (int(w), int(h))
+
+
+_RES_C = {}
+import re as _re_mod
+
+
+def _res_of(url, header=None, budget=3.0, cache_key=None):
+    """探一条直播地址首集的真实分辨率，失败返回 (0,0)"""
+    key = cache_key or str(url)[:120]
+    hit = _RES_C.get(key)
+    if hit and time.time() - hit[0] < 7200:
+        return hit[1]
+    hh = {'User-Agent': 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36'}
+    if isinstance(header, dict):
+        for k, v in header.items():
+            if isinstance(v, str) and k.lower() in ('referer', 'user-agent', 'cookie'):
+                hh[k] = v
+
+    def _grab(u, limit):
+        r = requests.get(u, headers=hh, timeout=budget, stream=True, verify=False)
+        buf = b''
+        try:
+            for ck in r.iter_content(32768):
+                buf += ck
+                if len(buf) >= limit:
+                    break
+        finally:
+            try:
+                r.close()
+            except Exception:
+                pass
+        return buf
+
+    wh = (0, 0)
+    try:
+        txt = _grab(url, 32768).decode('utf-8', 'ignore')
+        segs = [l.strip() for l in txt.splitlines() if l.strip() and not l.startswith('#')]
+        if not segs:
+            return (0, 0)
+        seg = segs[0]
+        if not seg.startswith('http'):
+            seg = url.rsplit('/', 1)[0] + '/' + seg
+        km = _re_mod.search(r'EXT-X-KEY:.*?METHOD=AES-128.*?URI="([^"]+)"', txt)
+        if km:
+            iu = _re_mod.search(r'IV=0x([0-9a-fA-F]+)', txt)
+            iv = bytes.fromhex(iu.group(1)) if iu else b'\x00' * 16
+            kk = _grab(km.group(1), 64)
+            if len(kk) < 16:
+                return (0, 0)
+            raw = _grab(seg, 1132)
+            raw = raw[:len(raw) - len(raw) % 16]
+            data = _aes_cbc_decrypt(kk[:16], iv, raw)
+        else:
+            data = _grab(seg, 65536)
+    except Exception:
+        return (0, 0)
+    try:
+        for t, p in _nals(data):
+            if t == 7 and len(p) > 4:
+                wh = _h264_wh(p[1:])
+                break
+    except Exception:
+        wh = (0, 0)
+    _RES_C[key] = (time.time(), wh)
+    return wh
+
+
+def _grade(w):
+    if w >= 3500:
+        return '4K'
+    if w >= 1800:
+        return '1080P'
+    if w >= 1150:
+        return '720P'
+    if w > 0:
+        return '%dP' % int(round(w / 100.0) * 100)
+    return ''
+
+
+
+# ---- AES-128（纯 Python，仅解首包）BEGIN ----
+# -*- coding: utf-8 -*-
+# 极简 AES-128 解密（纯 Python）
+
+_S = [
+0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16]
+_SI = [0]*256
+for _i, _v in enumerate(_S):
+    _SI[_v] = _i
+_RC = [0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x1b,0x36]
+
+def _xt(a):
+    a <<= 1
+    return (a ^ 0x1b) & 0xff if a & 0x100 else a
+
+def _mul(a, b):
+    r = 0
+    while b:
+        if b & 1:
+            r ^= a
+        a = _xt(a); b >>= 1
+    return r
+
+def _expand(key):
+    w = [list(key[i*4:i*4+4]) for i in range(4)]
+    for i in range(4, 44):
+        t = list(w[i-1])
+        if i % 4 == 0:
+            t = t[1:] + t[:1]
+            t = [_S[x] for x in t]
+            t[0] ^= _RC[i//4 - 1]
+        w.append([w[i-4][j] ^ t[j] for j in range(4)])
+    return w
+
+def _d128(blk, w):
+    s = [list(blk[i*4:i*4+4]) for i in range(4)]
+    # add round key 10
+    for c in range(4):
+        for r in range(4):
+            s[c][r] ^= w[40 + c][r]
+    for rnd in range(9, -1, -1):
+        # inv shift rows: state[r][c] = s[(c - r) % 4][r]
+        _ns = [[0]*4 for _ in range(4)]
+        for _c in range(4):
+            for _r in range(4):
+                _ns[_c][_r] = s[(_c - _r) % 4][_r]
+        s = _ns
+        for c in range(4):
+            for r in range(4):
+                s[c][r] = _SI[s[c][r]]
+        for c in range(4):
+            for r in range(4):
+                s[c][r] ^= w[rnd*4 + c][r]
+        if rnd == 0:
+            break
+        # inv mix columns
+        for c in range(4):
+            a = s[c]
+            s[c] = [
+                _mul(a[0],14) ^ _mul(a[1],11) ^ _mul(a[2],13) ^ _mul(a[3],9),
+                _mul(a[0],9)  ^ _mul(a[1],14) ^ _mul(a[2],11) ^ _mul(a[3],13),
+                _mul(a[0],13) ^ _mul(a[1],9)  ^ _mul(a[2],14) ^ _mul(a[3],11),
+                _mul(a[0],11) ^ _mul(a[1],13) ^ _mul(a[2],9)  ^ _mul(a[3],14),
+            ]
+    return bytes(s[c][r] for c in range(4) for r in range(4))
+
+def _aes_cbc_decrypt(key, iv, data):
+    w = _expand(key)
+    out = bytearray(); prev = iv
+    for i in range(0, len(data) - len(data) % 16, 16):
+        blk = data[i:i+16]
+        p = _d128(blk, w)
+        out += bytes(p[j] ^ prev[j] for j in range(16))
+        prev = blk
+    return bytes(out)
+
+# ---- AES-128 END ----
 
 # ---- 优酷官方弹幕（国内直连，无需代理） BEGIN ----
 import os, tempfile, threading, time, json, re, hashlib
