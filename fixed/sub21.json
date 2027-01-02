@@ -2,7 +2,7 @@
   "spider": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/xmb.py",
   "wallpaper": "https://t.alcy.cc/fj",
   "logo": "https://img.meituan.net/poiugc/018d4112d5aaf3d0982bb6bbc2bf71b2292451.gif",
-  "warningText": "15站：豆瓣只留年份筛选，首页不显示平台",
+  "warningText": "24站：秒搭夸克免登录",
   "sites": [
     {
       "key": "db",
@@ -235,6 +235,15 @@
       "name": "🍿Pomo 4K原盘",
       "type": 3,
       "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/pomo.py?v=p3",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0
+    },
+    {
+      "key": "miaoda",
+      "name": "🍥秒搭·夸克",
+      "type": 3,
+      "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/miaoda.py?v=md1",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0
