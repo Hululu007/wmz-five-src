@@ -1138,7 +1138,7 @@ def _kk_hc_get(url, timeout=12, min_len=200):
         return ''
 
 
-def _kk_rq_get(url, timeout=12, min_len=200):
+def _kk_rq_get(url, timeout=8, min_len=200):
     try:
         s = _kk_sess()
         t = s.get(url, timeout=timeout, verify=False).text or ''
@@ -1152,6 +1152,14 @@ def _kk_rq_get(url, timeout=12, min_len=200):
 
 
 def _kk_try_locked(url, timeout=10, min_len=200):
+    # requests 优先：壳里已验证可用（Session 自动管 kzzy_gate cookie），socket 只作兜底
+    try:
+        t = _kk_rq_get(url, timeout, min_len)
+    except Exception as e:
+        _KK_ERR['rq'] = type(e).__name__[:14]
+        t = ''
+    if t:
+        return t
     for mode in ('default', 'tls12'):
         for ua in _KK_UAS:
             try:
@@ -1161,14 +1169,13 @@ def _kk_try_locked(url, timeout=10, min_len=200):
                 t = ''
             if t:
                 return t
-    for fn in (_kk_hc_get, _kk_rq_get):
-        try:
-            t = fn(url, timeout, min_len)
-        except Exception as e:
-            _KK_ERR['hc' if fn is _kk_hc_get else 'rq'] = type(e).__name__[:14]
-            t = ''
-        if t:
-            return t
+    try:
+        t = _kk_hc_get(url, timeout, min_len)
+    except Exception as e:
+        _KK_ERR['hc'] = type(e).__name__[:14]
+        t = ''
+    if t:
+        return t
     return _KK_L06
 
 
