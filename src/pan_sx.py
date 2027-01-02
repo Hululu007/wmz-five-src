@@ -41,7 +41,7 @@ def _tx():
         break
     return _NS
 
-NAME = '双星·夸克4K'
+NAME = '双星·夸克'
 
 
 class Spider(Spider):
@@ -91,17 +91,39 @@ class Spider(Spider):
                 _o, frs, urs = ns.get('_xpg_detail')(name)
             except Exception:
                 frs, urs = [], []
-            idx = 0
-            for i, f in enumerate(frs or []):
-                if '真蓝光' in str(f) or '双星' in str(f):
-                    idx = i
-                    break
-            segs = [x for x in str(urs[idx]).split('#') if x] if urs else []
-            eps = ['第%d集$S|%s|%d|%d' % (k, quote(name, safe=''), k, idx) for k in range(1, len(segs) + 1)]
+
+            def _segs(i):
+                try:
+                    return [x for x in str(urs[i]).split('#') if x] if i < len(urs) else []
+                except Exception:
+                    return []
+
+            # 上游给每部片挂 4K 线和普通高清线两种，按真实线名分开，各出第一条，名不冒充
+            k4 = [i for i, f in enumerate(frs or []) if ('4K' in str(f).upper() or '2160' in str(f).upper())]
+            k4.sort(key=lambda i: (0 if '真蓝光' in str(frs[i]) else 1, i))
+            hd = [i for i in range(len(frs or [])) if i not in k4]
+            picks = []
+            if k4:
+                picks.append(('双星·夸克4K', k4[0]))
+            if hd:
+                picks.append(('双星·夸克高清', hd[0]))
+            if not picks and frs:
+                picks.append(('双星·夸克', 0))
+
+            fr_l, ur_l, first_n = [], [], 0
+            for label, i in picks:
+                segs = _segs(i)
+                if not segs:
+                    continue
+                eps = ['第%d集$S|%s|%d|%d' % (k, quote(name, safe=''), k, i)
+                       for k in range(1, len(segs) + 1)]
+                fr_l.append('%s %d集' % (label, len(segs)))
+                ur_l.append('#'.join(eps))
+                first_n = max(first_n, len(segs))
             out.append({'vod_id': vid, 'vod_name': name, 'vod_pic': '',
-                        'vod_remarks': '共%d集' % len(segs) if segs else '',
-                        'vod_play_from': '%s %d集' % (NAME, len(segs)) if segs else '提示',
-                        'vod_play_url': '#'.join(eps) if eps else '暂无$none'})
+                        'vod_remarks': '共%d集' % first_n if first_n else '',
+                        'vod_play_from': '$$$'.join(fr_l) if fr_l else '提示',
+                        'vod_play_url': '$$$'.join(ur_l) if ur_l else '暂无$none'})
         return {'list': out}
 
     def playerContent(self, flag, pid, vipFlags=None):
