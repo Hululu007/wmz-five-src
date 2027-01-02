@@ -1016,6 +1016,43 @@ DOUBAN_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
              '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
 
 
+_COVER_Q = []
+_COVER_SEEN = set()
+_COVER_LOCK = threading.Lock()
+_COVER_ON = [False]
+
+
+def _cover_worker():
+    """后台慢慢补封面：一次一条、间隔 1s，避免被豆瓣限流"""
+    while True:
+        try:
+            with _COVER_LOCK:
+                job = _COVER_Q.pop(0) if _COVER_Q else None
+            if job is None:
+                time.sleep(1.5)
+                continue
+            jts_cover(job[0], job[1])
+        except Exception:
+            pass
+        time.sleep(1.0)
+
+
+def _cover_enqueue(name, year=''):
+    nm = (name or '').strip()
+    if not nm:
+        return
+    with _COVER_LOCK:
+        if nm in _COVER_SEEN or len(_COVER_Q) > 800:
+            return
+        _COVER_SEEN.add(nm)
+        _COVER_Q.append((nm, str(year or '')))
+        if not _COVER_ON[0]:
+            _COVER_ON[0] = True
+            th = threading.Thread(target=_cover_worker)
+            th.daemon = True
+            th.start()
+
+
 def _db_get(url, referer='https://movie.douban.com/'):
     try:
         r = requests.get(url, headers={'User-Agent': DOUBAN_UA, 'Referer': referer,
@@ -1036,7 +1073,7 @@ def jts_cover(name, year=''):
     hit = _cache_get(key, 86400 * 20)
     if isinstance(hit, str) and hit:
         return hit
-    miss = _cache_get('dbm_' + key[4:], 3600 * 3)
+    miss = _cache_get('dbm_' + key[4:], 1800)
     if isinstance(miss, str) and miss == 'x':
         return ''
     q = re.sub(r'[（(][^()（）]*[)）]', '', nm)
@@ -1230,32 +1267,33 @@ class Spider(Spider):
             self._fill_pics(out)
         return out
 
-    def _fill_pics(self, rows, limit=15, workers=6):
-        """并发补豆瓣封面，最多等 8s，没补到的留空下次再补"""
-        todo = [r for r in rows if not r.get("vod_pic")][:limit]
+    def _fill_pics(self, rows, block=3):
+        """封面：先查本地缓存直接填；前几条当场补；其余丢后台慢慢补，下次进来就有"""
+        todo = []
+        for r in rows:
+            if r.get("vod_pic"):
+                continue
+            nm = r.get("vod_name") or ""
+            yr = r.get("vod_year") or ""
+            key = 'dbp_' + hashlib.md5((nm + '|' + yr).encode('utf-8')).hexdigest()
+            hit = _cache_get(key, 86400 * 20)
+            if isinstance(hit, str) and hit:
+                r["vod_pic"] = hit
+            else:
+                todo.append(r)
         if not todo:
             return
-
-        def work(it):
+        end = time.time() + 2.5
+        for it in todo[:block]:
+            if time.time() > end:
+                break
             try:
                 it["vod_pic"] = jts_cover(it.get("vod_name") or "", it.get("vod_year") or "")
             except Exception:
                 pass
-
-        ths = []
         for it in todo:
-            th = threading.Thread(target=work, args=(it,))
-            th.daemon = True
-            th.start()
-            ths.append(th)
-            if len(ths) % workers == 0:
-                ths[-1].join(3)
-        end = time.time() + 8
-        for th in ths:
-            left = end - time.time()
-            if left <= 0:
-                break
-            th.join(left)
+            if not it.get("vod_pic"):
+                _cover_enqueue(it.get("vod_name"), it.get("vod_year"))
 
     def _pagecount(self, html, pg):
         m = JTS_PAGE_RE.search(html or '')
