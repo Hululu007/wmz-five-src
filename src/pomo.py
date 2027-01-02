@@ -3,14 +3,17 @@
 # Pomo · 4K原盘（pomo.mom）夸克网盘免登录播放源
 
 import base64
+import http.client as _lsp_http
 import json
 import os
 import re
+import ssl as _lsp_ssl
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote, unquote
+from urllib.parse import urlsplit as _lsp_urlsplit
 
 import requests
 import urllib3
@@ -346,7 +349,39 @@ class QuarkDrive:
                 continue
         return fallback
 
+    def cookie_header(self):
+        parts = []
+        ck = getattr(self.session, "cookies", None)
+        try:
+            if isinstance(ck, dict):
+                parts += ["%s=%s" % (k, v) for k, v in ck.items()]
+            else:
+                for c in ck:
+                    parts.append("%s=%s" % (c.name, c.value))
+        except Exception:
+            pass
+        return "; ".join(parts)
+
+    def _warm_session(self, pwd_id, stoken):
+        """免登录取直链前先预热，拿到 __pugs 等 cookie"""
+        names = set()
+        ck = getattr(self.session, "cookies", None)
+        try:
+            if isinstance(ck, dict):
+                names = set(ck.keys())
+            else:
+                names = {c.name for c in ck}
+        except Exception:
+            pass
+        if "__pugs" in names:
+            return
+        try:
+            self._walk(pwd_id, stoken, "0", [], 0)
+        except Exception:
+            pass
+
     def _file_download(self, pwd_id, stoken, fid, fid_token):
+        self._warm_session(pwd_id, stoken)
         body = {"fids": [fid], "fids_token": [fid_token], "pwd_id": pwd_id, "stoken": stoken}
         url = "%s/file/download?pr=pc&fr=pc" % self.PC_API
         try:
@@ -359,10 +394,12 @@ class QuarkDrive:
         dl = arr[0].get("download_url", "") or ""
         if not dl:
             return {}
+        h = {"User-Agent": PC_UA, "Accept-Encoding": "identity", "Referer": "https://pan.quark.cn"}
+        ck = self.cookie_header()
+        if ck:
+            h["Cookie"] = ck
         return {"url": dl, "size": int(arr[0].get("size") or 0),
-                "name": arr[0].get("file_name", ""),
-                "headers": {"User-Agent": GUEST_UA, "Accept-Encoding": "identity",
-                            "Referer": "https://pan.quark.cn"}}
+                "name": arr[0].get("file_name", ""), "headers": h}
 
     def download_info(self, pwd_id, fid, fid_token, refresh=False):
         stoken = self.share_token(pwd_id, refresh=refresh)
@@ -375,6 +412,502 @@ class QuarkDrive:
             return {"url": dl, "size": 0, "headers": self._cdn_clean_headers()}
         return self._file_download(pwd_id, stoken, fid, fid_token)
 
+
+_LSP_TL = threading.local()
+
+class LocalStreamProxy:
+    _inst = None
+    _tls_ctx = None
+    _tls_lock = threading.Lock()
+
+    @classmethod
+    def instance(cls):
+        if cls._inst is None:
+            cls._inst = cls()
+        return cls._inst
+
+    def __init__(self):
+        self._srv = None
+        self._port = 0
+        self._items = {}
+        self._seq = 0
+        self._lock = threading.Lock()
+        self.thread = 128
+        self.block = 256 << 10
+        self.preload = 4 << 20
+        self.cache_max = 24 << 20
+        self._pool = ThreadPoolExecutor(max_workers=192)
+        self._warm_pool = ThreadPoolExecutor(max_workers=16)
+
+    def _ensure_server(self):
+        if self._srv is not None:
+            return True
+        try:
+            import http.server as _hs
+            import socketserver as _ss
+            outer = self
+
+            class _Handler(_hs.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+                timeout = 30
+
+                def log_message(self, *a):
+                    pass
+
+                def do_HEAD(self):
+                    self.do_GET()
+
+                def do_GET(self):
+                    outer._handle(self)
+
+            class _Server(_ss.ThreadingMixIn, _hs.HTTPServer):
+                daemon_threads = True
+                allow_reuse_address = True
+
+                def handle_error(self, request, client_address):
+                    pass
+
+            self._srv = _Server(("127.0.0.1", 0), _Handler)
+            self._port = self._srv.server_address[1]
+            threading.Thread(target=self._srv.serve_forever,
+                             kwargs={"poll_interval": 0.3}, daemon=True).start()
+            return True
+        except Exception:
+            self._srv = None
+            return False
+
+    def base_url(self):
+        return "http://127.0.0.1:%d" % self._port
+
+    def register(self, url, headers=None, size=0, refresh=None):
+        if not url or not self._ensure_server():
+            return ""
+        it = {"url": url, "headers": dict(headers or {}), "size": int(size or 0),
+              "refresh": refresh, "cache": {}, "corder": [], "csize": 0, "busy": {}}
+        with self._lock:
+            self._seq += 1
+            sid = "%08x" % ((self._seq * 2654435761) & 0xFFFFFFFF)
+            self._items[sid] = it
+            if len(self._items) > 96:
+                for k in list(self._items.keys())[:48]:
+                    self._items.pop(k, None)
+        self._start_warm(it)
+        return sid
+
+    @staticmethod
+    def _tls():
+        if LocalStreamProxy._tls_ctx is None:
+            with LocalStreamProxy._tls_lock:
+                if LocalStreamProxy._tls_ctx is None:
+                    try:
+                        LocalStreamProxy._tls_ctx = _lsp_ssl._create_unverified_context()
+                    except Exception:
+                        ctx = _lsp_ssl.create_default_context()
+                        ctx.check_hostname = False
+                        ctx.verify_mode = _lsp_ssl.CERT_NONE
+                        LocalStreamProxy._tls_ctx = ctx
+        return LocalStreamProxy._tls_ctx
+
+    @staticmethod
+    def _split(url):
+        u = _lsp_urlsplit(url)
+        scheme = (u.scheme or "https").lower()
+        host = u.hostname or ""
+        port = u.port or (443 if scheme == "https" else 80)
+        path = u.path or "/"
+        if u.query:
+            path += "?" + u.query
+        return scheme, host, port, path
+
+    def _conn(self, url):
+        scheme, host, port, _p = self._split(url)
+        key = (scheme, host, port)
+        c = getattr(_LSP_TL, "c", None)
+        if c is not None and getattr(_LSP_TL, "k", None) == key:
+            return c
+        if c is not None:
+            try:
+                c.close()
+            except Exception:
+                pass
+        if scheme == "https":
+            c = _lsp_http.HTTPSConnection(host, port, timeout=30, context=self._tls())
+        else:
+            c = _lsp_http.HTTPConnection(host, port, timeout=30)
+        _LSP_TL.c = c
+        _LSP_TL.k = key
+        return c
+
+    @staticmethod
+    def _drop():
+        c = getattr(_LSP_TL, "c", None)
+        if c is not None:
+            try:
+                c.close()
+            except Exception:
+                pass
+        _LSP_TL.c = None
+        _LSP_TL.k = None
+
+    def _maybe_refresh(self, it):
+        if not it.get("refresh"):
+            return False
+        lock = it.setdefault("_rlock", threading.Lock())
+        with lock:
+            if time.time() - it.get("_refreshed_at", 0) < 15:
+                return bool(it.get("url"))
+            it["_refreshed_at"] = time.time()
+            try:
+                url, headers = it["refresh"]() or ("", {})
+                if url:
+                    it["url"] = url
+                    it["headers"] = dict(headers or {})
+                    return True
+            except Exception:
+                pass
+            return False
+
+    def _fetch_block(self, it, start, end):
+        sh = int(it.get("shift") or 0)
+        want = end - start + 1
+        if want <= 0:
+            return b""
+        for attempt in range(3):
+            url = it.get("url") or ""
+            if not url:
+                return b""
+            h = dict(it.get("headers") or {})
+            h["Range"] = "bytes=%d-%d" % (start + sh, end + sh)
+            h["Accept-Encoding"] = "identity"
+            h.setdefault("User-Agent", "Mozilla/5.0")
+            try:
+                _scheme, _host, _port, path = self._split(url)
+                c = self._conn(url)
+                c.request("GET", path, headers=h)
+                r = c.getresponse()
+                if r.status not in (200, 206):
+                    try:
+                        r.read(8192)
+                    except Exception:
+                        pass
+                    self._drop()
+                    if self._maybe_refresh(it):
+                        continue
+                    return b""
+                buf, got = [], 0
+                while got < want:
+                    d = r.read(min(131072, want - got))
+                    if not d:
+                        break
+                    buf.append(d)
+                    got += len(d)
+                if got >= want:
+                    return b"".join(buf)[:want]
+                self._drop()
+            except Exception:
+                self._drop()
+                if attempt < 2 and self._maybe_refresh(it):
+                    continue
+        return b""
+
+    def _total_size(self, it):
+        if it.get("size"):
+            return it["size"]
+        lock = it.setdefault("_slock", threading.Lock())
+        with lock:
+            if it.get("size"):
+                return it["size"]
+            sh = int(it.get("shift") or 0)
+            url = it.get("url") or ""
+            try:
+                h = dict(it.get("headers") or {})
+                h["Range"] = "bytes=%d-%d" % (sh, sh)
+                h["Accept-Encoding"] = "identity"
+                h.setdefault("User-Agent", "Mozilla/5.0")
+                _scheme, _host, _port, path = self._split(url)
+                c = self._conn(url)
+                c.request("GET", path, headers=h)
+                r = c.getresponse()
+                m = re.search(r"/(\d+)\s*$", r.getheader("Content-Range") or "")
+                if m:
+                    it["size"] = int(m.group(1))
+                ct = r.getheader("Content-Type")
+                if ct:
+                    it["ctype"] = ct
+                try:
+                    r.read(4096)
+                except Exception:
+                    pass
+                self._drop()
+            except Exception:
+                self._drop()
+        return it.get("size") or 0
+
+    @staticmethod
+    def _parse_range(hdr, total):
+        start, end = 0, (total - 1 if total else 0)
+        if hdr:
+            m = re.search(r"bytes=(\d*)-(\d*)", hdr)
+            if m:
+                s, e = m.group(1), m.group(2)
+                if s == "" and e:
+                    n = int(e)
+                    start = max(0, total - n)
+                    end = total - 1
+                else:
+                    start = int(s or 0)
+                    end = int(e) if e else (total - 1 if total else start)
+        if total and end >= total:
+            end = total - 1
+        if end < start:
+            end = start
+        return start, end
+
+    def _sniff(self, it):
+        lock = it.setdefault("_slock", threading.Lock())
+        with lock:
+            if "_sniffed" in it:
+                return
+            it["_sniffed"] = True
+            head = b""
+            try:
+                head = self._fetch_range(it, 0, 511) or b""
+            except Exception:
+                pass
+            it["shift"], it["ctype"] = self._sniff_head(head, it.get("url") or "")
+
+    @staticmethod
+    def _sniff_head(head, url):
+        shift, ctype = 0, ""
+        if head:
+            i = head.find(b"\x1a\x45\xdf\xa3", 0, 48)
+            j = head.find(b"ftyp", 0, 48)
+            if j >= 4 and not (8 <= int.from_bytes(head[j - 4:j], "big") <= 64):
+                j = -1
+            if i >= 0 and (j < 4 or i <= j - 4):
+                shift, ctype = i, "video/x-matroska"
+            elif j >= 4:
+                shift = j - 4
+                ctype = "video/quicktime" if head[j + 4:j + 6] == b"qt" else "video/mp4"
+            elif head[:3] == b"FLV":
+                ctype = "video/x-flv"
+            elif len(head) >= 377 and head[0] == 0x47 and head[188] == 0x47 and head[376] == 0x47:
+                ctype = "video/mp2t"
+            elif head[:3] == b"ID3" or head[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"):
+                ctype = "audio/mpeg"
+        if not ctype:
+            ctype = LocalStreamProxy._ext_mime(url)
+        return shift, ctype
+
+    @staticmethod
+    def _ext_mime(url):
+        ext = os.path.splitext((url or "").split("?")[0].lower())[1]
+        return {".mp4": "video/mp4", ".mkv": "video/x-matroska", ".flv": "video/x-flv",
+                ".ts": "video/mp2t", ".m3u8": "application/vnd.apple.mpegurl",
+                ".avi": "video/x-msvideo", ".mov": "video/quicktime"}.get(ext, "video/mp4")
+
+    def _fetch_range(self, it, start, end):
+        return self._fetch_block(it, start, end)
+
+    def _chunk(self, off):
+        if off < (16 << 20):
+            return 64 << 10
+        if off < (64 << 20):
+            return 128 << 10
+        return max(65536, int(self.block or (256 << 10)))
+
+    def _cache_put(self, it, p, d):
+        cache = it.get("cache")
+        if cache is None or p in cache:
+            return
+        cache[p] = d
+        it["csize"] = it.get("csize", 0) + len(d)
+        order = it.setdefault("corder", [])
+        order.append(p)
+        cap = max(4 << 20, int(self.cache_max or (24 << 20)))
+        while it["csize"] > cap and order:
+            k = order.pop(0)
+            old = cache.pop(k, None)
+            if old is not None:
+                it["csize"] -= len(old)
+
+    def _queue_block(self, it, p, b, pool=None):
+        hit = it.get("cache", {}).get(p)
+        if hit is not None and len(hit) == b - p + 1:
+            return None
+        busy = it.setdefault("busy", {})
+        cur = busy.get(p)
+        if cur is not None and cur[0] == b:
+            return cur[1]
+        f = (pool or self._pool).submit(self._fetch_block, it, p, b)
+        busy[p] = (b, f)
+
+        def _done(ff, p=p, b=b):
+            try:
+                d = ff.result()
+            except Exception:
+                d = b""
+            if d and len(d) == b - p + 1:
+                self._cache_put(it, p, d)
+            cur2 = busy.get(p)
+            if cur2 is not None and cur2[1] is ff:
+                busy.pop(p, None)
+
+        f.add_done_callback(_done)
+        return f
+
+    def _start_warm(self, it):
+        if it.get("warm") or self.preload <= 0:
+            return
+        it["warm"] = True
+
+        def run():
+            try:
+                self._sniff(it)
+                total = self._total_size(it) - int(it.get("shift") or 0)
+                if total <= 0:
+                    return
+                top = min(total, self.preload)
+                jobs, p = [], 0
+                while p < top:
+                    b = min(top - 1, p + self._chunk(p) - 1)
+                    jobs.append((p, b))
+                    p = b + 1
+                for a, b in jobs:
+                    self._queue_block(it, a, b, pool=self._warm_pool)
+            except Exception:
+                pass
+
+        try:
+            threading.Thread(target=run, daemon=True).start()
+        except Exception:
+            pass
+
+    def _pump(self, it, handler, start, end):
+        total = end - start + 1
+        if total <= 0:
+            return True
+        wfile = handler.wfile
+        bounds, pos = [], start
+        while pos <= end:
+            b = min(end, pos + self._chunk(pos - start) - 1)
+            bounds.append((pos, b))
+            pos = b + 1
+        n = len(bounds)
+        W = max(1, int(self.thread or 128))
+        look = min(n, W * 2)
+        cache = it.setdefault("cache", {})
+        pending = {}
+        idx = 0
+
+        def push(i):
+            p, b = bounds[i]
+            hit = cache.get(p)
+            if hit is not None and len(hit) == b - p + 1:
+                pending[p] = hit
+                return
+            pending[p] = self._queue_block(it, p, b)
+
+        while idx < look:
+            push(idx)
+            idx += 1
+
+        ok = True
+        for k in range(n):
+            p, b = bounds[k]
+            v = pending.pop(p, None)
+            if v is None:
+                hit = cache.get(p)
+                if hit is not None and len(hit) == b - p + 1:
+                    v = hit
+                else:
+                    v = self._queue_block(it, p, b) or self._pool.submit(self._fetch_block, it, p, b)
+            if isinstance(v, bytes):
+                d = v
+            else:
+                try:
+                    d = v.result(timeout=90)
+                except Exception:
+                    d = b""
+            if not d:
+                ok = False
+                break
+            try:
+                wfile.write(d)
+                wfile.flush()
+            except Exception:
+                ok = False
+                break
+            while idx < n and len(pending) < look:
+                push(idx)
+                idx += 1
+        return ok
+
+    @staticmethod
+    def _empty(handler, code):
+        try:
+            handler.send_response(code)
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+        except Exception:
+            pass
+
+    def _handle(self, handler):
+        try:
+            path = handler.path.split("?")[0].strip("/")
+            parts = path.split("/")
+            if len(parts) != 2 or parts[0] not in ("s", "probe"):
+                self._empty(handler, 404)
+                return
+            mode, sid = parts
+            with self._lock:
+                it = self._items.get(sid)
+            if not it:
+                self._empty(handler, 404)
+                return
+            if mode == "probe":
+                body = self._fetch_range(it, 0, 255)
+                handler.send_response(200 if body else 502)
+                handler.send_header("Content-Type", "application/octet-stream")
+                handler.send_header("Content-Length", str(len(body)))
+                handler.end_headers()
+                if body:
+                    handler.wfile.write(body)
+                return
+            self._sniff(it)
+            total = self._total_size(it) - int(it.get("shift") or 0)
+            if total <= 0:
+                self._empty(handler, 502)
+                return
+            raw = handler.headers.get("Range") or ""
+            first = re.search(r"bytes=(\d+)", raw)
+            if first and total and int(first.group(1)) >= total:
+                handler.send_response(416)
+                handler.send_header("Content-Range", "bytes */%d" % total)
+                handler.send_header("Content-Length", "0")
+                handler.end_headers()
+                return
+            start, end = self._parse_range(raw, total)
+            length = end - start + 1
+            has_range = bool(handler.headers.get("Range"))
+            handler.send_response(206 if has_range else 200)
+            handler.send_header("Content-Type", it.get("ctype") or self._ext_mime(it.get("url") or ""))
+            handler.send_header("Accept-Ranges", "bytes")
+            handler.send_header("Content-Length", str(length))
+            if has_range:
+                handler.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, total))
+            handler.end_headers()
+            if handler.command == "HEAD":
+                return
+            if not self._pump(it, handler, start, end):
+                handler.close_connection = True
+        except Exception:
+            try:
+                handler.send_response(500)
+                handler.send_header("Content-Length", "0")
+                handler.end_headers()
+            except Exception:
+                pass
 
 # ---------------------------------------------------------------- 站点
 
@@ -434,6 +967,9 @@ class Spider(Spider):
     def __init__(self):
         self.host = HOSTS[0]
         self.quark = None
+        self.proxy = None
+        self.accel_on = True
+        self._proxy_ok_at = 0
         self._host_checked = 0
         self._lock = threading.Lock()
 
@@ -442,6 +978,20 @@ class Spider(Spider):
 
     def init(self, extend=""):
         self.quark = self.quark or QuarkDrive()
+        self.proxy = LocalStreamProxy.instance()
+        ext = {}
+        try:
+            if isinstance(extend, str) and extend.strip().startswith('{'):
+                ext = json.loads(extend)
+            elif isinstance(extend, dict):
+                ext = extend
+        except Exception:
+            ext = {}
+        self.accel_on = str(ext.get('accel', '1')).strip().lower() not in ('0', 'false', 'no', 'off')
+        try:
+            self.proxy.thread = max(1, min(128, int(ext.get('accel_thread', '96') or 96)))
+        except Exception:
+            self.proxy.thread = 96
 
     # ---------------- 基础请求
     def _sess(self):
@@ -767,6 +1317,82 @@ class Spider(Spider):
                 return f
         return None
 
+    def _walk_fresh(self, share_id, refresh=False):
+        """同一 stoken 下重走一次文件列表（fid 只在同一 stoken 会话内稳定）"""
+        try:
+            st = self.quark.share_token(share_id, refresh=refresh)
+            if not st:
+                return []
+            out = []
+            self.quark._walk(share_id, st, '0', out, 0)
+            if out:
+                _cache_put('qk_' + share_id, out)
+            return out
+        except Exception:
+            return []
+
+    def _quark_link(self, pwd_id, fid, fid_token, folder='', name=''):
+        info = {}
+        if fid and fid_token:
+            try:
+                info = self.quark.download_info(pwd_id, fid, fid_token)
+            except Exception:
+                info = {}
+        if not (info or {}).get('url'):
+            for refresh in (False, True):
+                files = self._walk_fresh(pwd_id, refresh=refresh)
+                hit = self._find_file(files, folder, name)
+                if not hit:
+                    continue
+                try:
+                    info = self.quark.download_info(pwd_id, hit.get('fid', ''), hit.get('token', ''))
+                except Exception:
+                    info = {}
+                if (info or {}).get('url'):
+                    break
+        dl = (info or {}).get('url') or ''
+        h = (info or {}).get('headers') or self.quark._cdn_clean_headers()
+        return dl, h, int((info or {}).get('size') or 0)
+
+    def _proxy_alive(self, sid, timeout=5):
+        if time.time() - getattr(self, '_proxy_ok_at', 0) < 300:
+            return True
+        try:
+            sess = requests.Session()
+            sess.trust_env = False
+            r = sess.get('%s/probe/%s' % (self.proxy.base_url(), sid), timeout=timeout, stream=True)
+            ok = r.status_code == 200
+            try:
+                r.close()
+            except Exception:
+                pass
+            if ok:
+                self._proxy_ok_at = time.time()
+            return ok
+        except Exception:
+            return False
+
+    def _quark_play(self, pwd_id, fid, fid_token, size=0, folder='', name=''):
+        """夸克免登录取直链；非 m3u8 大文件走本地代理（带 Range 预取，解决壳直连卡/断）"""
+        dl, headers, sz = self._quark_link(pwd_id, fid, fid_token, folder, name)
+        if not dl:
+            return {}
+        direct = {"parse": 0, "url": dl, "header": headers, "playUrl": "", "jx": 0}
+        if not self.accel_on or '.m3u8' in dl.lower():
+            return direct
+        try:
+            refresh = lambda: self._quark_link(pwd_id, '', '', folder, name)[:2]
+            sid = self.proxy.register(dl, headers, size or sz, refresh=refresh)
+            if not sid:
+                return direct
+            if not self._proxy_alive(sid):
+                return direct
+            return {"parse": 0, "url": "%s/s/%s" % (self.proxy.base_url(), sid),
+                    "header": {"User-Agent": headers.get("User-Agent", GUEST_UA)},
+                    "playUrl": "", "jx": 0}
+        except Exception:
+            return direct
+
     def playerContent(self, flag, play_id, vipFlags):
         pid = str(play_id or '').strip()
         headers = {"User-Agent": WEB_UA, "Referer": self.host + '/'}
@@ -780,40 +1406,27 @@ class Spider(Spider):
                 folder, _, name = raw.partition('\x00')
             except Exception:
                 folder, name = '', ''
-            info = {}
             hit = self._find_file(self._play_files(share_id), folder, name)
             if hit:
-                try:
-                    info = self.quark.download_info(share_id, hit.get('fid', ''), hit.get('token', ''))
-                except Exception:
-                    info = {}
-            if not info.get('url'):
-                # 同一 stoken 会话内重走一次，拿新的 fid/token（fid 只在同一 stoken 下稳定）
-                try:
-                    st = self.quark.share_token(share_id)
-                    fresh = []
-                    if st:
-                        self.quark._walk(share_id, st, '0', fresh, 0)
-                        _cache_put('qk_' + share_id, fresh)
-                    hit2 = self._find_file(fresh, folder, name) or hit
-                    if hit2:
-                        info = self.quark.download_info(share_id, hit2.get('fid', ''), hit2.get('token', ''))
-                except Exception:
-                    info = info or {}
-            if not info.get('url'):
-                try:
-                    fresh = self.quark.list_videos(share_id, refresh=True)
-                    hit3 = self._find_file(fresh, folder, name) or hit
-                    if hit3:
-                        info = self.quark.download_info(share_id, hit3.get('fid', ''), hit3.get('token', ''), refresh=True)
-                except Exception:
-                    info = info or {}
-            url = info.get('url') or ''
-            if url:
-                return {"parse": 0, "url": url,
-                        "header": info.get('headers') or {"User-Agent": GUEST_UA},
-                        "playUrl": "", "jx": 0}
-            return {"parse": 0, "url": "", "header": headers, "playUrl": "", "jx": 0}
+                rst = self._quark_play(share_id, hit.get('fid', ''), hit.get('token', ''),
+                                       hit.get('size', 0), folder, name)
+                if rst.get('url'):
+                    return rst
+            # 缓存里的 fid/token 可能已过期：同一 stoken 下重走一次拿新的
+            hit = self._find_file(self._walk_fresh(share_id), folder, name)
+            if hit:
+                rst = self._quark_play(share_id, hit.get('fid', ''), hit.get('token', ''),
+                                       hit.get('size', 0), folder, name)
+                if rst.get('url'):
+                    return rst
+            hit = self._find_file(self._walk_fresh(share_id, refresh=True), folder, name)
+            if hit:
+                rst = self._quark_play(share_id, hit.get('fid', ''), hit.get('token', ''),
+                                       hit.get('size', 0), folder, name)
+                if rst.get('url'):
+                    return rst
+            return {"parse": 0, "url": "", "header": headers, "playUrl": "", "jx": 0,
+                    "msg": "夸克直链获取失败，请重试"}
         if pid.startswith('http'):
             h = {"User-Agent": WEB_UA, "Referer": self.host + '/'}
             return {"parse": 0, "url": pid, "header": h, "playUrl": "", "jx": 0}
