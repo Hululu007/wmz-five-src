@@ -932,6 +932,8 @@ KK_PAGE_RE = re.compile(r'pager__info">\s*(\d+)\s*/\s*(\d+)\s*<')
 KK_QUARK_RE = re.compile(r'pan\.quark\.cn/s/([0-9a-zA-Z]+)')
 
 _KK_ST = {'s': None}
+_KK_JAR = {}
+_KK_ERR = ['']
 
 
 def _kk_sess():
@@ -950,23 +952,89 @@ def _kk_sess():
     return s
 
 
+def _kk_fetch_requests(url, timeout=15):
+    try:
+        s = _kk_sess()
+        return s.get(url, timeout=timeout, verify=False).text or ''
+    except Exception as e:
+        _KK_ERR[0] = 'req:' + type(e).__name__
+        return ''
+
+
+def _kk_hc_get(url, timeout=15, http10=True):
+    u = _lsp_urlsplit(url)
+    host = u.hostname or ''
+    port = u.port or (443 if (u.scheme or 'https') == 'https' else 80)
+    path = (u.path or '/') + (('?' + u.query) if u.query else '')
+    if (u.scheme or 'https') == 'https':
+        c = _kk_http.HTTPSConnection(host, port, context=_kk_ssl._create_unverified_context(),
+                                     timeout=timeout)
+    else:
+        c = _kk_http.HTTPConnection(host, port, timeout=timeout)
+    if http10:
+        try:
+            c._http_vsn = 10
+            c._http_vsn_str = 'HTTP/1.0'
+        except Exception:
+            pass
+    h = {'Host': host, 'User-Agent': KK_UA,
+         'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
+         'Accept-Language': 'zh-CN,zh;q=0.9', 'Accept-Encoding': 'identity',
+         'Referer': KK_HOST + '/', 'Connection': 'close'}
+    if _KK_JAR:
+        h['Cookie'] = '; '.join('%s=%s' % (k, v) for k, v in _KK_JAR.items())
+    c.request('GET', path, headers=h)
+    r = c.getresponse()
+    body = r.read()
+    code = r.status
+    for x in (r.msg.get_all('Set-Cookie') or []):
+        kv = x.split(';')[0].strip()
+        if '=' in kv:
+            k, v = kv.split('=', 1)
+            _KK_JAR[k] = v
+    c.close()
+    return code, body.decode('utf-8', 'ignore')
+
+
+def _kk_try(url, timeout=15):
+    """HTTP/1.0 优先（该站对 1.1 有 403 挑战），失败换 1.1，再换 requests"""
+    best = None
+    for h10 in (True, False):
+        try:
+            code, txt = _kk_hc_get(url, timeout, h10)
+        except Exception as e:
+            _KK_ERR[0] = 'hc:' + type(e).__name__
+            continue
+        if code == 200 and txt and len(txt) > 200:
+            return txt
+        if best is None or len(txt or '') > len(best):
+            best = txt or ''
+    t = _kk_fetch_requests(url, timeout)
+    if t and len(t) > len(best or ''):
+        best = t
+    return best or ''
+
+
 def kk_get(path, timeout=15):
     """PoW 闸门自动过：解析 TOKEN，算 sha256 前 N 位为 0 的 nonce，提交后重取"""
     url = path if path.startswith('http') else KK_HOST + path
-    s = _kk_sess()
-    kw = {'timeout': timeout, 'verify': False, 'proxies': {'http': None, 'https': None}}
-    try:
-        txt = s.get(url, **kw).text or ''
-    except Exception:
-        return ''
-    m = re.search(r'var TOKEN = "([^"]+)"', txt)
-    if not m:
+    txt = ''
+    tok = ''
+    for attempt in range(4):
+        txt = _kk_try(url, timeout)
+        m = re.search(r'var TOKEN = "([^"]+)"', txt or '')
+        if m:
+            tok = m.group(1)
+            break
+        if re.search(r'location\.href|__gate|captcha|challenge|verify', txt or '', re.I) and attempt < 3:
+            continue
+        break
+    if not tok:
         return txt
     try:
         diff = int(re.search(r'DIFF = (\d+)', txt).group(1))
     except Exception:
         diff = 3
-    tok = m.group(1)
     zero = '0' * diff
     n = 0
     lim = 1 << 23
@@ -974,11 +1042,8 @@ def kk_get(path, timeout=15):
         if hashlib.sha256((tok + ':' + str(n)).encode('utf-8')).hexdigest()[:diff] == zero:
             break
         n += 1
-    try:
-        s.get(KK_HOST + '/__gate/verify', params={'c': tok, 'n': n}, **kw)
-        return s.get(url, **kw).text or ''
-    except Exception:
-        return ''
+    _kk_try(KK_HOST + '/__gate/verify?c=%s&n=%s' % (quote(tok), n), timeout)
+    return _kk_try(url, timeout)
 
 
 def kk_json(path, timeout=20):
@@ -1030,6 +1095,18 @@ def kk_parse_rows(html):
                     "vod_year": y.group(1) if y else "",
                     "vod_remarks": remark})
     return out
+
+
+def _kk_diag(html, m=None):
+    """列表为空时给出一条诊断，方便定位（正常情况不会出现）"""
+    if html and m:
+        tip = '解析异常:页面正常但没抓到卡片'
+    elif html:
+        tip = '页面异常:长度%d' % len(html)
+    else:
+        tip = '取页失败:' + (_KK_ERR[0] or 'unknown')
+    return {"vod_id": "diag/0", "vod_name": "[诊断] " + tip, "vod_pic": "",
+            "vod_year": "", "vod_remarks": "点开看说明"}
 
 
 def kk_pick(pans, limit=4):
@@ -1118,7 +1195,10 @@ class Spider(Spider):
 
     def homeVideoContent(self):
         html = self._get('/father/list?dir=tv', ttl=900)
-        return {"list": kk_parse_cards(html)[:30]}
+        vods = kk_parse_cards(html)[:30]
+        if not vods:
+            vods = [_kk_diag(html, True if html else None)]
+        return {"list": vods}
 
     def categoryContent(self, tid, pg, filter, extend):
         pg = int(pg or 1)
@@ -1134,6 +1214,8 @@ class Spider(Spider):
         vods = kk_parse_cards(html)
         m = KK_PAGE_RE.search(html or '')
         pc = int(m.group(2)) if m else (pg + 1 if html else pg)
+        if not vods:
+            vods = [_kk_diag(html, m)]
         return {"list": vods, "page": pg, "pagecount": pc, "limit": 48, "total": pc * 48}
 
     def searchContent(self, key, quick, pg="1"):
