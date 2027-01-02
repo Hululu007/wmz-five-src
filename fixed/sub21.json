@@ -211,15 +211,6 @@
       "filterable": 0
     },
     {
-      "key": "ncat",
-      "name": "🐱网飞猫",
-      "type": 3,
-      "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/fixed/ncat_v1.py?v=2",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
       "key": "jysct",
       "name": "🎬Y5影院",
       "type": 3,
