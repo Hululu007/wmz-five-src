@@ -647,7 +647,9 @@ class Spider(Spider):
                 eps_map.setdefault(e, []).append(f)
 
         def url_of(f):
-            return "qk://%s/%s/%s" % (share_id, f.get('fid', ''), quote(f.get('token', ''), safe=''))
+            raw = ((f.get('folder') or '') + '\x00' + (f.get('name') or '')).encode('utf-8')
+            enc = base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
+            return "qk://%s/%s" % (share_id, enc)
 
         # 多集：按真实集号
         if len(eps_map) >= 2:
@@ -747,31 +749,63 @@ class Spider(Spider):
         return out
 
     # ---------------- 播放
+    def _play_files(self, share_id):
+        try:
+            return self.quark.list_videos(share_id)
+        except Exception:
+            return []
+
+    @staticmethod
+    def _find_file(files, folder, name):
+        if not files or not name:
+            return None
+        for f in files:
+            if f.get('name') == name and (f.get('folder') or '') == folder:
+                return f
+        for f in files:
+            if f.get('name') == name:
+                return f
+        return None
+
     def playerContent(self, flag, play_id, vipFlags):
         pid = str(play_id or '').strip()
         headers = {"User-Agent": WEB_UA, "Referer": self.host + '/'}
         if pid.startswith('qk://'):
             body = pid[5:]
-            parts = body.split('/', 2)
-            share_id = parts[0]
-            fid = parts[1] if len(parts) > 1 else ''
-            token = unquote(parts[2]) if len(parts) > 2 else ''
-            info = {}
+            share_id, _, enc = body.partition('/')
+            folder, name = '', ''
             try:
-                info = self.quark.download_info(share_id, fid, token)
+                pad = '=' * (-len(enc) % 4)
+                raw = base64.urlsafe_b64decode(enc + pad).decode('utf-8', 'ignore')
+                folder, _, name = raw.partition('\x00')
             except Exception:
-                info = {}
+                folder, name = '', ''
+            info = {}
+            hit = self._find_file(self._play_files(share_id), folder, name)
+            if hit:
+                try:
+                    info = self.quark.download_info(share_id, hit.get('fid', ''), hit.get('token', ''))
+                except Exception:
+                    info = {}
             if not info.get('url'):
-                # 缓存的临时 token 可能已过期：重取一次文件列表拿新 token
+                # 同一 stoken 会话内重走一次，拿新的 fid/token（fid 只在同一 stoken 下稳定）
+                try:
+                    st = self.quark.share_token(share_id)
+                    fresh = []
+                    if st:
+                        self.quark._walk(share_id, st, '0', fresh, 0)
+                        _cache_put('qk_' + share_id, fresh)
+                    hit2 = self._find_file(fresh, folder, name) or hit
+                    if hit2:
+                        info = self.quark.download_info(share_id, hit2.get('fid', ''), hit2.get('token', ''))
+                except Exception:
+                    info = info or {}
+            if not info.get('url'):
                 try:
                     fresh = self.quark.list_videos(share_id, refresh=True)
-                    tok2 = ''
-                    for f in fresh:
-                        if f.get('fid') == fid:
-                            tok2 = f.get('token') or ''
-                            break
-                    if tok2:
-                        info = self.quark.download_info(share_id, fid, tok2, refresh=True)
+                    hit3 = self._find_file(fresh, folder, name) or hit
+                    if hit3:
+                        info = self.quark.download_info(share_id, hit3.get('fid', ''), hit3.get('token', ''), refresh=True)
                 except Exception:
                     info = info or {}
             url = info.get('url') or ''
