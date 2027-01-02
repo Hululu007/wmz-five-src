@@ -2,7 +2,7 @@
   "spider": "https://gh-proxy.com/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/xmb.py",
   "wallpaper": "https://t.alcy.cc/fj",
   "logo": "https://img.meituan.net/poiugc/018d4112d5aaf3d0982bb6bbc2bf71b2292451.gif",
-  "warningText": "23站：秒搭夸克免登录，木偶已删",
+  "warningText": "21站：木偶/快映/觅盘已删",
   "sites": [
     {
       "key": "db",
@@ -61,15 +61,6 @@
       }
     },
     {
-      "key": "kuaiying",
-      "name": "🗂️快映·夸克",
-      "type": 3,
-      "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_kuaiying.py?v=pk6",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
-    {
       "key": "ouge",
       "name": "🗂️欧歌·夸克",
       "type": 3,
@@ -98,15 +89,6 @@
       "filterable": 1,
       "changeable": 1,
       "timeout": 120
-    },
-    {
-      "key": "mipan",
-      "name": "🗂️觅盘·夸克",
-      "type": 3,
-      "api": "https://gh-proxy.org/https://raw.githubusercontent.com/gaijinxiang/wmz-five-src/main/src/quark_mipan.py?v=pz6",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
     },
     {
       "key": "bl",
